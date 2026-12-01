@@ -16,7 +16,10 @@ jest.mock('lucide-react-native', () => ({
   Check: () => null,
   ChevronRight: () => null,
   Heart: () => null,
+  HelpCircle: () => null,
+  Mic: () => null,
   RotateCcw: () => null,
+  Sparkles: () => null,
   Star: () => null,
   Volume1: () => null,
   Volume2: () => null,
@@ -69,16 +72,18 @@ const speakTextMock = speakText as jest.MockedFunction<typeof speakText>;
 describe('scene audio exclusivity', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('offers pronunciation practice after an answer and blocks scene playback while it runs', async () => {
+  it('offers pronunciation practice on demand after an answer and blocks scene playback while it runs', async () => {
     const view = await render(<SceneScreen />);
-    const listen = view.getByLabelText('Hear Asha');
 
     await waitFor(() => expect(speakTextMock).toHaveBeenCalledTimes(1));
     expect(speakTextMock).toHaveBeenCalledWith('नमस्ते! क्या लेंगे?\nHello! What will you have?');
+    expect(view.queryByTestId('scene-speak')).toBeNull();
     expect(view.queryByLabelText('Start pronunciation activity')).toBeNull();
     await fireEvent.press(view.getByLabelText(/^एक चाय दीजिए/u));
     speakTextMock.mockClear();
 
+    await fireEvent.press(view.getByTestId('scene-speak'));
+    const listen = view.getByLabelText('Hear Asha');
     await fireEvent.press(view.getByLabelText('Start pronunciation activity'));
     await waitFor(() => expect(listen.props.accessibilityState).toEqual({ disabled: true }));
 
