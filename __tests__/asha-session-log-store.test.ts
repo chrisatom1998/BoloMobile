@@ -126,10 +126,20 @@ async function runSession(store: Store, id: string, startedAt: string, rows = [r
   await flush();
 }
 
+// Fixtures are dated late October 2026 and retention keeps 30 days, so pin the
+// clock: with the real date these sessions age out and the suite breaks.
+const FIXTURE_NOW = new Date('2026-11-01T12:00:00.000Z');
+const REAL_TIMERS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask'] as const;
+
 describe('Asha session log store', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     asyncStorage.__store.clear();
+    jest.useRealTimers();
+    jest.useFakeTimers({ now: FIXTURE_NOW, doNotFake: [...REAL_TIMERS] });
+  });
+
+  afterEach(() => {
     jest.useRealTimers();
   });
 
