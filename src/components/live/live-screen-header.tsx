@@ -97,7 +97,7 @@ export function LiveScreenHeader({
               </Text>
             </Pressable>
           ) : null}
-          {floatingAsha.available && aiConsent && !accessibilityCompact && realtimeStatus !== 'disconnected' ? (
+          {floatingAsha.available && aiConsent && realtimeStatus !== 'disconnected' ? (
             <AshaMinimizeButton onPress={floatingAsha.minimize} />
           ) : null}
           <Pressable

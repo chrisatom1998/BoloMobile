@@ -172,7 +172,6 @@ export default function LiveScreen() {
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   if (!accessibilityCompact && languageMenuOpen) setLanguageMenuOpen(false);
-  if (!accessibilityCompact && suggestionsOpen) setSuggestionsOpen(false);
   const chipViewportWidth = visibleChipRowWidth(chipWidths, chipClipWidth, layout.chipPeek, spacing.sm);
   const visibleMessages = useMemo(
     () => clearingChat ? [welcome] : pendingUserMessage ? [welcome, ...chatHistory, pendingUserMessage] : [welcome, ...chatHistory],

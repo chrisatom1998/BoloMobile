@@ -170,7 +170,7 @@ describe('realtime voice accessibility', () => {
     expect(end).toMatchObject({ backgroundColor: lightColors.dangerSoft, borderColor: lightColors.dangerLine, right: 0, top: 28 });
   });
   describe('portrait variant', () => {
-    const renderPortrait = (props: { compact?: boolean; disabled?: boolean; unavailable?: boolean } = {}) => render(
+    const renderPortrait = (props: { compact?: boolean; disabled?: boolean; showEndButton?: boolean; tone?: 'light' | 'dark'; unavailable?: boolean } = {}) => render(
       <RealtimeVoiceButton clientId="client-12345678" onError={jest.fn()} size="portrait" tone="dark" {...props}>
         <Text testID="portrait-face">Asha</Text>
       </RealtimeVoiceButton>,
@@ -184,7 +184,7 @@ describe('realtime voice accessibility', () => {
       expect(start.props.testID).toBe('realtime-voice-orb');
       expect(view.getByTestId('portrait-face')).toBeTruthy();
       expect(start.props.accessibilityHint).toBe('Starts live conversation with your microphone on.');
-      expect(StyleSheet.flatten(start.props.style)).toMatchObject({ width: 112, height: 112 });
+      expect(StyleSheet.flatten(start.props.style)).toMatchObject({ width: 148, height: 148 });
       expect(view.queryByText('आ')).toBeNull();
       expect(view.queryByLabelText('End live voice session')).toBeNull();
       await fireEvent.press(start);
@@ -208,6 +208,17 @@ describe('realtime voice accessibility', () => {
       expect(mockFinishTurn).toHaveBeenCalledTimes(1);
     });
 
+    it('matches the light cream palette and hides its duplicate end button when the dock owns hangup', async () => {
+      const view = await renderPortrait({ showEndButton: false, tone: 'light' });
+      const badge = StyleSheet.flatten(view.getByTestId('realtime-voice-portrait-badge').props.style);
+
+      expect(badge).toMatchObject({
+        backgroundColor: lightColors.brand,
+        borderColor: lightColors.background,
+      });
+      expect(view.queryByLabelText('End live voice session')).toBeNull();
+    });
+
     it('dims an unavailable portrait and does not call it a button', async () => {
       mockVoiceStatus = 'disconnected';
       const view = await renderPortrait({ unavailable: true });
@@ -222,9 +233,9 @@ describe('realtime voice accessibility', () => {
       const view = await renderPortrait({ compact: true, disabled: true });
       const control = view.getByLabelText('Unmute microphone');
 
-      expect(StyleSheet.flatten(control.props.style)).toMatchObject({ width: 96, height: 96 });
+      expect(StyleSheet.flatten(control.props.style)).toMatchObject({ width: 120, height: 120 });
       expect(control.props.accessibilityState).toEqual({ disabled: true });
-      expect(StyleSheet.flatten(view.getByTestId('realtime-voice-stage').props.style)).toMatchObject({ width: '100%', height: 124 });
+      expect(StyleSheet.flatten(view.getByTestId('realtime-voice-stage').props.style)).toMatchObject({ width: '100%', height: 150 });
     });
   });
 });

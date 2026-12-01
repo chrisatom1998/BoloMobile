@@ -102,6 +102,7 @@ export function LiveScreenView(props: LiveScreenViewProps) {
       onTranscriptChange={floatingAsha.available ? undefined : updateLiveTranscript}
       onTurnActionReady={bindComposerMicAction}
       responseLanguage={responseLanguage}
+      showEndButton={false}
       size="portrait"
       tone="light"
       unavailable={liveConfigError !== null}

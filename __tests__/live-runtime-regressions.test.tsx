@@ -389,6 +389,7 @@ function keyboardEvent(height: number, gap = 0) {
 
 let mockAiConsent = true;
 let mockFloatingAvailable = false;
+let mockFloatingVoice: Record<string, unknown> | null = null;
 
 jest.mock('@/state/asha-voice-session', () => {
   const actual = jest.requireActual('@/state/asha-voice-session') as Record<string, unknown>;
@@ -399,7 +400,7 @@ jest.mock('@/state/asha-voice-session', () => {
       minimized: false,
       status: 'disconnected' as const,
       isPlaying: false,
-      voice: null,
+      voice: mockFloatingVoice,
       snapshotIds: { current: [] as string[] },
       minimize: () => undefined,
       expand: () => undefined,
@@ -1347,9 +1348,65 @@ describe('immersive live conversation design', () => {
       expect(view.getByLabelText('Asha: Hello there.')).toBeTruthy();
       expect(view.getByTestId('composer-mic-toggle').props.accessibilityLabel).toBe('Start a voice conversation');
       expect(view.getByLabelText('Message Asha')).toBeTruthy();
-      // Suggestion chips hide once a real conversation exists.
+      // Suggestion chips collapse behind a compact Suggestions button once a conversation exists.
+      expect(view.queryByTestId('live-example-chips')).toBeNull();
+      await fireEvent.press(view.getByTestId('asha-suggestions'));
+      expect(view.getByTestId('live-example-chips')).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Order tea' })).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Correct my Hindi' })).toBeTruthy();
+      await fireEvent.press(view.getByTestId('asha-suggestions-hide'));
       expect(view.queryByTestId('live-example-chips')).toBeNull();
     } finally {
+      await view.unmount();
+      await flushMicrotasks();
+      await act(async () => {
+        Dimensions.set({ screen: originalScreen, window: originalWindow });
+        await Promise.resolve();
+      });
+    }
+  });
+
+  it('keeps History, Minimize, large-text scrolling, and active voice calls intact across Voice and Chat modes', async () => {
+    const originalWindow = Dimensions.get('window');
+    const originalScreen = Dimensions.get('screen');
+    const large = { ...originalWindow, fontScale: 2, height: 852, width: 393 };
+    mockFloatingAvailable = true;
+    mockFloatingVoice = {
+      disconnect: jest.fn(),
+      finishTurn: jest.fn(),
+      microphoneEnabled: false,
+      startTurn: jest.fn(),
+      status: 'disconnected',
+    };
+    await act(async () => {
+      Dimensions.set({ screen: { ...originalScreen, ...large }, window: large });
+      await Promise.resolve();
+    });
+    const view = await render(<LiveScreen />);
+    try {
+      // Voice stage renders inside a ScrollView so large accessibility text scrolls vertically.
+      const voiceStage = view.getByTestId('live-voice-controls');
+      expect(voiceStage.props.showsVerticalScrollIndicator).toBe(false);
+      // History is directly reachable from Voice mode too.
+      const voiceHistory = view.getByLabelText('Open Asha chat history');
+      await fireEvent.press(voiceHistory);
+      expect(mockRouterPush).toHaveBeenCalledWith('/chat-history');
+
+      // Start a live call and verify Minimize stays reachable at large text in both Voice and Chat modes.
+      await fireEvent.press(view.getByLabelText('Mock realtime recording'));
+      expect(view.getByTestId('asha-end-call')).toBeTruthy();
+      expect(view.getByLabelText('Minimize Asha')).toBeTruthy();
+
+      // Switching Voice -> Chat -> Voice mid-call never drops the live session.
+      await openChat(view);
+      expect(view.getByLabelText('Minimize Asha')).toBeTruthy();
+      expect(view.getByTestId('composer-mic-toggle').props.accessibilityLabel).toBe('Mute microphone');
+      await fireEvent.press(view.getByTestId('asha-mode-voice'));
+      expect(view.getByTestId('asha-end-call')).toBeTruthy();
+      expect(view.getByText('Your microphone is on')).toBeTruthy();
+    } finally {
+      mockFloatingAvailable = false;
+      mockFloatingVoice = null;
       await view.unmount();
       await flushMicrotasks();
       await act(async () => {

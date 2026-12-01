@@ -44,7 +44,7 @@ export function LiveComposerDock({
   styles,
   suggestionsOpen,
 }: LiveScreenViewProps) {
-  const showSuggestions = !hasTranscriptMessages;
+  const collapseSuggestions = accessibilityCompact || hasTranscriptMessages;
 
   return aiConsent ? (
     <SafeAreaView
@@ -100,65 +100,85 @@ export function LiveComposerDock({
           </Pressable>
         </View>
       ) : null}
-      {showSuggestions ? (
-        accessibilityCompact && !suggestionsOpen ? (
-          <Pressable accessibilityLabel="Suggestions" accessibilityRole="button" onPress={() => setSuggestionsOpen(true)} style={styles.example} testID="asha-suggestions">
-            <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.exampleText}>Suggestions</Text>
-          </Pressable>
-        ) : (
-          <View
-            onLayout={(event) => {
-              const width = event.nativeEvent.layout.width;
-              setChipClipWidth((current) => (current === width ? current : width));
-            }}
-            style={styles.exampleClip}
-          >
-            <View style={[styles.exampleViewport, chipViewportWidth > 0 && { width: chipViewportWidth }]}>
-              <ScrollView
-                horizontal
-                keyboardShouldPersistTaps="handled"
-                showsHorizontalScrollIndicator={false}
-                style={styles.exampleScroller}
-                contentContainerStyle={styles.examples}
-                testID="live-example-chips"
-              >
-                {['Order tea', 'Ask the price', 'Be polite', 'Correct my Hindi'].map((example, index, examples) => (
-                  <View
-                    key={example}
-                    onLayout={(event) => {
-                      const width = event.nativeEvent.layout.width;
-                      setChipWidths((current) => {
-                        if (current[index] === width) return current;
-                        const next = current.slice();
-                        next[index] = width;
-                        return next;
-                      });
-                    }}
-                    style={index < examples.length - 1 ? styles.exampleSpacer : undefined}
+      {collapseSuggestions && !suggestionsOpen ? (
+        <Pressable
+          accessibilityLabel="Suggestions"
+          accessibilityRole="button"
+          onPress={() => setSuggestionsOpen(true)}
+          style={[styles.example, styles.suggestionsToggle]}
+          testID="asha-suggestions"
+        >
+          <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.exampleText}>Suggestions</Text>
+        </Pressable>
+      ) : (
+        <View
+          onLayout={(event) => {
+            const width = event.nativeEvent.layout.width;
+            setChipClipWidth((current) => (current === width ? current : width));
+          }}
+          style={styles.exampleClip}
+        >
+          <View style={[styles.exampleViewport, chipViewportWidth > 0 && { width: chipViewportWidth }]}>
+            <ScrollView
+              horizontal
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+              style={styles.exampleScroller}
+              contentContainerStyle={styles.examples}
+              testID="live-example-chips"
+            >
+              {collapseSuggestions ? (
+                <View style={styles.exampleSpacer}>
+                  <Pressable
+                    accessibilityLabel="Hide suggestions"
+                    accessibilityRole="button"
+                    onPress={() => setSuggestionsOpen(false)}
+                    style={styles.example}
+                    testID="asha-suggestions-hide"
                   >
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      accessibilityState={{ disabled: busy || clearingChat || realtimeLocked }}
-                      isDisabled={busy || clearingChat || realtimeLocked}
-                      onPress={() => { void sendText(example); }}
-                      style={[styles.example, (busy || clearingChat || realtimeLocked) && styles.disabled]}
-                    >
-                      <Text style={styles.exampleText}>{example}</Text>
-                    </PressableFeedback>
-                  </View>
-                ))}
-              </ScrollView>
-              {chipClipWidth > 0 && chipViewportWidth < chipClipWidth - 1 ? (
-                <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={styles.chipFade}>
-                  {Array.from({ length: 6 }, (_, index) => (
-                    <View key={index} style={[styles.chipFadeStrip, { opacity: (index + 1) / 6 }]} />
-                  ))}
+                    <X color={colors.muted} size={16} />
+                  </Pressable>
                 </View>
               ) : null}
-            </View>
+              {['Order tea', 'Ask the price', 'Be polite', 'Correct my Hindi'].map((example, index, examples) => (
+                <View
+                  key={example}
+                  onLayout={(event) => {
+                    const width = event.nativeEvent.layout.width;
+                    setChipWidths((current) => {
+                      if (current[index] === width) return current;
+                      const next = current.slice();
+                      next[index] = width;
+                      return next;
+                    });
+                  }}
+                  style={index < examples.length - 1 ? styles.exampleSpacer : undefined}
+                >
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: busy || clearingChat || realtimeLocked }}
+                    isDisabled={busy || clearingChat || realtimeLocked}
+                    onPress={() => {
+                      if (collapseSuggestions) setSuggestionsOpen(false);
+                      void sendText(example);
+                    }}
+                    style={[styles.example, (busy || clearingChat || realtimeLocked) && styles.disabled]}
+                  >
+                    <Text style={styles.exampleText}>{example}</Text>
+                  </PressableFeedback>
+                </View>
+              ))}
+            </ScrollView>
+            {chipClipWidth > 0 && chipViewportWidth < chipClipWidth - 1 ? (
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={styles.chipFade}>
+                {Array.from({ length: 6 }, (_, index) => (
+                  <View key={index} style={[styles.chipFadeStrip, { opacity: (index + 1) / 6 }]} />
+                ))}
+              </View>
+            ) : null}
           </View>
-        )
-      ) : null}
+        </View>
+      )}
       <View style={styles.composerEntry}>
         {composerMicActionBound ? (
           <Pressable

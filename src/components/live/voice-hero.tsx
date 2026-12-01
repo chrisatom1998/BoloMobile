@@ -15,7 +15,9 @@ import { layout, spacing } from '@/theme';
 
 export function VoiceHero({
   aiConsent,
+  audioError,
   chatHistoryButton,
+  clearAudioError,
   colors,
   compactVoiceLayout,
   composerMicDisabled,
@@ -111,7 +113,17 @@ export function VoiceHero({
       ]}
       testID="voice-conversation-hero"
     >
-      <View style={[styles.voiceStage, compactVoiceLayout && styles.voiceStageCompact]} testID="live-voice-controls">
+      <ScrollView
+        contentContainerStyle={[
+          styles.voiceStage,
+          compactVoiceLayout && styles.voiceStageCompact,
+          styles.voiceStageScrollContent,
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        style={styles.voiceStageScroll}
+        testID="live-voice-controls"
+      >
         <View style={styles.statusPill} testID="asha-voice-status">
           <View style={[styles.statusDot, realtimeStatus === 'recording' && styles.statusDotLive]} />
           <Text
@@ -192,7 +204,20 @@ export function VoiceHero({
             <Text style={styles.settingsLinkText}>Open Settings</Text>
           </Pressable>
         ) : null}
-      </View>
+        {audioError ? (
+          <View style={styles.errorBanner}>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <AlertCircle color={colors.danger} size={16} />
+            </View>
+            <Text accessibilityRole="alert" style={styles.error}>{audioError}</Text>
+            <Pressable accessibilityLabel="Dismiss error" accessibilityRole="button" hitSlop={10} onPress={clearAudioError} testID="live-audio-error-dismiss">
+              <X color={colors.muted} size={16} />
+            </Pressable>
+          </View>
+        ) : null}
+
+        {chatHistoryButton}
+      </ScrollView>
 
       <View style={styles.voiceDock} testID="asha-voice-dock">
         <View style={styles.voiceDockRow}>
