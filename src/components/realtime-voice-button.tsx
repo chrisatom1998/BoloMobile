@@ -46,6 +46,8 @@ type Props = {
   children?: ReactNode;
   /** `dark` renders the saffron orb for the night-coloured Asha screen. Styling only. */
   tone?: 'light' | 'dark';
+  /** Set false when the hosting screen renders its own End live voice session button (for example, in a bottom dock). */
+  showEndButton?: boolean;
   /** `details.kind` carries the typed Bolo API failure so screens never classify by message text. */
   onError: (message: string, details?: RealtimeErrorDetails) => void;
   /** False while the hosting screen is out of view; a microphone check still pending then never starts a session. */
@@ -196,7 +198,7 @@ export function RealtimeVoiceButton(props: Props) {
   return <OwnedRealtimeVoiceButton {...props} />;
 }
 
-function RealtimeVoiceButtonView({ active = true, children, compact = false, disabled = false, motionMode = 'gentle', onDisconnectReady, onError, onMicrophonePhase, onStatusChange, onTurnActionReady, owned, size = 'regular', tone = 'light', unavailable = false, voice }: Props & { owned: boolean; voice: RealtimeVoiceControls }) {
+function RealtimeVoiceButtonView({ active = true, children, compact = false, disabled = false, motionMode = 'gentle', onDisconnectReady, onError, onMicrophonePhase, onStatusChange, onTurnActionReady, owned, showEndButton = true, size = 'regular', tone = 'light', unavailable = false, voice }: Props & { owned: boolean; voice: RealtimeVoiceControls }) {
   const onStatusChangeRef = useRef(onStatusChange);
   const onMicrophonePhaseRef = useRef(onMicrophonePhase);
   const ensuringRef = useRef(false);
@@ -343,6 +345,7 @@ function RealtimeVoiceButtonView({ active = true, children, compact = false, dis
   if (portrait) {
     const recording = voice.status === 'recording';
     const StatusIcon = recording ? MicOff : Mic;
+    const badgeIconColor = !dark || recording ? colors.white : colors.ink;
     return (
       <View style={[styles.stage, styles.stagePortrait, compact && styles.stagePortraitCompact]} testID="realtime-voice-stage">
         <View pointerEvents="none" style={[styles.ring, styles.portraitRingOuter, compact && styles.portraitRingOuterCompact, connected && styles.portraitRingConnected]} />
@@ -365,16 +368,22 @@ function RealtimeVoiceButtonView({ active = true, children, compact = false, dis
             {children}
             <View
               pointerEvents="none"
-              style={[styles.portraitBadge, compact && styles.portraitBadgeCompact, recording && styles.portraitBadgeRecording, voice.status === 'connecting' && styles.portraitBadgeConnecting]}
+              style={[
+                styles.portraitBadge,
+                !dark && styles.portraitBadgeLight,
+                compact && styles.portraitBadgeCompact,
+                recording && styles.portraitBadgeRecording,
+                voice.status === 'connecting' && (dark ? styles.portraitBadgeConnecting : styles.portraitBadgeConnectingLight),
+              ]}
               testID="realtime-voice-portrait-badge"
             >
-              <StatusIcon color={recording ? colors.white : colors.ink} size={compact ? 15 : 17} strokeWidth={2.4} />
+              <StatusIcon color={badgeIconColor} size={compact ? 15 : 17} strokeWidth={2.4} />
             </View>
           </Pressable>
         </Animated.View>
-        {connected ? (
-          <Pressable accessibilityLabel="End live voice session" accessibilityRole="button" onPress={endSession} style={[styles.endButton, styles.endButtonDark, styles.endButtonPortrait]}>
-            <X color={colors.white} size={18} />
+        {connected && showEndButton ? (
+          <Pressable accessibilityLabel="End live voice session" accessibilityRole="button" onPress={endSession} style={[styles.endButton, dark && styles.endButtonDark, styles.endButtonPortrait]}>
+            <X color={dark ? colors.white : colors.danger} size={18} />
           </Pressable>
         ) : null}
       </View>
@@ -455,21 +464,23 @@ const useStyles = makeStyles((c) => ({
   avatarButton: { width: layout.touchTarget, height: layout.touchTarget, borderRadius: radius.pill, overflow: 'hidden' },
   avatarRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   avatarEndButton: { width: layout.touchTarget, height: layout.touchTarget, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.nightSurface, borderColor: c.nightLine, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  // Portrait variant: the 112pt (96pt compact) portrait is the control; rings sit around it.
-  stagePortrait: { width: '100%', height: 144 },
-  stagePortraitCompact: { height: 124 },
-  portraitRingOuter: { width: 144, height: 144, borderWidth: 2, borderColor: c.portraitRingFaint },
-  portraitRingOuterCompact: { width: 124, height: 124 },
+  // Portrait variant: the 148pt (120pt compact) portrait is the control; rings sit around it.
+  stagePortrait: { width: '100%', height: 184 },
+  stagePortraitCompact: { height: 150 },
+  portraitRingOuter: { width: 184, height: 184, borderWidth: 2, borderColor: c.portraitRingFaint },
+  portraitRingOuterCompact: { width: 150, height: 150 },
   portraitRingConnected: { borderColor: c.portraitRing },
-  portraitRingInner: { width: 128, height: 128, borderWidth: 2, borderColor: c.portraitRing },
-  portraitRingInnerCompact: { width: 110, height: 110 },
+  portraitRingInner: { width: 164, height: 164, borderWidth: 2, borderColor: c.portraitRing },
+  portraitRingInnerCompact: { width: 134, height: 134 },
   portraitRingRecording: { borderWidth: 3, borderColor: c.gold },
-  portraitButton: { width: 112, height: 112, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  portraitButtonCompact: { width: 96, height: 96 },
-  portraitBadge: { position: 'absolute', right: 0, bottom: 0, width: 34, height: 34, borderRadius: radius.pill, borderWidth: 3, borderColor: c.night, backgroundColor: c.gold, alignItems: 'center', justifyContent: 'center' },
-  portraitBadgeCompact: { width: 30, height: 30 },
+  portraitButton: { width: 148, height: 148, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  portraitButtonCompact: { width: 120, height: 120 },
+  portraitBadge: { position: 'absolute', right: 4, bottom: 4, width: 36, height: 36, borderRadius: radius.pill, borderWidth: 3, borderColor: c.night, backgroundColor: c.gold, alignItems: 'center', justifyContent: 'center' },
+  portraitBadgeLight: { borderColor: c.background, backgroundColor: c.brand },
+  portraitBadgeCompact: { right: 2, bottom: 2, width: 32, height: 32 },
   portraitBadgeRecording: { backgroundColor: c.orbRecording },
   portraitBadgeConnecting: { backgroundColor: c.heroSubtle },
+  portraitBadgeConnectingLight: { backgroundColor: c.lineStrong },
   endButtonPortrait: { right: 0 },
   disabled: { opacity: layout.voiceUnavailableOpacity },
 }));

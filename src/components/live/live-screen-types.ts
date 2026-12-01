@@ -21,6 +21,7 @@ type LiveSession = ReturnType<typeof useAshaLiveSession>;
 
 export type LiveScreenViewProps = {
   accessibilityCompact: boolean;
+  activeMode: 'voice' | 'chat';
   aiConsent: boolean;
   animatedFollowRef: RefObject<boolean>;
   audioError: string;
@@ -50,6 +51,7 @@ export type LiveScreenViewProps = {
   confirmClearChat: () => void;
   conversationStarted: boolean;
   discardReport: (entryId: string) => void;
+  endVoiceCall: () => void;
   error: string;
   finishPhraseSheet: () => void;
   finishWordSheet: () => void;
@@ -103,6 +105,7 @@ export type LiveScreenViewProps = {
   screenFocused: boolean;
   scrollToChat: () => void;
   sendText: (raw: string) => Promise<boolean>;
+  setActiveMode: Dispatch<SetStateAction<'voice' | 'chat'>>;
   setChipClipWidth: Dispatch<SetStateAction<number>>;
   setChipWidths: Dispatch<SetStateAction<number[]>>;
   setConsentSheetOpen: Dispatch<SetStateAction<boolean>>;

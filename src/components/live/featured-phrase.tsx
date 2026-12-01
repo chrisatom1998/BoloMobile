@@ -34,7 +34,7 @@ export function FeaturedPhrase({
             <Text style={styles.studioPhraseEyebrow}>Featured phrase</Text>
             <Text style={styles.studioPhraseEnglish}>{studioPhrase.en}</Text>
           </View>
-          <View style={styles.studioListenIcon}><Volume2 color={colors.ink} size={18} /></View>
+          <View style={styles.studioListenIcon}><Volume2 color={colors.brandText} size={18} /></View>
         </View>
         <Text accessibilityLanguage="hi-IN" style={styles.studioPhraseHindi}>{studioPhrase.hi}</Text>
         <Text style={styles.studioPhraseLatin}>{studioPhrase.latin}</Text>
