@@ -389,6 +389,7 @@ function keyboardEvent(height: number, gap = 0) {
 
 let mockAiConsent = true;
 let mockFloatingAvailable = false;
+let mockFloatingVoice: Record<string, unknown> | null = null;
 
 jest.mock('@/state/asha-voice-session', () => {
   const actual = jest.requireActual('@/state/asha-voice-session') as Record<string, unknown>;
@@ -399,7 +400,7 @@ jest.mock('@/state/asha-voice-session', () => {
       minimized: false,
       status: 'disconnected' as const,
       isPlaying: false,
-      voice: null,
+      voice: mockFloatingVoice,
       snapshotIds: { current: [] as string[] },
       minimize: () => undefined,
       expand: () => undefined,
@@ -618,6 +619,20 @@ async function flushScrollFrames() {
 
 type Rendered = Awaited<ReturnType<typeof render>>;
 
+async function openChat(view: Rendered) {
+  await fireEvent.press(view.getByTestId('asha-mode-chat'));
+  return view;
+}
+
+async function renderChat() {
+  return openChat(await render(<LiveScreen />));
+}
+
+/** Triggers a mock RealtimeVoiceButton control even while VoiceHero is kept mounted inside hiddenStage in Chat mode. */
+async function fireVoiceMock(view: Rendered, label: string) {
+  await fireEvent.press(view.getByLabelText(label, { includeHiddenElements: true }));
+}
+
 /** Secondary bubble actions (Words, Listen, Report) live behind each bubble's "More actions" button. */
 async function openMoreMenu(view: Rendered, excerpt?: RegExp) {
   const buttons = view.getAllByLabelText(/^More actions:/u);
@@ -686,7 +701,6 @@ describe('live consent layout', () => {
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
     mockVoiceButtonProps.onConnectionStart = undefined;
     const view = await render(<LiveScreen />);
-    const list = view.getByTestId('live-chat-list');
 
     expect(view.getByTestId('asha-header-portrait')).toBeTruthy();
     expect(view.getByText('Greet me like a neighbor and tell me your name')).toBeTruthy();
@@ -697,24 +711,18 @@ describe('live consent layout', () => {
     expect(view.queryByText(/GPT-Live/u)).toBeNull();
     const testIds = collectTestIds(view.toJSON());
     expect(testIds.indexOf('asha-header-portrait')).toBeLessThan(testIds.indexOf('talk-with-asha'));
-    // The voice-language switch only appears once Asha is turned on, so it never shows greyed out.
-    expect(view.queryAllByRole('tab', { name: /Asha voice language/u })).toHaveLength(0);
+    // The mode and language controls only appear once Asha is turned on.
+    expect(view.queryByTestId('asha-mode-toggle')).toBeNull();
+    expect(view.queryByTestId('asha-language-pill')).toBeNull();
     expect(view.queryByLabelText('Create Asha reply')).toBeNull();
     expect(mockVoiceButtonProps.onConnectionStart).toBeUndefined();
     expect(view.queryByTestId('live-input-caption')).toBeNull();
     expect(view.queryByTestId('live-output-caption')).toBeNull();
-    expect(view.queryByText('Your words appear here as you speak.')).toBeNull();
     expect(view.queryByLabelText('Open transcript')).toBeNull();
-    expect(view.queryByText('Ask Asha')).toBeNull();
+    expect(view.queryByTestId('live-chat-list')).toBeNull();
     expect(view.queryByLabelText('Message Asha')).toBeNull();
     expect(view.queryByTestId('composer-mic-toggle')).toBeNull();
     expect(view.queryByTestId('featured-phrase-section')).toBeNull();
-
-    await act(async () => {
-      list.props.onContentSizeChange();
-      await Promise.resolve();
-    });
-
     expect(scrollToEnd).not.toHaveBeenCalled();
 
     await fireEvent.press(view.getByRole('button', { name: 'Talk with Asha' }));
@@ -742,8 +750,8 @@ describe('live consent layout', () => {
 
   it('keeps the invite when consent is off and chat history is already stored', async () => {
     mockAiConsent = true;
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     expect(view.getByLabelText('Asha: Hello there.')).toBeTruthy();
 
     mockAiConsent = false;
@@ -830,7 +838,7 @@ describe('live composer bottom inset', () => {
       listeners.set(event, listener);
       return { remove: jest.fn() };
     }) as unknown as typeof Keyboard.addListener);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     const composerArea = () => view.getByTestId('live-composer-area');
 
     expect(composerArea().props.edges).toEqual({ bottom: 'additive' });
@@ -854,7 +862,7 @@ describe('live composer bottom inset', () => {
       listeners.set(event, listener);
       return { remove: jest.fn() };
     }) as unknown as typeof Keyboard.addListener);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
 
     await act(async () => { expectDefined(listeners.get('keyboardWillShow'))(keyboard); });
     expect(view.getByTestId('live-composer-area').props.edges).toEqual({ bottom: 'additive' });
@@ -871,15 +879,15 @@ describe('suggestion chip row width', () => {
 });
 
 describe('live theme styles', () => {
-  it('paints the chat list, bubbles, and composer from the active palette', () => {
+  it('paints the chat list, bubbles, and composer from Bolo’s warm light editorial palette', () => {
     const styles = createLiveStyles(lightColors);
 
-    expect(styles.list.backgroundColor).toBe(lightColors.night);
+    expect(styles.list.backgroundColor).toBe(lightColors.background);
     expect(styles.ashaMessage.backgroundColor).toBe(lightColors.paperRaised);
     expect(styles.messageText.color).toBe(lightColors.ink);
-    expect(styles.userMessage.backgroundColor).toBe(lightColors.nightSurface);
-    expect(styles.composer.backgroundColor).toBe(lightColors.nightSurface);
-    expect(styles.input.backgroundColor).toBe(lightColors.night);
+    expect(styles.userMessage.backgroundColor).toBe(lightColors.brand);
+    expect(styles.composer.backgroundColor).toBe(lightColors.paper);
+    expect(styles.input.backgroundColor).toBe(lightColors.paperRaised);
     expect(styles.liveVoiceText.lineHeight).toBeGreaterThan(styles.liveVoiceText.fontSize);
     expect(styles.captionLabelBadge.minHeight).toBeGreaterThanOrEqual(30);
     expect(styles.captionLabelBadge.paddingVertical).toBeGreaterThanOrEqual(5);
@@ -917,7 +925,6 @@ describe('live theme styles', () => {
     expect('maxWidth' in styles.headerTitle).toBe(false);
     expect('maxWidth' in styles.heroTitle).toBe(false);
     expect('maxWidth' in styles.heroBody).toBe(false);
-    expect('fontFamily' in styles.heroTitle).toBe(false);
     expect('borderWidth' in styles.privateBadge).toBe(false);
     expect(styles.privateBadge.flexShrink).toBe(0);
     expect(styles.secondaryActionText.flexShrink).toBe(0);
@@ -938,7 +945,7 @@ describe('live theme styles', () => {
     expect(styles.example.flexShrink).toBe(0);
   });
 
-  it.each([1, 1.12, 2])('keeps the chat title off the Last session row at font scale %s', async (fontScale) => {
+  it.each([1, 1.12, 2])('keeps the chat title off the History row in Chat mode at font scale %s', async (fontScale) => {
     const originalWindow = Dimensions.get('window');
     const originalScreen = Dimensions.get('screen');
     const size = { fontScale, height: 852, scale: 3, width: 393 };
@@ -947,14 +954,13 @@ describe('live theme styles', () => {
       await Promise.resolve();
     });
     try {
-      const view = await render(<LiveScreen />);
+      const view = await renderChat();
       const actions = view.getByTestId('ask-asha-actions');
       const accessibilityCompact = fontScale >= layout.accessibilityFontScale;
 
       expect(StyleSheet.flatten(view.getByTestId('ask-asha-heading-block').props.style).flexDirection).toBe('column');
       if (accessibilityCompact) {
         expect(view.queryByTestId('ask-asha-heading')).toBeNull();
-        expect(view.getByText('Your Hindi coach')).toBeTruthy();
         expect(view.queryByTestId('live-example-chips')).toBeNull();
         await fireEvent.press(view.getByLabelText('Suggestions'));
       } else {
@@ -1019,7 +1025,7 @@ describe('immersive live conversation design', () => {
 
   it('does not auto-scroll when the voice header grows during a live session', async () => {
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     const scrollList = (offsetY: number) => {
       view.getByTestId('live-chat-list').props.onScroll({
         nativeEvent: {
@@ -1030,7 +1036,7 @@ describe('immersive live conversation design', () => {
       });
     };
     try {
-      await fireEvent.press(view.getByLabelText('Create Asha reply'));
+      await fireVoiceMock(view, 'Create Asha reply');
       // The tail follow retries once on the next frame (16ms, then two frames).
       // A 20ms wait can clear the spy before that second call, which then looks
       // like the header growth scrolled.
@@ -1041,14 +1047,14 @@ describe('immersive live conversation design', () => {
       expect(scrollToEnd).toHaveBeenNthCalledWith(2, { animated: false });
       scrollToEnd.mockClear();
 
-      await fireEvent.press(view.getByLabelText('Mock realtime ready'));
+      await fireVoiceMock(view, 'Mock realtime ready');
       await act(async () => {
         view.getByTestId('live-chat-list').props.onContentSizeChange();
       });
       expect(scrollToEnd).not.toHaveBeenCalled();
 
       await act(async () => { scrollList(0); });
-      await fireEvent.press(view.getByLabelText('Mock realtime disconnected'));
+      await fireVoiceMock(view, 'Mock realtime disconnected');
       scrollToEnd.mockClear();
       await act(async () => {
         view.getByTestId('live-chat-list').props.onContentSizeChange();
@@ -1070,7 +1076,7 @@ describe('immersive live conversation design', () => {
   it('follows a typed send only after the new message and typing row have rendered', async () => {
     const request = deferred<{ transcript: string; reply: string; language: 'en' }>();
     boloApi.sendMobileChat.mockReturnValue(request.promise);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     const tailHadNewTurn: boolean[] = [];
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd').mockImplementation(() => {
       const list = within(view.getByTestId('live-chat-list'));
@@ -1105,7 +1111,7 @@ describe('immersive live conversation design', () => {
   it('ignores a non-drag scroll during the send animation, then honors one after the scroll ends', async () => {
     const request = deferred<{ transcript: string; reply: string; language: 'en' }>();
     boloApi.sendMobileChat.mockReturnValue(request.promise);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd').mockImplementation(() => undefined);
     try {
       scrollLiveChat(view, 0);
@@ -1144,7 +1150,7 @@ describe('immersive live conversation design', () => {
     mockReducedMotion = true;
     const request = deferred<{ transcript: string; reply: string; language: 'en' }>();
     boloApi.sendMobileChat.mockReturnValue(request.promise);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     const rowVisibleAtScroll: boolean[] = [];
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd').mockImplementation(() => {
       rowVisibleAtScroll.push(within(view.getByTestId('live-chat-list')).queryByLabelText('You: Quiet send.') != null);
@@ -1175,7 +1181,7 @@ describe('immersive live conversation design', () => {
   it('follows an example chip only after its message has rendered', async () => {
     const request = deferred<{ transcript: string; reply: string; language: 'en' }>();
     boloApi.sendMobileChat.mockReturnValue(request.promise);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     const chipVisibleAtScroll: boolean[] = [];
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd').mockImplementation(() => {
       chipVisibleAtScroll.push(within(view.getByTestId('live-chat-list')).queryByLabelText('You: Order tea') != null);
@@ -1206,7 +1212,7 @@ describe('immersive live conversation design', () => {
   it('does not follow an assistant reply that arrives after the reader scrolls back up', async () => {
     const request = deferred<{ transcript: string; reply: string; language: 'en' }>();
     boloApi.sendMobileChat.mockReturnValue(request.promise);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
     try {
       scrollLiveChat(view, 0);
@@ -1232,11 +1238,11 @@ describe('immersive live conversation design', () => {
 
   it('does not follow a realtime voice turn while the reader is away from the tail', async () => {
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     try {
       scrollLiveChat(view, 0);
       scrollToEnd.mockClear();
-      await fireEvent.press(view.getByLabelText('Create Asha reply'));
+      await fireVoiceMock(view, 'Create Asha reply');
       await flushScrollFrames();
 
       const list = within(view.getByTestId('live-chat-list'));
@@ -1252,7 +1258,7 @@ describe('immersive live conversation design', () => {
 
   it('does not follow an unrelated voice turn after a failed send while scrolled up', async () => {
     boloApi.sendMobileChat.mockRejectedValueOnce(new Error('Asha is unavailable.'));
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
     try {
       scrollLiveChat(view, 0);
@@ -1267,7 +1273,7 @@ describe('immersive live conversation design', () => {
       scrollToEnd.mockClear();
       scrollLiveChat(view, 0);
 
-      await fireEvent.press(view.getByLabelText('Create Asha reply'));
+      await fireVoiceMock(view, 'Create Asha reply');
       await flushScrollFrames();
       expect(list.getByLabelText('You: Namaste')).toBeTruthy();
       expect(list.getByLabelText('Asha: Hello there.')).toBeTruthy();
@@ -1281,9 +1287,9 @@ describe('immersive live conversation design', () => {
 
   it('does not follow the tail when a send is rejected', async () => {
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     try {
-      await fireEvent.press(view.getByLabelText('Mock realtime ready'));
+      await fireVoiceMock(view, 'Mock realtime ready');
       scrollLiveChat(view, 0);
       scrollToEnd.mockClear();
       await act(async () => {
@@ -1301,7 +1307,7 @@ describe('immersive live conversation design', () => {
     }
   });
 
-  it('uses the voice-first hierarchy from the supplied design without hiding typed coaching', async () => {
+  it('uses the Warm Editorial Studio voice-first hierarchy and cleanly switches to Chat mode', async () => {
     const originalWindow = Dimensions.get('window');
     const originalScreen = Dimensions.get('screen');
     const phone = { ...originalWindow, fontScale: 1, height: 852, width: 393 };
@@ -1311,66 +1317,96 @@ describe('immersive live conversation design', () => {
     });
     const view = await render(<LiveScreen />);
     try {
-    const hero = view.getByTestId('voice-conversation-hero');
+      expect(view.getByText('Asha')).toBeTruthy();
+      expect(view.getByTestId('asha-mode-toggle')).toBeTruthy();
+      expect(view.getByTestId('asha-voice-dock')).toBeTruthy();
+      expect(view.getByTestId('open-live-translate')).toBeTruthy();
+      expect(view.getByTestId('asha-voice-orb').props.accessibilityLabel).toBe('Start a voice conversation');
+      expect(view.getByLabelText('Open transcript')).toBeTruthy();
+      expect(view.getByText('Ready when you are')).toBeTruthy();
+      expect(view.getByText('Tap Asha to start talking with her.')).toBeTruthy();
+      expect(view.queryByTestId('live-caption-label-badge')).toBeNull();
+      expect(view.queryByTestId('live-input-caption')).toBeNull();
+      expect(view.queryByTestId('live-output-caption')).toBeNull();
+      // In Voice mode, chat list and composer stay tucked away until Chat mode is opened.
+      expect(view.queryByTestId('live-chat-list')).toBeNull();
+      expect(view.queryByLabelText('Message Asha')).toBeNull();
 
-    expect(StyleSheet.flatten(hero.props.style).backgroundColor).toBe(lightColors.night);
-    expect(StyleSheet.flatten(hero.props.style).minHeight).toBeUndefined();
-    expect(view.getByText('Your Hindi coach')).toBeTruthy();
-    expect(view.getAllByText('Speak with Asha')).toHaveLength(1);
-    expect(view.getByText('Ready when you are')).toBeTruthy();
-    expect(view.getByText('Tap Asha to start talking with her.')).toBeTruthy();
-    expect(view.getAllByText(/Tap Asha/u)).toHaveLength(1);
-    expect(view.queryByText(/orb/u)).toBeNull();
-    expect(view.queryByTestId('live-caption-label-badge')).toBeNull();
-    expect(view.queryByTestId('live-input-caption')).toBeNull();
-    expect(view.queryByTestId('live-output-caption')).toBeNull();
-    expect(view.queryByText('Your words appear here as you speak.')).toBeNull();
-    expect(view.queryByText('Asha’s words appear here as she speaks.')).toBeNull();
-    expect(view.queryByText('LIVE')).toBeNull();
-    expect(view.queryByText('Tap the orb and ask anything in Hindi.')).toBeNull();
-    expect(view.queryByText('Live Asha caption')).toBeNull();
-    expect(view.queryByLabelText('Open text phrase help')).toBeNull();
-    expect(view.queryByLabelText('Connect with Asha')).toBeNull();
-    expect(view.queryByLabelText('Unmute microphone')).toBeNull();
-    expect(view.queryByText('Live microphone')).toBeNull();
-    expect(view.getByTestId('composer-mic-toggle').props.accessibilityLabel).toBe('Start a voice conversation');
-    expect(view.getByText('Ask Asha')).toBeTruthy();
-    expect(view.getByText('How do I say…?')).toBeTruthy();
-    expect(view.getByLabelText('Open transcript')).toBeTruthy();
-    expect(view.queryByLabelText('Go back')).toBeNull();
-    expect(view.getByTestId('featured-phrase-section')).toBeTruthy();
-    expect(within(hero).queryByText('Featured phrase')).toBeNull();
+      await fireEvent.press(view.getByLabelText('Mock realtime connecting'));
+      expect(view.getByText('Connecting to Asha')).toBeTruthy();
+      await fireEvent.press(view.getByLabelText('Mock realtime recording'));
+      expect(view.getByText('Your microphone is on')).toBeTruthy();
+      expect(view.getByTestId('asha-end-call')).toBeTruthy();
+      await fireEvent.press(view.getByLabelText('Mock realtime responding'));
+      expect(view.getByText('Asha is speaking')).toBeTruthy();
+      await fireEvent.press(view.getByLabelText('Mock realtime disconnected'));
+      expect(view.queryByTestId('asha-end-call')).toBeNull();
 
-    const sheet = view.getByTestId('ask-asha-sheet');
-    const sheetStyle = StyleSheet.flatten(sheet.props.style);
-    expect(sheetStyle.marginTop).toBeLessThan(0);
-    expect(sheetStyle.borderTopLeftRadius).toBeGreaterThanOrEqual(30);
-    expect(view.queryByTestId('ask-asha-sheet-handle')).toBeNull();
-
-    await fireEvent.press(view.getByLabelText('Mock realtime connecting'));
-    expect(view.getByText('Connecting to Asha')).toBeTruthy();
-    await fireEvent.press(view.getByLabelText('Mock realtime recording'));
-    expect(view.getByText('Your microphone is on')).toBeTruthy();
-    await fireEvent.press(view.getByLabelText('Mock realtime responding'));
-    expect(view.getByText('Asha is speaking')).toBeTruthy();
-    await fireEvent.press(view.getByLabelText('Mock realtime disconnected'));
-    expect(view.queryByText('Live Asha caption')).toBeNull();
-
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
-    expect(view.queryByText('Ready when you are')).toBeNull();
-    expect(view.getByText('Tap Asha to start talking with her.')).toBeTruthy();
-    expect(view.getByTestId('asha-voice-status')).toBeTruthy();
-    expect(within(view.getByTestId('live-chat-list')).queryByTestId('composer-mic-toggle')).toBeNull();
-    expect(view.getByTestId('composer-mic-toggle').props.accessibilityLabel).toBe('Start a voice conversation');
-    expect(view.queryByText('How do I say…?')).toBeNull();
-    // With no call in progress, the line shows once, in the chat, not again as a live caption.
-    expect(view.queryByTestId('live-input-caption')).toBeNull();
-    expect(view.queryByTestId('live-output-caption')).toBeNull();
-    expect(view.getByLabelText('Asha: Hello there.')).toBeTruthy();
-    expect(view.queryByLabelText('Connect with Asha')).toBeNull();
-
-    expect(view.getByLabelText('Message Asha')).toBeTruthy();
+      await fireEvent.press(view.getByLabelText('Create Asha reply'));
+      // Switch to Chat mode to read the saved voice reply and access typed coaching.
+      await openChat(view);
+      expect(view.getByLabelText('Asha: Hello there.')).toBeTruthy();
+      expect(view.getByTestId('composer-mic-toggle').props.accessibilityLabel).toBe('Start a voice conversation');
+      expect(view.getByLabelText('Message Asha')).toBeTruthy();
+      // Suggestion chips collapse behind a compact Suggestions button once a conversation exists.
+      expect(view.queryByTestId('live-example-chips')).toBeNull();
+      await fireEvent.press(view.getByTestId('asha-suggestions'));
+      expect(view.getByTestId('live-example-chips')).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Order tea' })).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Correct my Hindi' })).toBeTruthy();
+      await fireEvent.press(view.getByTestId('asha-suggestions-hide'));
+      expect(view.queryByTestId('live-example-chips')).toBeNull();
     } finally {
+      await view.unmount();
+      await flushMicrotasks();
+      await act(async () => {
+        Dimensions.set({ screen: originalScreen, window: originalWindow });
+        await Promise.resolve();
+      });
+    }
+  });
+
+  it('keeps History, Minimize, large-text scrolling, and active voice calls intact across Voice and Chat modes', async () => {
+    const originalWindow = Dimensions.get('window');
+    const originalScreen = Dimensions.get('screen');
+    const large = { ...originalWindow, fontScale: 2, height: 852, width: 393 };
+    mockFloatingAvailable = true;
+    mockFloatingVoice = {
+      disconnect: jest.fn(),
+      finishTurn: jest.fn(),
+      microphoneEnabled: false,
+      startTurn: jest.fn(),
+      status: 'disconnected',
+    };
+    await act(async () => {
+      Dimensions.set({ screen: { ...originalScreen, ...large }, window: large });
+      await Promise.resolve();
+    });
+    const view = await render(<LiveScreen />);
+    try {
+      // Voice stage renders inside a ScrollView so large accessibility text scrolls vertically.
+      const voiceStage = view.getByTestId('live-voice-controls');
+      expect(voiceStage.props.showsVerticalScrollIndicator).toBe(false);
+      // History is directly reachable from Voice mode too.
+      const voiceHistory = view.getByLabelText('Open Asha chat history');
+      await fireEvent.press(voiceHistory);
+      expect(mockRouterPush).toHaveBeenCalledWith('/chat-history');
+
+      // Start a live call and verify Minimize stays reachable at large text in both Voice and Chat modes.
+      await fireEvent.press(view.getByLabelText('Mock realtime recording'));
+      expect(view.getByTestId('asha-end-call')).toBeTruthy();
+      expect(view.getByLabelText('Minimize Asha')).toBeTruthy();
+
+      // Switching Voice -> Chat -> Voice mid-call never drops the live session.
+      await openChat(view);
+      expect(view.getByLabelText('Minimize Asha')).toBeTruthy();
+      expect(view.getByTestId('composer-mic-toggle').props.accessibilityLabel).toBe('Mute microphone');
+      await fireEvent.press(view.getByTestId('asha-mode-voice'));
+      expect(view.getByTestId('asha-end-call')).toBeTruthy();
+      expect(view.getByText('Your microphone is on')).toBeTruthy();
+    } finally {
+      mockFloatingAvailable = false;
+      mockFloatingVoice = null;
       await view.unmount();
       await flushMicrotasks();
       await act(async () => {
@@ -1408,6 +1444,7 @@ describe('immersive live conversation design', () => {
     await fireEvent.press(view.getByLabelText('Mock realtime disconnected'));
     expect(view.queryByTestId('live-input-caption')).toBeNull();
     expect(view.queryByTestId('live-output-caption')).toBeNull();
+    await openChat(view);
     expect(view.getByLabelText('You: I speak Hindi')).toBeTruthy();
 
     await view.unmount();
@@ -1445,31 +1482,25 @@ describe('immersive live conversation design', () => {
     await flushMicrotasks();
   });
 
-  it('keeps a compact mute control beside the composer after messages exist', async () => {
+  it('keeps a compact mute control beside the composer after messages exist and keeps the voice session mounted across Voice/Chat switches', async () => {
     const view = await render(<LiveScreen />);
 
     const portrait = view.getByTestId('asha-header-portrait');
-    expect(StyleSheet.flatten(portrait.props.style)).toEqual(expect.objectContaining({ height: 112, width: 112 }));
+    expect(StyleSheet.flatten(portrait.props.style)).toEqual(expect.objectContaining({ height: 148, width: 148 }));
     expect(view.getAllByText('Asha portrait')).toHaveLength(1);
-    expect(view.queryByText('Continue with Asha')).toBeNull();
-    expect(view.queryByLabelText('Connect with Asha')).toBeNull();
-    expect(view.queryByText('Live microphone')).toBeNull();
-    expect(view.getByTestId('composer-mic-toggle').props.accessibilityLabel).toBe('Start a voice conversation');
+    expect(view.getByTestId('asha-voice-orb').props.accessibilityLabel).toBe('Start a voice conversation');
 
     await fireEvent.press(view.getByLabelText('Create Asha reply'));
     await fireEvent.press(view.getByLabelText('Mock realtime ready'));
+    expect(within(view.getByTestId('asha-voice-status')).getByText('MUTED · PRIVATE')).toBeTruthy();
 
-    expect(view.queryByLabelText('Connect with Asha')).toBeNull();
-    expect(view.queryByText('Live microphone')).toBeNull();
-    expect(view.queryByText('Your microphone is muted')).toBeNull();
-    expect(view.getByText('Tap Asha to unmute and join the conversation.')).toBeTruthy();
-    expect(within(view.getByTestId('asha-voice-status')).getByText('MUTED')).toBeTruthy();
-    const unmute = view.getByLabelText('Unmute microphone');
+    await openChat(view);
+    const unmute = view.getByTestId('composer-mic-toggle');
+    expect(unmute.props.accessibilityLabel).toBe('Unmute microphone');
     expect(unmute.props.accessibilityHint).toBe('Mutes or unmutes your microphone.');
-    expect(within(view.getByTestId('live-chat-list')).queryByLabelText('Unmute microphone')).toBeNull();
+    expect(within(view.getByTestId('live-chat-list')).queryByTestId('composer-mic-toggle')).toBeNull();
     await fireEvent.press(unmute);
-    expect(view.getByLabelText('Mute microphone')).toBeTruthy();
-    expect(view.getByText('Speak naturally, even while Asha talks. Tap to mute.')).toBeTruthy();
+    expect(view.getByTestId('composer-mic-toggle').props.accessibilityLabel).toBe('Mute microphone');
 
     await view.unmount();
     await flushMicrotasks();
@@ -1478,15 +1509,15 @@ describe('immersive live conversation design', () => {
   it('hides the composer mic when a floating session has no voice controls', async () => {
     mockFloatingAvailable = true;
     try {
-      const view = await render(<LiveScreen />);
+      const view = await renderChat();
       boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: 'Hello there.', language: 'en' });
       await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Need a conversation first.');
       await fireEvent.press(view.getByLabelText('Send message'));
       await flushMicrotasks();
 
       expect(view.getByLabelText('Asha: Hello there.')).toBeTruthy();
-      expect(view.queryByTestId('asha-header-portrait')).toBeTruthy();
-      expect(view.queryByLabelText('Create Asha reply')).toBeNull();
+      expect(view.queryByTestId('asha-header-portrait', { includeHiddenElements: true })).toBeTruthy();
+      expect(view.queryByLabelText('Create Asha reply', { includeHiddenElements: true })).toBeNull();
       expect(view.queryByTestId('composer-mic-toggle')).toBeNull();
       expect(view.queryByLabelText('Connect with Asha')).toBeNull();
       expect(view.queryByText('Live microphone')).toBeNull();
@@ -1519,6 +1550,7 @@ describe('immersive live conversation design', () => {
     const view = await render(<LiveScreen />);
 
     await fireEvent.press(view.getByLabelText('Create long Devanagari Asha reply'));
+    await openChat(view);
 
     // The default script preference is "both": Devanagari in Tiro, then exactly one romanization per run.
     const message = view.getByLabelText(`Asha: ${displayReply}`);
@@ -1571,7 +1603,7 @@ describe('immersive live conversation design', () => {
     await flushMicrotasks();
   });
 
-  it('compresses the raised sheet header on short iPhones so the title remains above the composer', async () => {
+  it('compresses the Chat header on short iPhones so the transcript remains above the composer', async () => {
     const originalWindow = Dimensions.get('window');
     const originalScreen = Dimensions.get('screen');
     const compactSize = { fontScale: 1, height: 667, scale: 1, width: 375 };
@@ -1580,13 +1612,10 @@ describe('immersive live conversation design', () => {
       await Promise.resolve();
     });
     try {
-      const view = await render(<LiveScreen />);
-      const heroStyle = StyleSheet.flatten(view.getByTestId('voice-conversation-hero').props.style);
+      const view = await renderChat();
       const sheetStyle = StyleSheet.flatten(view.getByTestId('ask-asha-sheet').props.style);
       const headingStyle = StyleSheet.flatten(view.getByTestId('ask-asha-heading').props.style);
 
-      expect(heroStyle.gap).toBe(4);
-      expect(heroStyle.minHeight).toBeUndefined();
       expect(sheetStyle.gap).toBe(4);
       expect(sheetStyle.paddingTop).toBe(4);
       expect(headingStyle.gap).toBe(0);
@@ -1600,7 +1629,7 @@ describe('immersive live conversation design', () => {
     }
   });
 
-  it('reflows the Asha identity before medium Dynamic Type can clip it on a narrow iPhone', async () => {
+  it('reflows the Asha header before medium Dynamic Type can clip it on a narrow iPhone', async () => {
     const originalWindow = Dimensions.get('window');
     const originalScreen = Dimensions.get('screen');
     const enlargedNarrowSize = { fontScale: 1.25, height: 844, scale: 1, width: 320 };
@@ -1616,8 +1645,7 @@ describe('immersive live conversation design', () => {
 
       expect(topbarStyle.flexDirection).toBe('column');
       expect(topbarStyle.paddingRight).toBe(0);
-      expect(header.getByText('Speak with Asha').props.numberOfLines).toBeUndefined();
-      expect(view.getByText('Your Hindi coach').props.numberOfLines).toBeUndefined();
+      expect(header.getByText('Asha').props.numberOfLines).toBeUndefined();
       await view.unmount();
       await flushMicrotasks();
     } finally {
@@ -1639,17 +1667,14 @@ describe('immersive live conversation design', () => {
     try {
       const view = await render(<LiveScreen />);
       const topbarStyle = StyleSheet.flatten(view.getByTestId('asha-header-topbar').props.style);
-      const titleStyle = StyleSheet.flatten(view.getByText('Speak with Asha').props.style);
-      const askStyle = StyleSheet.flatten(view.getByText('How do I say…?').props.style);
+      const titleStyle = StyleSheet.flatten(view.getByText('Asha').props.style);
 
       expect(topbarStyle.flexDirection).toBe('row');
       expect(titleStyle.textAlign).toBe('left');
       expect(titleStyle.fontFamily).toBe(displayFont);
-      expect(askStyle.textAlign).toBe('left');
-      expect(askStyle.fontFamily).not.toBe(displayFont);
-      expect(view.getByText('English')).toBeTruthy();
-      expect(view.getByText('Hindi')).toBeTruthy();
-      expect('borderWidth' in StyleSheet.flatten(view.getByLabelText('Private conversation').props.style)).toBe(false);
+      expect(view.getByTestId('asha-mode-voice')).toBeTruthy();
+      expect(view.getByTestId('asha-mode-chat')).toBeTruthy();
+      expect(view.getByTestId('asha-language-pill')).toBeTruthy();
       await view.unmount();
       await flushMicrotasks();
     } finally {
@@ -1674,20 +1699,19 @@ describe('immersive live conversation design', () => {
       await Promise.resolve();
     });
     try {
-      const view = await render(<LiveScreen />);
-      await fireEvent.press(view.getByLabelText('Create Asha reply'));
+      const view = await renderChat();
       expect(view.getByLabelText('Settings')).toBeTruthy();
-      await fireEvent.press(view.getByLabelText('Asha voice language'));
-      expect(view.getByText('English')).toBeTruthy();
+      expect(view.getByTestId('asha-language-pill')).toBeTruthy();
 
       await act(async () => { expectDefined(listeners.get('keyboardWillShow'))(keyboardEvent(336)); });
-      expect(view.getByText('Speak with Asha')).toBeTruthy();
+      expect(within(view.getByTestId('asha-header-topbar')).getByText('Asha')).toBeTruthy();
       expect(view.queryByLabelText('Settings')).toBeNull();
-      expect(view.queryByText('English')).toBeNull();
+      expect(view.queryByTestId('asha-language-pill')).toBeNull();
+      expect(view.queryByTestId('asha-mode-toggle')).toBeNull();
 
       await act(async () => { expectDefined(listeners.get('keyboardWillHide'))(); });
       expect(view.getByLabelText('Settings')).toBeTruthy();
-      expect(view.getByText('English')).toBeTruthy();
+      expect(view.getByTestId('asha-language-pill')).toBeTruthy();
       await view.unmount();
       await flushMicrotasks();
     } finally {
@@ -1698,7 +1722,7 @@ describe('immersive live conversation design', () => {
     }
   });
 
-  it('wraps header labels at the largest text size and collapses after a message', async () => {
+  it('wraps header labels at the largest text size and keeps Chat composer reachable', async () => {
     const originalWindow = Dimensions.get('window');
     const originalScreen = Dimensions.get('screen');
     const largest = { fontScale: 3.12, height: 852, scale: 3, width: 393 };
@@ -1707,28 +1731,18 @@ describe('immersive live conversation design', () => {
       await Promise.resolve();
     });
     try {
-      const view = await render(<LiveScreen />);
-      const topbarStyle = StyleSheet.flatten(view.getByTestId('asha-header-topbar').props.style);
-      const title = view.getByText('Speak with Asha');
-      const subtitle = view.getByText('Your Hindi coach');
-      const privateText = view.getByText('Private');
-      const ready = view.getByText('READY');
+      const view = await renderChat();
+      const topbar = view.getByTestId('asha-header-topbar');
+      const topbarStyle = StyleSheet.flatten(topbar.props.style);
+      const title = within(topbar).getByText('Asha');
 
       expect(topbarStyle.flexDirection).toBe('row');
       expect(topbarStyle.flexWrap).toBe('wrap');
-      expect(title.props.numberOfLines).toBe(1);
       expect(title.props.maxFontSizeMultiplier).toBe(layout.headerFontScaleCap);
-      expect(subtitle.props.maxFontSizeMultiplier).toBe(layout.headerFontScaleCap);
-      expect(StyleSheet.flatten(subtitle.props.style).paddingLeft).toBe(spacing.lg);
-      expect(privateText.props.maxFontSizeMultiplier).toBe(layout.headerFontScaleCap);
-      expect(StyleSheet.flatten(privateText.props.style).color).toBe(lightColors.heroSubtle);
-      expect(ready.props.maxFontSizeMultiplier).toBe(layout.headerFontScaleCap);
       expect(view.queryByText('How do I say…?')).toBeNull();
-      expect(view.queryByText('English')).toBeNull();
       expect(view.getByLabelText('Asha: Hi! Tell me what you would like to practice. Choose English or Hindi for my replies above.')).toBeTruthy();
       expect(view.getByLabelText('Suggestions')).toBeTruthy();
       expect(view.queryByTestId('live-example-chips')).toBeNull();
-      expect(StyleSheet.flatten(view.getByTestId('asha-header-portrait').props.style).height).toBe(layout.touchTarget);
       expect(StyleSheet.flatten(view.getByLabelText('Message Asha').props.style).minHeight).toBe(
         (typeScale.body.lineHeight ?? 0) * Math.min(3.12, layout.composerFontScaleCap) * layout.composerLines + spacing.lg * 2 + layout.composerLineSlack,
       );
@@ -1736,18 +1750,10 @@ describe('immersive live conversation design', () => {
       expect(StyleSheet.flatten(view.getByTestId('composer-mic-toggle').props.style).alignSelf).toBe('flex-end');
       expect(StyleSheet.flatten(view.getByLabelText('Send message').props.style).alignSelf).toBe('flex-end');
 
-      await fireEvent.press(view.getByLabelText('Asha voice language'));
-      expect(view.getByText('English').props.maxFontSizeMultiplier).toBe(layout.headerFontScaleCap);
-      expect(view.getByText('Hindi')).toBeTruthy();
-
-      await fireEvent.press(view.getByLabelText('Create Asha reply'));
-      expect(view.getByText('Your Hindi coach')).toBeTruthy();
-      expect(view.getByLabelText('Asha: Hi! Tell me what you would like to practice. Choose English or Hindi for my replies above.')).toBeTruthy();
-      expect(StyleSheet.flatten(view.getByTestId('asha-header-portrait').props.style).height).toBe(layout.touchTarget);
+      await fireVoiceMock(view, 'Create Asha reply');
       expect(view.getByText('Clear chat')).toBeTruthy();
       expect(view.getByText('History')).toBeTruthy();
       expect(view.getByLabelText('Settings')).toBeTruthy();
-      expect(view.getByLabelText('Open transcript')).toBeTruthy();
       await view.unmount();
       await flushMicrotasks();
     } finally {
@@ -1758,7 +1764,7 @@ describe('immersive live conversation design', () => {
     }
   });
 
-  it('collapses the voice header while the thread is scrolled and restores it at the top', async () => {
+  it('collapses the Ask Asha heading while the chat thread is scrolled and restores it at the top', async () => {
     const originalWindow = Dimensions.get('window');
     const originalScreen = Dimensions.get('screen');
     const phone = { ...originalWindow, fontScale: 1, height: 852, width: 393 };
@@ -1766,7 +1772,7 @@ describe('immersive live conversation design', () => {
       Dimensions.set({ screen: { ...originalScreen, ...phone }, window: phone });
       await Promise.resolve();
     });
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     const scrollList = (offsetY: number) => {
       view.getByTestId('live-chat-list').props.onScroll({
         nativeEvent: {
@@ -1781,9 +1787,6 @@ describe('immersive live conversation design', () => {
       expect(view.getByText('How do I say…?')).toBeTruthy();
       await act(async () => { scrollList(layout.headerCollapseOffset + 8); });
       expect(view.queryByText('How do I say…?')).toBeNull();
-      // The photo and its rings shrink together, so the photo still fills the orb.
-      expect(StyleSheet.flatten(view.getByTestId('asha-header-portrait').props.style).height).toBe(96);
-      expect(mockVoiceButtonProps.compact).toBe(true);
       await act(async () => { scrollList(0); });
       expect(view.getByText('How do I say…?')).toBeTruthy();
     } finally {
@@ -1805,9 +1808,9 @@ describe('immersive live conversation design', () => {
       await Promise.resolve();
     });
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     try {
-      await fireEvent.press(view.getByLabelText('Create Asha reply'));
+      await fireVoiceMock(view, 'Create Asha reply');
       await act(async () => {
         view.getByTestId('live-chat-list').props.onScroll({
           nativeEvent: {
@@ -1851,8 +1854,8 @@ describe('generated-message reporting', () => {
       .mockImplementationOnce(() => firstRequest.promise)
       .mockResolvedValueOnce({ reported: true });
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await pressReplyAction(view, /Report reply:/u);
 
     const firstReason = (alert.mock.calls[0]?.[2] as { onPress?: () => void }[] | undefined)?.[0]?.onPress;
@@ -1897,8 +1900,8 @@ describe('generated-message reporting', () => {
       return request.promise;
     });
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await pressReplyAction(view, /Report reply:/u);
     const reason = (alert.mock.calls[0]?.[2] as { onPress?: () => void }[] | undefined)?.[0]?.onPress;
     await act(async () => {
@@ -1922,7 +1925,7 @@ describe('offline capture and queued reports', () => {
     mockOutboxClassification = 'permanent';
   });
 
-  it('shows a setup error on the Asha screen when the live URL is missing, and keeps typing available', async () => {
+  it('shows a setup error on the Asha screen when the live URL is missing, and switches to typing via Type to Asha', async () => {
     boloApi.liveVoiceConfigError.mockReturnValue('Live voice isn’t available right now. You can still type to Asha.');
     const view = await render(<LiveScreen />);
     const card = view.getByTestId('live-voice-config-error');
@@ -1943,19 +1946,18 @@ describe('offline capture and queued reports', () => {
     const voice = view.getByLabelText('Asha voice, unavailable');
     expect(voice.props.accessibilityState).toEqual({ disabled: true });
     expect(StyleSheet.flatten(voice.props.style).opacity).toBe(layout.voiceUnavailableOpacity);
-    expect(view.getByText('Voice off')).toBeTruthy();
+    expect(view.getByText('VOICE OFF')).toBeTruthy();
     expect(view.queryByText('Tap Asha to start talking with her.')).toBeNull();
     expect(view.queryByRole('button', { name: 'Talk with Asha' })).toBeNull();
+    const voiceOrb = view.getByTestId('asha-voice-orb');
+    expect(voiceOrb.props.accessibilityState).toEqual({ disabled: true });
+    const focus = jest.spyOn(TextInput.prototype, 'focus').mockImplementation(() => undefined);
+    await fireEvent.press(view.getByTestId('type-to-asha'));
+    expect(view.getByLabelText('Message Asha')).toBeTruthy();
     const composerMic = view.getByTestId('composer-mic-toggle');
     expect(composerMic.props.accessibilityState).toEqual({ disabled: true });
     expect(StyleSheet.flatten(composerMic.props.style).opacity).toBe(layout.voiceUnavailableOpacity);
-    const headerIds = collectTestIds(view.toJSON());
-    expect(headerIds.indexOf('voice-conversation-hero')).toBeGreaterThanOrEqual(0);
-    expect(headerIds.indexOf('voice-conversation-hero')).toBeLessThan(headerIds.indexOf('live-voice-config-error'));
-    const focus = jest.spyOn(TextInput.prototype, 'focus').mockImplementation(() => undefined);
-    await fireEvent.press(view.getByTestId('type-to-asha'));
     expect(focus).toHaveBeenCalled();
-    expect(view.getByLabelText('Message Asha')).toBeTruthy();
     focus.mockRestore();
     await view.unmount();
   });
@@ -2021,9 +2023,9 @@ describe('offline capture and queued reports', () => {
     chatArchive.archiveAshaChat.mockClear();
     chatArchive.deleteAllAshaChats.mockClear();
     appState.__clearChatHistoryMock.mockClear();
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     expect(view.queryByLabelText('Start a new chat with Asha')).toBeNull();
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    await fireVoiceMock(view, 'Create Asha reply');
     await fireEvent.press(view.getByLabelText('Start a new chat with Asha'));
     await flushMicrotasks();
     expect(chatArchive.archiveAshaChat).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ text: 'Hello there.' })]));
@@ -2037,7 +2039,7 @@ describe('offline capture and queued reports', () => {
   it('drops a typed reply still on its way when Chat history swaps in a past chat', async () => {
     let finish!: (value: { reply: string; language: 'en' }) => void;
     boloApi.sendMobileChat.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'An old question');
     await fireEvent.press(view.getByLabelText('Send message'));
     await flushMicrotasks();
@@ -2055,10 +2057,10 @@ describe('offline capture and queued reports', () => {
   });
 
   it('spaces Clear chat, New chat and History evenly, and keeps History on the right when it is alone', async () => {
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     // Empty chat: History is the only button and stays at the right edge.
     expect(StyleSheet.flatten(view.getByTestId('ask-asha-history-slot').props.style).marginLeft).toBe('auto');
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    await fireVoiceMock(view, 'Create Asha reply');
     // Three buttons: no auto margin, so the row's space-between gives equal gaps.
     expect(StyleSheet.flatten(view.getByTestId('ask-asha-actions').props.style).justifyContent).toBe('space-between');
     expect(StyleSheet.flatten(view.getByTestId('ask-asha-history-slot').props.style).marginLeft).toBe(0);
@@ -2090,20 +2092,20 @@ describe('offline capture and queued reports', () => {
   });
 
   it('keeps the transcript and shows an interrupted banner after a lost connection until the next session starts', async () => {
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Mock realtime connecting'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Mock realtime connecting');
     await flushMicrotasks();
-    await fireEvent.press(view.getByLabelText('Mock realtime ready'));
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    await fireVoiceMock(view, 'Mock realtime ready');
+    await fireVoiceMock(view, 'Create Asha reply');
     expect(view.queryByTestId('live-interrupted-banner')).toBeNull();
 
-    await fireEvent.press(view.getByLabelText('Mock session interrupted'));
+    await fireVoiceMock(view, 'Mock session interrupted');
     const banner = view.getByTestId('live-interrupted-banner');
     expect(within(banner).getByText('Connection lost. This conversation is saved on your device.')).toBeTruthy();
     expect(banner.props.accessibilityLiveRegion).toBe('polite');
     expect(view.getByLabelText('Asha: Hello there.')).toBeTruthy();
 
-    await fireEvent.press(view.getByLabelText('Mock session starting'));
+    await fireVoiceMock(view, 'Mock session starting');
     expect(view.queryByTestId('live-interrupted-banner')).toBeNull();
     await view.unmount();
   });
@@ -2112,8 +2114,8 @@ describe('offline capture and queued reports', () => {
     mockOutboxClassification = 'transient';
     boloApi.reportGeneratedMessage.mockRejectedValueOnce(new Error('Bolo is unavailable right now. Check your connection and try again.'));
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await pressReplyAction(view, /Report reply:/u);
     const reason = (alert.mock.calls[0]?.[2] as { onPress?: () => void }[] | undefined)?.[1]?.onPress;
     await act(async () => {
@@ -2152,8 +2154,8 @@ describe('offline capture and queued reports', () => {
     mockOutboxClassification = 'transient';
     boloApi.reportGeneratedMessage.mockRejectedValueOnce(Object.assign(new Error('Slow down'), { retryAfterMs: 60 * 60 * 1000 }));
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await pressReplyAction(view, /Report reply:/u);
     const reason = (alert.mock.calls[0]?.[2] as { onPress?: () => void }[] | undefined)?.[1]?.onPress;
     await act(async () => {
@@ -2172,8 +2174,8 @@ describe('offline capture and queued reports', () => {
     sessionLog.findAshaSessionIdForRow.mockReturnValueOnce('session-7');
     boloApi.reportGeneratedMessage.mockRejectedValueOnce(new Error('offline'));
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await pressReplyAction(view, /Report reply:/u);
     const reason = (alert.mock.calls[0]?.[2] as { onPress?: () => void }[] | undefined)?.[1]?.onPress;
     await act(async () => {
@@ -2191,7 +2193,7 @@ describe('offline capture and queued reports', () => {
       queuedEntry({ id: 'orphan-failed', state: 'failed', lastError: 'Bolo stopped retrying after too many attempts.', payload: { message: 'An earlier reply that was cleared.', reason: 'incorrect_or_misleading', messageId: 'gone-row' } }),
       queuedEntry({ id: 'typed', payload: { message: 'A typed reply without a row id.', reason: 'unsafe_or_inappropriate' } }),
     ];
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     const list = view.getByTestId('queued-reports');
     expect(within(list).getByRole('header', { name: 'Reports waiting to send' })).toBeTruthy();
     expect(within(list).getAllByTestId('queued-report-row')).toHaveLength(2);
@@ -2206,7 +2208,7 @@ describe('offline capture and queued reports', () => {
     mockOutboxEntries = [queuedEntry()];
     await act(async () => { view.rerender(<LiveScreen />); });
     expect(view.queryByTestId('queued-reports')).toBeTruthy();
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    await fireVoiceMock(view, 'Create Asha reply');
     expect(view.queryByTestId('queued-reports')).toBeNull();
     expect(view.getByLabelText(/Report queued:/u)).toBeTruthy();
     await view.unmount();
@@ -2216,8 +2218,8 @@ describe('offline capture and queued reports', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const entry = queuedEntry();
     mockOutboxEntries = [entry];
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     expect(view.getByText('Waiting to send')).toBeTruthy();
     // Removed without a delivery (consent withdrawn, data deleted, or discarded elsewhere): not received.
     mockOutboxEntries = [];
@@ -2239,8 +2241,8 @@ describe('offline capture and queued reports', () => {
   it('still reports a permanent failure immediately', async () => {
     boloApi.reportGeneratedMessage.mockRejectedValueOnce(new Error('Bad request'));
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await pressReplyAction(view, /Report reply:/u);
     const reason = (alert.mock.calls[0]?.[2] as { onPress?: () => void }[] | undefined)?.[0]?.onPress;
     await act(async () => {
@@ -2254,7 +2256,7 @@ describe('offline capture and queued reports', () => {
   });
 
   it('links to the last saved session from the Asha screen', async () => {
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     const link = view.getByLabelText('Open Asha chat history');
     expect(link.props.accessibilityRole).toBe('button');
     expect(StyleSheet.flatten(link.props.style).minHeight).toBeGreaterThanOrEqual(44);
@@ -2272,7 +2274,7 @@ describe('typed live coaching request control', () => {
   it('announces pending work and the completed Asha reply', async () => {
     const request = deferred<{ transcript: string; reply: string; language: 'en' }>();
     boloApi.sendMobileChat.mockReturnValue(request.promise);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Please help with this sentence.');
     await fireEvent.press(view.getByLabelText('Send message'));
 
@@ -2288,7 +2290,7 @@ describe('typed live coaching request control', () => {
 
   it('retains a failed draft for retry without persisting a learner-only turn', async () => {
     boloApi.sendMobileChat.mockRejectedValueOnce(new Error('Asha is unavailable.'));
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Do not leave this orphaned.');
     await fireEvent.press(view.getByLabelText('Send message'));
     await flushMicrotasks();
@@ -2316,7 +2318,7 @@ describe('typed live coaching request control', () => {
   it('allows one request and persists the completed learner/Asha pair atomically', async () => {
     const request = deferred<{ transcript: string; reply: string; language: 'en' }>();
     boloApi.sendMobileChat.mockReturnValue(request.promise);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Please correct this.');
     const send = view.getByLabelText('Send message');
     const onPress = getOnPress(send);
@@ -2352,13 +2354,13 @@ describe('typed live coaching request control', () => {
     const playback = deferred<void>();
     boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: 'Wait until my reply finishes.', language: 'en' });
     speech.speakText.mockReturnValueOnce(playback.promise);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
 
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Can I speak after this?');
     await fireEvent.press(view.getByLabelText('Send message'));
     await flushMicrotasks();
 
-    expect(view.getByLabelText('Create Asha reply').props.accessibilityState).toEqual({ disabled: true });
+    expect(view.getByLabelText('Create Asha reply', { includeHiddenElements: true }).props.accessibilityState).toEqual({ disabled: true });
     expect(view.queryByLabelText('Connect with Asha')).toBeNull();
 
     await act(async () => {
@@ -2366,7 +2368,7 @@ describe('typed live coaching request control', () => {
       await flushMicrotasks();
     });
 
-    expect(view.getByLabelText('Create Asha reply').props.accessibilityState).toEqual({ disabled: false });
+    expect(view.getByLabelText('Create Asha reply', { includeHiddenElements: true }).props.accessibilityState).toEqual({ disabled: false });
     expect(view.queryByLabelText('Connect with Asha')).toBeNull();
     await view.unmount();
     await flushMicrotasks();
@@ -2379,7 +2381,7 @@ describe('typed live coaching request control', () => {
       requestSignal = signal;
       return request.promise;
     });
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Pending during unmount.');
     await fireEvent.press(view.getByLabelText('Send message'));
     await view.unmount();
@@ -2393,7 +2395,7 @@ describe('typed live coaching request control', () => {
   it('preserves both messages when only reply playback fails', async () => {
     boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: 'The text reply succeeded.', language: 'en' });
     speech.speakText.mockRejectedValueOnce(new Error('Voice playback failed.'));
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Keep this completed turn.');
     await fireEvent.press(view.getByLabelText('Send message'));
     await flushMicrotasks();
@@ -2448,8 +2450,8 @@ describe('live coaching state', () => {
       latin: 'Aap kaise hain?',
       en: 'How are you?',
     });
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
 
     const message = view.getByLabelText('Asha: Hello there.');
     expect(message.props.readOnly).toBe(true);
@@ -2494,8 +2496,8 @@ describe('live coaching state', () => {
     const result = deferred<'failed'>();
     appState.__togglePhraseMock.mockReturnValueOnce(result.promise);
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await fireEvent.press(view.getByLabelText('Save phrase: Hello there.'));
     await fireEvent.changeText(view.getByLabelText('Hindi phrase'), 'नमस्ते');
     await fireEvent.changeText(view.getByLabelText('Romanized Hindi phrase'), 'Namaste');
@@ -2517,8 +2519,8 @@ describe('live coaching state', () => {
   it('does not confirm a transcript save when the phrase could not be stored', async () => {
     appState.__togglePhraseMock.mockResolvedValueOnce('failed');
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await fireEvent.press(view.getByLabelText('Save phrase: Hello there.'));
     await fireEvent.changeText(view.getByLabelText('Hindi phrase'), 'नमस्ते');
     await fireEvent.changeText(view.getByLabelText('Romanized Hindi phrase'), 'Namaste');
@@ -2538,8 +2540,8 @@ describe('live coaching state', () => {
   it('tells the learner the collection is full instead of confirming a transcript save', async () => {
     appState.__togglePhraseMock.mockResolvedValueOnce('full');
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await fireEvent.press(view.getByLabelText('Save phrase: Hello there.'));
     await fireEvent.changeText(view.getByLabelText('Hindi phrase'), 'नमस्ते');
     await fireEvent.changeText(view.getByLabelText('Romanized Hindi phrase'), 'Namaste');
@@ -2556,8 +2558,8 @@ describe('live coaching state', () => {
 
   it('keeps a newly opened phrase sheet when the previous close finishes late', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await fireEvent.press(view.getByLabelText('Save phrase: Hello there.'));
     await fireEvent.changeText(view.getByLabelText('Hindi phrase'), 'नमस्ते');
     await fireEvent.changeText(view.getByLabelText('Romanized Hindi phrase'), 'Namaste');
@@ -2582,8 +2584,8 @@ describe('live coaching state', () => {
       latin: 'Aap kaise hain?',
       en: 'How are you?',
     });
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create long Devanagari Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create long Devanagari Asha reply');
 
     const displayReply = romanizeDevanagari(longDevanagariReply);
     const message = view.getByLabelText(`Asha: ${displayReply}`);
@@ -2611,8 +2613,8 @@ describe('live coaching state', () => {
   });
 
   it('opens Hindi-only word analysis from a completed Romanized Asha reply', async () => {
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create long Devanagari Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create long Devanagari Asha reply');
 
     await pressReplyAction(view, /Explore Hindi words:/u, /Dhanyavaad/u);
 
@@ -2626,7 +2628,7 @@ describe('live coaching state', () => {
   it('opens Words for a purely Romanized Hindi reply using the structured source service', async () => {
     boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: 'Namaste! Main theek hoon.', language: 'hi' });
     boloApi.prepareSavedPhraseFromText.mockResolvedValueOnce({ hi: 'नमस्ते! मैं ठीक हूँ।', latin: 'Namaste! Main theek hoon.', en: 'Hello! I am well.' });
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Namaste');
     await fireEvent.press(view.getByLabelText('Send message'));
     await flushMicrotasks();
@@ -2640,7 +2642,7 @@ describe('live coaching state', () => {
     const latin = 'Kripayaa paanee dijiye.';
     boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: latin, language: 'hi' });
     boloApi.prepareSavedPhraseFromText.mockResolvedValueOnce({ hi: 'कृपया पानी दीजिए।', latin, en: 'Please give me water.' });
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'My friend Paanee is visiting.');
     await fireEvent.press(view.getByLabelText('Send message'));
     await flushMicrotasks();
@@ -2658,7 +2660,7 @@ describe('live coaching state', () => {
 
   it('does not turn surrounding English prose into selectable Hindi words', async () => {
     boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: 'Say Namaste to greet your friend.', language: 'en' });
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Teach me a greeting');
     await fireEvent.press(view.getByLabelText('Send message'));
     await flushMicrotasks();
@@ -2669,8 +2671,8 @@ describe('live coaching state', () => {
   });
 
   it('keeps the full-message trimming fallback when no chat text was highlighted', async () => {
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
 
     await fireEvent.press(view.getByLabelText('Save phrase: Hello there.'));
 
@@ -2682,19 +2684,16 @@ describe('live coaching state', () => {
 
   it('selects English or Hindi for typed and realtime Asha responses and locks the choice during a live session', async () => {
     boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: 'Dhanyavaad.', language: 'hi' });
-    const view = await render(<LiveScreen />);
-    const english = view.getByRole('tab', { name: 'Asha voice language: English' });
-    const hindi = view.getByRole('tab', { name: 'Asha voice language: Hindi' });
+    const view = await renderChat();
+    const langPill = view.getByTestId('asha-language-pill');
 
-    expect(english.props.accessibilityState).toEqual({ selected: true, disabled: false });
-    expect(hindi.props.accessibilityState).toEqual({ selected: false, disabled: false });
-    expect(view.getByTestId('mock-realtime-language').props.children).toBe('en');
+    expect(langPill.props.accessibilityLabel).toBe('Asha voice language: English. Switch to Hindi');
+    expect(langPill.props.accessibilityState).toEqual({ disabled: false });
+    expect(view.getByTestId('mock-realtime-language', { includeHiddenElements: true }).props.children).toBe('en');
 
-    await fireEvent.press(hindi);
-    expect(view.getByRole('tab', { name: 'Asha voice language: Hindi' }).props.accessibilityState)
-      .toEqual({ selected: true, disabled: false });
-    expect(view.getByTestId('mock-realtime-language').props.children).toBe('hi');
-    expect(view.getByText('Your Hindi coach')).toBeTruthy();
+    await fireEvent.press(langPill);
+    expect(view.getByTestId('asha-language-pill').props.accessibilityLabel).toBe('Asha voice language: Hindi. Switch to English');
+    expect(view.getByTestId('mock-realtime-language', { includeHiddenElements: true }).props.children).toBe('hi');
 
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'How do I say thank you?');
     await fireEvent.press(view.getByLabelText('Send message'));
@@ -2708,45 +2707,44 @@ describe('live coaching state', () => {
       expect.objectContaining({ role: 'asha', text: 'Dhanyavaad.', language: 'hi' }),
     ]);
 
-    await fireEvent.press(view.getByLabelText('Mock realtime ready'));
-    expect(view.getByRole('tab', { name: 'Asha voice language: English' }).props.accessibilityState.disabled).toBe(true);
-    expect(view.getByRole('tab', { name: 'Asha voice language: Hindi' }).props.accessibilityState.disabled).toBe(true);
-    await fireEvent.press(view.getByRole('tab', { name: 'Asha voice language: English' }));
-    expect(view.getByTestId('mock-realtime-language').props.children).toBe('hi');
+    await fireVoiceMock(view, 'Mock realtime ready');
+    expect(view.getByTestId('asha-language-pill').props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(view.getByTestId('asha-language-pill'));
+    expect(view.getByTestId('mock-realtime-language', { includeHiddenElements: true }).props.children).toBe('hi');
 
     await view.unmount();
     await flushMicrotasks();
   });
 
   it('clears the previous transcript and captions when a new conversation starts, before connection succeeds', async () => {
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     expect(view.getByLabelText('Asha: Hello there.')).toBeTruthy();
     // The previous chat is neither shown nor sent as context for a new call.
     expect(mockVoiceButtonProps.history).toBeUndefined();
-    await fireEvent.press(view.getByLabelText('Mock learner transcript'));
-    await fireEvent.press(view.getByLabelText('Mock Asha transcript'));
-    await fireEvent.press(view.getByLabelText('Mock realtime connecting'));
+    await fireVoiceMock(view, 'Mock learner transcript');
+    await fireVoiceMock(view, 'Mock Asha transcript');
+    await fireVoiceMock(view, 'Mock realtime connecting');
     await flushMicrotasks();
     expect(appState.__clearChatHistoryMock).toHaveBeenCalledTimes(1);
     expect(view.queryByLabelText('You: Namaste')).toBeNull();
     expect(view.queryByLabelText('Asha: Hello there.')).toBeNull();
-    expect(view.queryByTestId('live-input-caption')).toBeNull();
-    expect(view.queryByTestId('live-output-caption')).toBeNull();
-    expect(view.queryByText('Your words appear here as you speak.')).toBeNull();
+    expect(view.queryByTestId('live-input-caption', { includeHiddenElements: true })).toBeNull();
+    expect(view.queryByTestId('live-output-caption', { includeHiddenElements: true })).toBeNull();
+    expect(view.queryByText('Your words appear here as you speak.', { includeHiddenElements: true })).toBeNull();
 
     // A failed connection cannot restore the old transcript.
-    await fireEvent.press(view.getByLabelText('Mock realtime disconnected'));
+    await fireVoiceMock(view, 'Mock realtime disconnected');
     expect(view.queryByLabelText('Asha: Hello there.')).toBeNull();
-    await fireEvent.press(view.getByLabelText('Mock realtime connecting'));
+    await fireVoiceMock(view, 'Mock realtime connecting');
     await flushMicrotasks();
     expect(appState.__clearChatHistoryMock).toHaveBeenCalledTimes(2);
 
     // A greeting arriving before the connected-status effect is not cleared.
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
-    await fireEvent.press(view.getByLabelText('Mock realtime ready'));
+    await fireVoiceMock(view, 'Create Asha reply');
+    await fireVoiceMock(view, 'Mock realtime ready');
     expect(view.getByLabelText('Asha: Hello there.')).toBeTruthy();
-    await fireEvent.press(view.getByLabelText('Mock realtime disconnected'));
+    await fireVoiceMock(view, 'Mock realtime disconnected');
     expect(view.getByLabelText('Asha: Hello there.')).toBeTruthy();
     expect(appState.__clearChatHistoryMock).toHaveBeenCalledTimes(2);
     await view.unmount();
@@ -2765,9 +2763,9 @@ describe('live coaching state', () => {
 
   it('clears saved coaching history only after destructive confirmation', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     expect(view.queryByLabelText('Clear Asha chat history')).toBeNull();
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    await fireVoiceMock(view, 'Create Asha reply');
 
     const clear = view.getByLabelText('Clear Asha chat history');
     expect(within(clear).getByText('Clear chat')).toBeTruthy();
@@ -2814,16 +2812,16 @@ describe('live coaching state', () => {
 
   it('does not let an old Clear chat confirmation erase a newly started conversation', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await fireEvent.press(view.getByLabelText('Clear Asha chat history'));
     const prompt = alert.mock.calls.findLast(([title]) => title === 'Clear Asha chat?');
     const clearAction = (prompt?.[2] as { text?: string; onPress?: () => void }[] | undefined)
       ?.find(({ text }) => text === 'Clear chat');
-    await fireEvent.press(view.getByLabelText('Mock realtime connecting'));
+    await fireVoiceMock(view, 'Mock realtime connecting');
     await flushMicrotasks();
-    await fireEvent.press(view.getByLabelText('Mock realtime ready'));
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    await fireVoiceMock(view, 'Mock realtime ready');
+    await fireVoiceMock(view, 'Create Asha reply');
     await act(async () => { clearAction?.onPress?.(); await Promise.resolve(); });
     expect(appState.__clearChatHistoryMock).toHaveBeenCalledTimes(1);
     expect(view.getByLabelText('Asha: Hello there.')).toBeTruthy();
@@ -2834,7 +2832,7 @@ describe('live coaching state', () => {
   it('does not let a late typed reply repopulate a new voice conversation', async () => {
     const reply = deferred<{ reply: string; language: 'en' }>();
     boloApi.sendMobileChat.mockReturnValueOnce(reply.promise);
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Old pending question');
     await fireEvent.press(view.getByLabelText('Send message'));
     const signal = boloApi.sendMobileChat.mock.calls.at(-1)?.[1] as AbortSignal;
@@ -2855,8 +2853,8 @@ describe('live coaching state', () => {
   it('sends the next typed request without old context after a confirmed clear', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     boloApi.sendMobileChat.mockResolvedValueOnce({ reply: 'Fresh typed answer', language: 'en' });
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await fireEvent.press(view.getByLabelText('Clear Asha chat history'));
     const prompt = alert.mock.calls.findLast(([title]) => title === 'Clear Asha chat?');
     const clearAction = (prompt?.[2] as { text?: string; onPress?: () => void }[] | undefined)
@@ -2885,8 +2883,8 @@ describe('live coaching state', () => {
     const playback = deferred<void>();
     speech.speakText.mockReturnValue(playback.promise);
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     await pressReplyAction(view, /Read reply aloud/u);
     expect(speech.speakText).toHaveBeenCalledWith(
       'Hello there.',
@@ -2915,8 +2913,8 @@ describe('live coaching state', () => {
   });
 
   it('gives each Asha message action a unique bounded accessible name', async () => {
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
     const rowLabels = view.getAllByRole('button')
       .map(({ props }) => props.accessibilityLabel)
       .filter((label): label is string => typeof label === 'string');
@@ -2974,10 +2972,12 @@ describe('live audio control exclusion', () => {
   });
 
   it('blocks typed chat and AI playback while realtime is capturing audio', async () => {
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
-    await fireEvent.press(view.getByLabelText('Mock realtime recording'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Mock realtime recording');
+    await fireEvent.press(view.getByText('Correct my Hindi'));
+    expect(boloApi.sendMobileChat).not.toHaveBeenCalled();
 
+    await fireVoiceMock(view, 'Create Asha reply');
     expect(view.getByLabelText('Message Asha').props.editable).toBe(false);
     await openMoreMenu(view);
     for (const listen of view.getAllByLabelText(/Read reply aloud:/u)) {
@@ -2985,11 +2985,10 @@ describe('live audio control exclusion', () => {
       await fireEvent.press(listen);
     }
     await fireEvent.press(view.getByLabelText('Close menu'));
-    await fireEvent.press(view.getByText('Correct my Hindi'));
     expect(boloApi.sendMobileChat).not.toHaveBeenCalled();
     expect(speech.speakText).not.toHaveBeenCalled();
 
-    await fireEvent.press(view.getByLabelText('Mock realtime disconnected'));
+    await fireVoiceMock(view, 'Mock realtime disconnected');
     expect(view.getByLabelText('Message Asha').props.editable).toBe(true);
     await openMoreMenu(view);
     const firstListen = expectDefined(view.getAllByLabelText(/Read reply aloud:/u)[0]);
@@ -3001,8 +3000,8 @@ describe('live audio control exclusion', () => {
   }, 20_000);
 
   it('blocks typed chat and replay while the connected microphone is muted', async () => {
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Mock realtime ready'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Mock realtime ready');
     expect(view.getByLabelText('Message Asha').props.editable).toBe(false);
     await fireEvent.press(view.getByLabelText('Send message'));
     expect(boloApi.sendMobileChat).not.toHaveBeenCalled();
@@ -3011,25 +3010,28 @@ describe('live audio control exclusion', () => {
   });
 
   it('keeps replay disabled through live playback and muted state until disconnect', async () => {
-    const view = await render(<LiveScreen />);
-    await fireEvent.press(view.getByLabelText('Mock realtime responding'));
-    await fireEvent.press(view.getByLabelText('Mock completed realtime reply'));
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Mock realtime responding');
+    await fireVoiceMock(view, 'Mock completed realtime reply');
     // The menu stays open across status changes, so the Listen item reflects each state.
     await openMoreMenu(view);
     const read = () => view.getByLabelText('Read reply aloud: A completed voice reply.');
     expect(read().props.accessibilityState.disabled).toBe(true);
-    await fireEvent.press(view.getByLabelText('Mock realtime ready'));
+    await fireVoiceMock(view, 'Mock realtime ready');
     expect(read().props.accessibilityState.disabled).toBe(true);
     expect(speech.preloadSpeech).not.toHaveBeenCalled();
-    await fireEvent.press(view.getByLabelText('Mock realtime disconnected'));
+    await fireVoiceMock(view, 'Mock realtime disconnected');
     expect(read().props.accessibilityState.disabled).toBe(false);
     await view.unmount();
   });
 
   it('keeps live coaching actions accessible and easy to tap', async () => {
-    const view = await render(<LiveScreen />);
+    const view = await renderChat();
+    const example = view.getByRole('button', { name: 'Correct my Hindi' });
+    expect(example.props.accessibilityState).toEqual({ disabled: false });
+    expect(StyleSheet.flatten(example.props.style).minHeight).toBeGreaterThanOrEqual(44);
     expect(view.queryByLabelText(/More actions:/u)).toBeNull();
-    await fireEvent.press(view.getByLabelText('Create Asha reply'));
+    await fireVoiceMock(view, 'Create Asha reply');
     const more = view.getByLabelText('More actions: Hello there.');
     expect(more.props.accessibilityRole).toBe('button');
     expect(StyleSheet.flatten(more.props.style)).toMatchObject({ minWidth: 44, minHeight: 44 });
@@ -3038,15 +3040,12 @@ describe('live audio control exclusion', () => {
     expect(StyleSheet.flatten(save.props.style).minHeight + saveSlop.top + saveSlop.bottom).toBeGreaterThanOrEqual(44);
     await fireEvent.press(more);
     const listen = view.getByLabelText('Read reply aloud: Hello there.');
-    const example = view.getByRole('button', { name: 'Correct my Hindi' });
     const send = view.getByLabelText('Send message');
     const listenStyle = StyleSheet.flatten(listen.props.style);
 
     expect(listen.props.accessibilityRole).toBe('button');
     expect(listen.props.accessibilityState).toEqual({ disabled: false });
     expect(listenStyle.minHeight).toBeGreaterThanOrEqual(44);
-    expect(example.props.accessibilityState).toEqual({ disabled: false });
-    expect(StyleSheet.flatten(example.props.style).minHeight).toBeGreaterThanOrEqual(44);
     expect(send.props.accessibilityState).toEqual({ disabled: true });
     expect(StyleSheet.flatten(send.props.style).height).toBeGreaterThanOrEqual(44);
 
