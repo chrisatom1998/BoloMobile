@@ -94,7 +94,7 @@ export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function 
           onChangeText={changeInput}
           maxFontSizeMultiplier={layout.composerFontScaleCap}
           placeholder="Ask in English or Hindi…"
-          placeholderTextColor={colors.heroSubtle}
+          placeholderTextColor={colors.muted}
           style={[styles.input, { maxHeight: composerMaxHeight, minHeight: composerMinHeight }, locked && styles.inputDisabled]}
           submitBehavior="newline"
           testID="message-asha-input"
@@ -109,7 +109,7 @@ export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function 
           style={[styles.sendButton, sendDisabled && !sending && styles.disabled]}
           testID="send-asha-message"
         >
-          {sending ? <ActivityIndicator color={colors.ink} size="small" /> : <Send color={colors.ink} size={20} />}
+          {sending ? <ActivityIndicator color={colors.white} size="small" /> : <Send color={colors.white} size={20} />}
         </Pressable>
       </View>
     </View>

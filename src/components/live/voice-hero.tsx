@@ -1,152 +1,257 @@
 import { Image } from 'expo-image';
 import { useRouter, type Href } from 'expo-router';
-import { ChevronRight, Languages, MessageCircle } from 'lucide-react-native';
+import { AlertCircle, Languages, MessageCircle, Mic, MicOff, X } from 'lucide-react-native';
 import type { ReactNode } from 'react';
-import { Text, View, type ImageStyle, type StyleProp } from 'react-native';
+import { Linking, Platform, ScrollView, Text, View, type ImageStyle, type StyleProp } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CaptionReveal } from '@/components/live/caption-reveal';
-import { ashaPortrait } from '@/components/live/live-helpers';
+import { ashaPortrait, interruptedCopy, LIVE_OFFLINE_MESSAGE } from '@/components/live/live-helpers';
 import type { LiveScreenViewProps } from '@/components/live/live-screen-types';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { ashaInviteAction, ashaInviteLine, ashaInviteSharing } from '@/lib/asha-invite';
+import { LIVE_MIC_PERMISSION_MESSAGE } from '@/lib/live-permission';
 import { layout, spacing } from '@/theme';
 
 export function VoiceHero({
-  accessibilityCompact,
   aiConsent,
+  chatHistoryButton,
   colors,
   compactVoiceLayout,
-  conversationStarted,
-  headerCollapsed,
-  heroContentWidth,
-  largeTextLayout,
+  composerMicDisabled,
+  composerMicLabel,
+  endVoiceCall,
+  error,
+  focusAshaComposer,
+  hasTranscriptMessages,
+  insets,
+  interruptedReason,
   liveConfigError,
-  chatHistoryButton,
-  microphonePhase,
+  microphoneGuidance,
   motionMode,
+  portraitStyle,
+  pressComposerMic,
   realtimeStatus,
-  reflowHeaderLayout,
-  restingVoiceLayout,
   scrollToChat,
   setConsentSheetOpen,
+  setError,
   speechCaption,
+  statusKicker,
   styles,
+  talkControl,
   voiceHeroBody,
   voiceHeroTitle,
-  languageControl,
-  microphoneGuidance,
-  portraitStyle,
-  statusKicker,
-  talkControl,
 }: LiveScreenViewProps & {
-  languageControl: ReactNode;
   microphoneGuidance: ReactNode;
   portraitStyle: StyleProp<ImageStyle>;
   statusKicker: string;
   talkControl: ReactNode;
 }) {
   const router = useRouter();
-  return (
-            <View style={[styles.voiceHero, compactVoiceLayout && styles.voiceHeroCompact, restingVoiceLayout && styles.voiceHeroResting, largeTextLayout && styles.voiceHeroLarge, headerCollapsed && styles.voiceHeroCollapsed, { paddingTop: accessibilityCompact || restingVoiceLayout ? spacing.xs : spacing.md }, accessibilityCompact && aiConsent && !speechCaption && microphonePhase === 'idle' && styles.voiceHeroHidden]} testID="voice-conversation-hero">
-              {headerCollapsed ? null : <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={[styles.headerSubtitle, reflowHeaderLayout && styles.headerSubtitleStacked]}>Your Hindi coach</Text>}
-              {!aiConsent ? (
-                <View style={[styles.liveControls, { width: heroContentWidth }]} testID="live-voice-controls">
-                  <View style={[styles.inviteRing, compactVoiceLayout && styles.inviteRingCompact]}>
-                    <View
-                      accessibilityLabel={liveConfigError ? 'Asha voice, unavailable' : undefined}
-                      accessibilityState={liveConfigError ? { disabled: true } : undefined}
-                      accessible={Boolean(liveConfigError)}
-                      style={liveConfigError ? styles.voiceUnavailable : undefined}
-                    >
-                    <Image
-                      accessible={false}
-                      cachePolicy="memory-disk"
-                      contentFit="cover"
-                      source={ashaPortrait}
-                      style={portraitStyle}
-                      testID="asha-header-portrait"
-                      transition={0}
-                    />
-                    </View>
-                  </View>
-                  <View style={styles.heroCopy}>
-                    <Text accessibilityLabel={`Asha says: ${ashaInviteLine}`} style={styles.heroTitle}>{ashaInviteLine}</Text>
-                    <Text style={styles.heroBody}>{ashaInviteSharing}</Text>
-                    {liveConfigError ? <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.voiceOffCaption}>Voice off</Text> : null}
-                  </View>
-                  {liveConfigError ? null : (
-                  <Pressable accessibilityRole="button" onPress={() => setConsentSheetOpen(true)} style={styles.talkButton} testID="talk-with-asha">
-                    <Text style={styles.talkButtonText}>{ashaInviteAction}</Text>
-                  </Pressable>
-                  )}
-                  {chatHistoryButton}
-                </View>
-              ) : null}
-              {aiConsent ? <View style={[styles.liveControls, restingVoiceLayout && styles.liveControlsResting]} testID="live-voice-controls">
-                {headerCollapsed || accessibilityCompact ? null : languageControl}
-                {accessibilityCompact ? null : (
-                <View style={[styles.voiceStage, compactVoiceLayout && styles.voiceStageCompact, restingVoiceLayout && styles.voiceStageResting, { width: heroContentWidth }]}>
-                  {/* Asha's portrait is the tap-to-talk control: status rings and pulses wrap it. */}
-                  <View style={styles.portraitControl} testID="asha-portrait-control">
-                    {talkControl}
-                    <Pressable accessibilityLabel="Open transcript" accessibilityRole="button" onPress={scrollToChat} style={styles.chatButton}>
-                      <MessageCircle accessibilityLabel="Open transcript" accessible={false} color={colors.white} size={20} />
-                    </Pressable>
-                  </View>
-                  <View style={styles.heroCopy}>
-                    <View style={styles.statusRow} testID="asha-voice-status">
-                      <View style={[styles.statusDot, realtimeStatus === 'recording' && styles.statusDotLive]} />
-                      <Text accessibilityLiveRegion={conversationStarted ? 'polite' : undefined} maxFontSizeMultiplier={layout.headerFontScaleCap} style={liveConfigError ? styles.voiceOffCaption : styles.liveVoiceText}>{liveConfigError ? 'Voice off' : statusKicker}</Text>
-                    </View>
-                    {liveConfigError ? null : microphoneGuidance ?? (conversationStarted ? (
-                      <Text style={styles.heroBody}>{voiceHeroBody}</Text>
-                    ) : (
-                      <>
-                        <Text accessibilityLiveRegion="polite" style={styles.heroTitle}>{voiceHeroTitle}</Text>
-                        <Text style={styles.heroBody}>{voiceHeroBody}</Text>
-                      </>
-                    ))}
-                  </View>
-                </View>
-                )}
-                {/* Live Translate has its own screen. Offered only between calls, since both use the microphone. */}
-                {realtimeStatus === 'disconnected' && !liveConfigError && !headerCollapsed ? (
-                  <Pressable
-                    accessibilityHint="Opens Live Translate, which listens to Hindi spoken nearby and shows it in English."
-                    accessibilityLabel="Live Translate"
-                    accessibilityRole="button"
-                    onPress={() => router.push('/live-translate' as Href)}
-                    style={[styles.translateEntry, { width: heroContentWidth }]}
-                    testID="open-live-translate"
-                  >
-                    <Languages color={colors.gold} size={20} />
-                    <View style={styles.translateEntryCopy}>
-                      <Text style={styles.translateEntryTitle}>Live Translate</Text>
-                      <Text style={styles.translateEntryBody}>Hear Hindi and Hinglish around you, read it in English</Text>
-                    </View>
-                    <ChevronRight color={colors.heroSubtle} size={18} />
-                  </Pressable>
-                ) : null}
-                {/* The compact layout drops the stage, so permission guidance renders on its own. */}
-                {accessibilityCompact && microphoneGuidance ? <View style={[styles.heroCopy, { width: heroContentWidth }]}>{microphoneGuidance}</View> : null}
-                {/* Live captions are for the call in progress. Once it ends, each line lives in the chat below. */}
-                {speechCaption && realtimeStatus !== 'disconnected' ? (
-                  <CaptionReveal key={motionMode === 'lively' ? realtimeStatus : 'caption'} mode={motionMode} style={[styles.captionBlock, { width: heroContentWidth }]}>
-                    <View style={[styles.captionCard, speechCaption.speaker === 'you' ? styles.captionCardYou : styles.captionCardAsha]}>
-                      <View style={styles.captionLabelBadge} testID="live-caption-label-badge">
-                        <Text style={[styles.captionLabel, speechCaption.speaker === 'asha' && styles.captionLabelAsha]}>{speechCaption.speaker === 'you' ? 'You' : 'Asha'}</Text>
-                      </View>
-                      <Text
-                        accessibilityLiveRegion="polite"
-                        style={[styles.captionText, speechCaption.speaker === 'asha' && styles.captionTextAsha]}
-                        testID={speechCaption.speaker === 'you' ? 'live-input-caption' : 'live-output-caption'}
-                      >
-                        {speechCaption.text}
-                      </Text>
-                    </View>
-                  </CaptionReveal>
-                ) : null}
-              </View> : null}
+  const isLive = realtimeStatus !== 'disconnected';
+  const translateDisabled = isLive || liveConfigError !== null;
+
+  if (!aiConsent) {
+    return (
+      <ScrollView
+        contentContainerStyle={[
+          styles.voiceHero,
+          { paddingTop: spacing.xl, paddingBottom: Math.max(spacing.xxl, insets.bottom + spacing.xl) },
+        ]}
+        showsVerticalScrollIndicator={false}
+        testID="voice-conversation-hero"
+      >
+        <View style={styles.liveControls} testID="live-voice-controls">
+          <View style={styles.voiceStage}>
+            <View style={[styles.inviteRing, compactVoiceLayout && styles.inviteRingCompact]}>
+              <View
+                accessibilityLabel={liveConfigError ? 'Asha voice, unavailable' : undefined}
+                accessibilityState={liveConfigError ? { disabled: true } : undefined}
+                accessible={Boolean(liveConfigError)}
+                style={liveConfigError ? styles.voiceUnavailable : undefined}
+              >
+                <Image
+                  accessible={false}
+                  cachePolicy="memory-disk"
+                  contentFit="cover"
+                  source={ashaPortrait}
+                  style={portraitStyle}
+                  testID="asha-header-portrait"
+                  transition={0}
+                />
+              </View>
             </View>
+            <View style={styles.heroCopy}>
+              <Text accessibilityLabel={`Asha says: ${ashaInviteLine}`} style={styles.heroTitle}>{ashaInviteLine}</Text>
+              <Text style={styles.heroBody}>{ashaInviteSharing}</Text>
+              {liveConfigError ? <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.voiceOffCaption}>Voice off</Text> : null}
+            </View>
+            {liveConfigError ? (
+              <Pressable accessibilityRole="button" onPress={focusAshaComposer} style={styles.talkButton} testID="type-to-asha">
+                <Text style={styles.talkButtonText}>Type to Asha</Text>
+              </Pressable>
+            ) : (
+              <Pressable accessibilityRole="button" onPress={() => setConsentSheetOpen(true)} style={styles.talkButton} testID="talk-with-asha">
+                <Text style={styles.talkButtonText}>{ashaInviteAction}</Text>
+              </Pressable>
+            )}
+            {chatHistoryButton}
+          </View>
+        </View>
+      </ScrollView>
+    );
+  }
+
+  return (
+    <SafeAreaView
+      edges={Platform.OS === 'ios' ? { bottom: 'additive' } : {}}
+      style={[
+        styles.liveControls,
+        Platform.OS !== 'ios' && { paddingBottom: Math.max(spacing.md, insets.bottom + 52) },
+      ]}
+      testID="voice-conversation-hero"
+    >
+      <View style={[styles.voiceStage, compactVoiceLayout && styles.voiceStageCompact]} testID="live-voice-controls">
+        <View style={styles.statusPill} testID="asha-voice-status">
+          <View style={[styles.statusDot, realtimeStatus === 'recording' && styles.statusDotLive]} />
+          <Text
+            accessibilityLiveRegion="polite"
+            maxFontSizeMultiplier={layout.headerFontScaleCap}
+            style={liveConfigError ? styles.voiceOffCaption : styles.liveVoiceText}
+          >
+            {liveConfigError ? 'VOICE OFF' : `${statusKicker} · PRIVATE`}
+          </Text>
+        </View>
+
+        <View style={styles.portraitControl} testID="asha-portrait-control">
+          {talkControl}
+        </View>
+
+        {liveConfigError ? (
+          <View accessibilityRole="alert" style={styles.liveConfigCard} testID="live-voice-config-error">
+            <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.liveConfigTitle}>Voice isn’t set up</Text>
+            <Text accessibilityLanguage="hi-IN" maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.liveConfigHindi}>आवाज़ तैयार नहीं</Text>
+            <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.liveConfigBody}>{liveConfigError}</Text>
+            <Pressable accessibilityRole="button" onPress={focusAshaComposer} style={styles.talkButton} testID="type-to-asha">
+              <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.talkButtonText}>Type to Asha</Text>
+            </Pressable>
+          </View>
+        ) : microphoneGuidance ? (
+          <View style={styles.captionCard}>{microphoneGuidance}</View>
+        ) : speechCaption && isLive ? (
+          <CaptionReveal key={motionMode === 'lively' ? realtimeStatus : 'caption'} mode={motionMode} style={styles.captionBlock}>
+            <View style={[styles.captionCard, speechCaption.speaker === 'you' ? styles.captionCardYou : styles.captionCardAsha]}>
+              <View style={styles.captionLabelBadge} testID="live-caption-label-badge">
+                <Text style={[styles.captionLabel, speechCaption.speaker === 'asha' && styles.captionLabelAsha]}>
+                  {speechCaption.speaker === 'you' ? 'You' : 'Asha'}
+                </Text>
+              </View>
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[styles.captionText, speechCaption.speaker === 'asha' && styles.captionTextAsha]}
+                testID={speechCaption.speaker === 'you' ? 'live-input-caption' : 'live-output-caption'}
+              >
+                {speechCaption.text}
+              </Text>
+            </View>
+          </CaptionReveal>
+        ) : (
+          <View style={styles.captionCard}>
+            <Text accessibilityLiveRegion="polite" style={styles.heroTitle}>{voiceHeroTitle}</Text>
+            <Text style={styles.heroBody}>{voiceHeroBody}</Text>
+          </View>
+        )}
+
+        {interruptedReason && hasTranscriptMessages ? (
+          <View accessibilityLiveRegion="polite" style={styles.noticeBanner} testID="live-interrupted-banner">
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <AlertCircle color={colors.brandText} size={16} />
+            </View>
+            <Text style={styles.noticeText}>{interruptedCopy[interruptedReason]}</Text>
+          </View>
+        ) : null}
+
+        {error ? (
+          <View style={styles.errorBanner}>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <AlertCircle color={colors.danger} size={16} />
+            </View>
+            <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+            <Pressable accessibilityLabel="Dismiss error" accessibilityRole="button" hitSlop={10} onPress={() => setError('')} testID="live-error-dismiss">
+              <X color={colors.muted} size={16} />
+            </Pressable>
+          </View>
+        ) : null}
+        {error === LIVE_OFFLINE_MESSAGE ? (
+          <Pressable accessibilityRole="link" accessibilityLabel="Go to today’s lesson" hitSlop={8} onPress={() => router.push('/' as Href)} style={styles.settingsLink}>
+            <Text style={styles.settingsLinkText}>Go to today’s lesson</Text>
+          </Pressable>
+        ) : null}
+        {error === LIVE_MIC_PERMISSION_MESSAGE && Platform.OS !== 'web' ? (
+          <Pressable accessibilityRole="link" accessibilityLabel="Open Settings to allow microphone access" hitSlop={8} onPress={() => void Linking.openSettings()} style={styles.settingsLink}>
+            <Text style={styles.settingsLinkText}>Open Settings</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      <View style={styles.voiceDock} testID="asha-voice-dock">
+        <View style={styles.voiceDockRow}>
+          <Pressable
+            accessibilityHint="Opens Live Translate, which listens to Hindi spoken nearby and shows it in English."
+            accessibilityLabel="Live Translate"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: translateDisabled }}
+            disabled={translateDisabled}
+            onPress={() => router.push('/live-translate' as Href)}
+            style={[styles.voiceDockSide, translateDisabled && styles.disabled]}
+            testID="open-live-translate"
+          >
+            <Languages color={colors.ink} size={22} />
+          </Pressable>
+
+          <Pressable
+            accessibilityHint="Starts, mutes, or unmutes your live voice conversation with Asha."
+            accessibilityLabel={composerMicLabel}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: composerMicDisabled }}
+            disabled={composerMicDisabled}
+            onPress={pressComposerMic}
+            style={[
+              styles.voiceDockOrb,
+              realtimeStatus === 'recording' && styles.voiceDockOrbActive,
+              composerMicDisabled && (liveConfigError ? styles.voiceUnavailable : styles.disabled),
+            ]}
+            testID="asha-voice-orb"
+          >
+            {realtimeStatus === 'recording' ? <MicOff color={colors.white} size={28} /> : <Mic color={colors.white} size={28} />}
+          </Pressable>
+
+          {isLive ? (
+            <Pressable
+              accessibilityLabel="End live voice session"
+              accessibilityRole="button"
+              onPress={endVoiceCall}
+              style={styles.voiceDockSide}
+              testID="asha-end-call"
+            >
+              <X color={colors.muted} size={22} strokeWidth={2.2} />
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityLabel="Open transcript"
+              accessibilityRole="button"
+              onPress={scrollToChat}
+              style={styles.voiceDockSide}
+              testID="asha-open-chat"
+            >
+              <MessageCircle color={colors.ink} size={22} />
+            </Pressable>
+          )}
+        </View>
+        <Text style={styles.voiceDockHint}>
+          {isLive ? 'Tap mic to mute · End call on right' : 'Tap to speak · Live Translate on left'}
+        </Text>
+      </View>
+    </SafeAreaView>
   );
 }
