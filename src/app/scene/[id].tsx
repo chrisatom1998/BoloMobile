@@ -657,9 +657,16 @@ function SceneScreen() {
           <View style={styles.resultCopy}>
             <Text style={[styles.resultEyebrow, resolution === 'incorrect' && styles.resultWrongText]}>{resultTitle(correct)}</Text>
             {feedbackReply ? (
-              <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.resultHindi, scriptPreference !== 'latin' && styles.resultHindiScript]}>
-                {lessonHindiLabel(feedbackReply, scriptPreference)}
-              </Text>
+              scriptPreference === 'both' ? (
+                <View style={styles.resultReplyBlock}>
+                  <Text accessibilityLanguage="hi-IN" style={styles.resultHindiScript}>{feedbackReply}</Text>
+                  <Text style={styles.resultRomanized}>{romanizeDevanagari(feedbackReply)}</Text>
+                </View>
+              ) : (
+                <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.resultHindi, scriptPreference !== 'latin' && styles.resultHindiScript]}>
+                  {lessonHindiLabel(feedbackReply, scriptPreference)}
+                </Text>
+              )
             ) : null}
             {englishMistakeFeedback ? (
               <Text style={[styles.resultBody, styles.resultWrongText]} testID="scene-result-feedback">{englishMistakeFeedback}</Text>
@@ -726,7 +733,7 @@ function SceneScreen() {
             testID="scene-unpack-words"
           >
             <Sparkles color={colors.ink} size={15} />
-            <Text style={styles.toolPillText}>Unpack words</Text>
+            <Text style={styles.toolPillText}>Unpack</Text>
           </Pressable>
           {aiConsent && !needsName ? (
             <Pressable
@@ -1212,8 +1219,10 @@ const useStyles = makeStyles((c) => ({
   resultEyebrow: { ...type.eyebrow, color: c.forestText },
   resultWrongText: { color: c.danger },
   resultBody: { ...type.body, color: c.ink },
+  resultReplyBlock: { gap: 2 },
   resultHindi: { ...type.headline, color: c.ink, fontWeight: '600' },
-  resultHindiScript: hindiType(20),
+  resultHindiScript: { ...hindiType(20), color: c.ink },
+  resultRomanized: { ...type.caption, color: c.muted },
   wordOrderSolution: { marginTop: spacing.xs, borderTopColor: c.dangerLine, borderTopWidth: 1, paddingTop: spacing.sm, gap: spacing.xs },
   wordOrderSolutionLabel: { ...type.eyebrow, color: c.muted },
   wordOrderSolutionHindi: { ...hindiType(20), color: c.ink },
@@ -1223,7 +1232,7 @@ const useStyles = makeStyles((c) => ({
   toolStrip: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
   toolPillPrimary: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.brandSoft, paddingHorizontal: spacing.md },
   toolPillPrimaryText: { ...type.caption, color: c.brandText, fontWeight: '600' },
-  toolPillQuiet: { minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.background, borderWidth: 1, borderColor: c.line, paddingHorizontal: spacing.sm },
+  toolPillQuiet: { minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.background, borderWidth: 1, borderColor: c.line, paddingHorizontal: spacing.md },
   toolPillQuietText: { ...type.caption, color: c.muted, fontWeight: '600', fontVariant: ['lining-nums', 'tabular-nums'] },
   toolPill: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.paper, borderWidth: 1, borderColor: c.lineStrong, paddingHorizontal: spacing.md },
   toolPillText: { ...type.caption, color: c.ink, fontWeight: '600' },
