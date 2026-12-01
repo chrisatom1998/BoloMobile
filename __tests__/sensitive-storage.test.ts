@@ -210,6 +210,12 @@ function endedRecord(text: string): AshaSessionRecord {
 describe('Asha session log encryption migration', () => {
   beforeEach(() => {
     asyncStorage.__store.clear();
+    // Fixtures are dated late October 2026; pin the clock so 30-day retention keeps them.
+    jest.useFakeTimers({ now: new Date('2026-11-01T12:00:00.000Z'), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask'] });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   it('reads a legacy plaintext session, returns the transcript, and rewrites it encrypted', async () => {
