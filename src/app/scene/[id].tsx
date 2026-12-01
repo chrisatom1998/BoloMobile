@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Bookmark, Check, ChevronDown, ChevronRight, ChevronUp, HelpCircle, Mic, RotateCcw, Sparkles, Star, Volume1, Volume2, X } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, AppState, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View, type StyleProp, type TextStyle } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, useWindowDimensions, View, type StyleProp, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AiConsentGate } from '@/components/ai-consent-gate';
@@ -54,6 +54,7 @@ function SceneScreen() {
   const sharedStyles = useSharedStyles();
   const largeTextLayout = useLargeTextLayout();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const sceneId = Array.isArray(id) ? id[0] : id;
   const { aiConsent, checkpointScene, clientId, learnerProfile, updateLearnerProfile, markSceneComplete, motionPreference = DEFAULT_MOTION_PREFERENCE, phrases, reminder: storedReminder, sceneProgress, setReminder, togglePhrase } = useAppState();
   const reminder = storedReminder ?? defaultReminderSettings();
@@ -647,6 +648,13 @@ function SceneScreen() {
       style={[styles.feedbackSheet, { paddingBottom: Math.max(spacing.md, insets.bottom) }]}
       testID="scene-feedback-sheet"
     >
+      {/* Feedback can outgrow the screen at large text sizes; scroll it so the actions stay reachable. */}
+      <ScrollView
+        bounces={false}
+        keyboardShouldPersistTaps="handled"
+        style={{ maxHeight: windowHeight * 0.5, flexGrow: 0 }}
+        testID="scene-feedback-scroll"
+      >
       <View testID="scene-feedback">
         <MotionReveal
           mode={motionMode}
@@ -751,6 +759,7 @@ function SceneScreen() {
           ) : null}
         </View>
       ) : null}
+      </ScrollView>
 
       <View style={styles.actionRow} testID="scene-answer-actions">
         {tryAgainOffered ? (
