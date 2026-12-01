@@ -7,6 +7,7 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   list: { flex: 1, backgroundColor: c.background },
   listContent: { backgroundColor: c.background, paddingBottom: spacing.xxl },
   hiddenStage: { display: 'none' as const },
+  chatStage: { flex: 1 },
   voiceScreen: {
     flex: 1,
     backgroundColor: c.background,

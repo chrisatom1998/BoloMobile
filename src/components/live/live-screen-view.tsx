@@ -147,11 +147,12 @@ export function LiveScreenView(props: LiveScreenViewProps) {
           talkControl={talkControl}
         />
       </View>
-      {aiConsent && activeMode === 'chat' ? (
-        <>
+      {/* Keep chat mounted while Voice is showing so an unsent typed draft survives a mode switch. */}
+      {aiConsent ? (
+        <View style={activeMode === 'chat' ? styles.chatStage : styles.hiddenStage}>
           <LiveChatList {...props} />
           <LiveComposerDock {...props} />
-        </>
+        </View>
       ) : null}
       {phraseMessage ? (
         <TranscriptPhrasePicker
