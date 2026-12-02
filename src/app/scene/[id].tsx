@@ -1,18 +1,18 @@
 import { randomUUID } from 'expo-crypto';
 import { Image } from 'expo-image';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { Bookmark, Check, ChevronDown, ChevronRight, ChevronUp, RotateCcw, Star, Volume1, Volume2, X } from 'lucide-react-native';
+import { Bookmark, Check, ChevronDown, ChevronRight, ChevronUp, HelpCircle, Mic, RotateCcw, Sparkles, Star, Volume1, Volume2, X } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, AppState, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View, type StyleProp, type TextStyle } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, useWindowDimensions, View, type StyleProp, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AiConsentGate } from '@/components/ai-consent-gate';
 import { LessonReminderOffer } from '@/components/lesson-reminder-offer';
 import { MotionReveal } from '@/components/motion';
-import { PronunciationRecorder } from '@/components/pronunciation-recorder';
 import { isWordOrderPracticeable } from '@/components/practice-mode';
 import { RecallRevealPractice } from '@/components/recall-reveal-practice';
 import { SayAloudPractice } from '@/components/say-aloud-practice';
+import { SceneSpeakSheet } from '@/components/scene-speak-sheet';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { WordOrderPractice } from '@/components/word-order-practice';
 import { WordDefinitionSheet } from '@/components/word-definition-sheet';
@@ -29,14 +29,13 @@ import { showAppAlert } from '@/lib/app-alert';
 import { observe } from '@/lib/observability';
 import { cancelPracticeReminder } from '@/lib/practice-reminder';
 import { hapticSelect, hapticSuccess, hapticWarning } from '@/lib/haptics';
-import { hindiWordTokens } from '@/lib/contextual-word-definition';
 import { romanizeDevanagari } from '@/lib/devanagari-romanization';
 import { hasOfflineSpeech, speakText, stopSpeaking } from '@/lib/speech';
 import { shuffleChoices } from '@/lib/shuffle-choices';
 import { trimTerminalPunctuation } from '@/lib/text';
 import { DEFAULT_MOTION_PREFERENCE, defaultReminderSettings, SAVED_PHRASES_FULL_MESSAGE, SAVED_PHRASES_FULL_TITLE } from '@/lib/storage';
 import { useAppState } from '@/state/app-state';
-import { displayFont, hindiType, makeStyles, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
+import { hindiType, makeStyles, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
 
 export { RouteErrorBoundary as ErrorBoundary } from '@/components/app-error-boundary';
 
@@ -55,6 +54,7 @@ function SceneScreen() {
   const sharedStyles = useSharedStyles();
   const largeTextLayout = useLargeTextLayout();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const sceneId = Array.isArray(id) ? id[0] : id;
   const { aiConsent, checkpointScene, clientId, learnerProfile, updateLearnerProfile, markSceneComplete, motionPreference = DEFAULT_MOTION_PREFERENCE, phrases, reminder: storedReminder, sceneProgress, setReminder, togglePhrase } = useAppState();
   const reminder = storedReminder ?? defaultReminderSettings();
@@ -128,17 +128,14 @@ function SceneScreen() {
   // The finish screen leads with missed phrases and keeps the rest folded until asked for.
   const [showAllPhrases, setShowAllPhrases] = useState(false);
 
-  const [wordSheet, setWordSheet] = useState<{ word: string; phrase: string } | null>(null);
+  const [wordSheet, setWordSheet] = useState<{ word: string | null; phrase: string } | null>(null);
   const [wordSheetVisible, setWordSheetVisible] = useState(false);
   const wordSheetSessionRef = useRef(0);
   const closingWordSessionRef = useRef(0);
-  const sceneScrollRef = useRef<ScrollView>(null);
-  const sceneViewportHeightRef = useRef(0);
-  const sheetYRef = useRef(0);
-  const feedbackRectRef = useRef<{ y: number; height: number } | null>(null);
-  const actionBarHeightRef = useRef<number | null>(null);
-  const sceneScrollYRef = useRef(0);
-  const pendingResolutionScrollRef = useRef(false);
+  const [speakSheetMounted, setSpeakSheetMounted] = useState(false);
+  const [speakSheetVisible, setSpeakSheetVisible] = useState(false);
+  const speakSheetSessionRef = useRef(0);
+  const closingSpeakSessionRef = useRef(0);
   const pickedRef = useRef<number | null>(null);
   const advancedTurnRef = useRef<string | null>(null);
   const autoPlayedBeatRef = useRef<string | null>(null);
@@ -217,7 +214,7 @@ function SceneScreen() {
   const target = currentTarget;
   const turnKey = review ? `review-${review.position}` : `run-${beatIndex}`;
   const slowRate = 0.72;
-  const openWordSheet = (word: string) => {
+  const openWordSheet = (word: string | null = null) => {
     wordSheetSessionRef.current += 1;
     setWordSheet({ word, phrase: target.hi });
     setWordSheetVisible(true);
@@ -230,6 +227,22 @@ function SceneScreen() {
     if (closingWordSessionRef.current !== wordSheetSessionRef.current) return;
     setWordSheet(null);
     setWordSheetVisible(false);
+  };
+  const openSpeakSheet = () => {
+    speakSheetSessionRef.current += 1;
+    setSpeakSheetMounted(true);
+    setSpeakSheetVisible(true);
+  };
+  const closeSpeakSheet = () => {
+    closingSpeakSessionRef.current = speakSheetSessionRef.current;
+    setSpeakSheetVisible(false);
+    setPronunciationBusy(false);
+  };
+  const finishSpeakSheet = () => {
+    if (closingSpeakSessionRef.current !== speakSheetSessionRef.current) return;
+    setSpeakSheetMounted(false);
+    setSpeakSheetVisible(false);
+    setPronunciationBusy(false);
   };
   const effectivePrompt = wordOrderChoiceFallback
     ? `Choose the Hindi response that means “${target.en}”`
@@ -270,23 +283,6 @@ function SceneScreen() {
     if ((!aiConsent && !hasOfflineSpeech(text)) || pronunciationBusy) return;
     if (playbackRate === 1) void speak(text);
     else void speak(text, undefined, playbackRate);
-  }
-
-  /**
-   * Continue is pinned under the lesson, so after an answer the scroll only has to bring the result into view.
-   * It waits for both the result and the pinned bar to be measured, because the bar shrinks the visible area.
-   */
-  function revealFeedback() {
-    if (!pendingResolutionScrollRef.current) return;
-    const rect = feedbackRectRef.current;
-    const barHeight = actionBarHeightRef.current;
-    const viewportHeight = sceneViewportHeightRef.current - (barHeight ?? 0);
-    if (!rect || barHeight === null || viewportHeight <= 0) return;
-    pendingResolutionScrollRef.current = false;
-    const nextScrollY = Math.max(0, sheetYRef.current + rect.y + rect.height + spacing.lg - viewportHeight);
-    if (nextScrollY <= sceneScrollYRef.current) return;
-    sceneScrollYRef.current = nextScrollY;
-    sceneScrollRef.current?.scrollTo({ animated: !reducedMotion, y: nextScrollY });
   }
 
   /** One turn per missed phrase: the turn it was missed on, else the first turn that practices it. */
@@ -341,7 +337,6 @@ function SceneScreen() {
     if (pickedRef.current !== null || pronunciationBusy || needsName) return;
     const choice = beat.choices[index];
     if (choice === undefined) return;
-    pendingResolutionScrollRef.current = true;
     pickedRef.current = index;
     setPicked(index);
     recordAnswer(choice.correct);
@@ -362,7 +357,6 @@ function SceneScreen() {
 
   function handleAlternateResult(result: 'correct' | 'incorrect') {
     if (pickedRef.current !== null || pronunciationBusy || needsName) return;
-    pendingResolutionScrollRef.current = true;
     pickedRef.current = result === 'correct' ? 0 : -1;
     recordAnswer(result === 'correct');
     announceResult(result === 'correct');
@@ -376,24 +370,19 @@ function SceneScreen() {
 
   function tryAgain() {
     if ((effectiveMode !== 'choice' && effectiveMode !== 'wordOrder') || resolution !== 'incorrect' || answerShown || pronunciationBusy) return;
-    pendingResolutionScrollRef.current = false;
-    feedbackRectRef.current = null;
-    actionBarHeightRef.current = null;
     pickedRef.current = null;
     setPicked(null);
     setResolution(null);
     setAlreadyResolvedIncorrect(true);
     setShowHint(false);
     closeWordSheet();
+    closeSpeakSheet();
     if (effectiveMode === 'wordOrder') setWordOrderRetryNonce((value) => value + 1);
   }
 
   function next() {
     if (advancedTurnRef.current === turnKey) return;
     advancedTurnRef.current = turnKey;
-    pendingResolutionScrollRef.current = false;
-    feedbackRectRef.current = null;
-    actionBarHeightRef.current = null;
     void stopSpeaking();
     clearAudioError();
     const onLastBeat = !review && beatIndex === activeScene.beats.length - 1;
@@ -434,6 +423,7 @@ function SceneScreen() {
     setAlreadyResolvedIncorrect(false);
     setAnswerShown(false);
     closeWordSheet();
+    closeSpeakSheet();
     setChoiceNonce((value) => value + 1);
   }
 
@@ -453,6 +443,7 @@ function SceneScreen() {
     setAlreadyResolvedIncorrect(false);
     setAnswerShown(false);
     closeWordSheet();
+    closeSpeakSheet();
     setCorrectCount(0);
     setAnswerCount(0);
     setMissedBeats([]);
@@ -465,7 +456,6 @@ function SceneScreen() {
     completedRef.current = false;
     checkpointScene?.(activeScene.id, 0, attemptRef.current);
     advancedTurnRef.current = null;
-    pendingResolutionScrollRef.current = false;
     setDone(false);
     setChoiceNonce((value) => value + 1);
   }
@@ -640,97 +630,213 @@ function SceneScreen() {
     );
   }
 
-  // Try again, Show answer and Continue sit in a bar pinned under the lesson, so they are never scrolled out of reach.
-  // The bar stays one row tall: two actions share the row, and their labels stop growing past 1.3x so they fit at large text.
+  const ashaAudioDisabled = (!aiConsent && !hasOfflineSpeech(beat.npc)) || pronunciationBusy;
+  const answerAudioDisabled = (!aiConsent && !hasOfflineSpeech(target.hi)) || pronunciationBusy;
+  const ashaListenHint = !aiConsent && !hasOfflineSpeech(beat.npc)
+    ? 'Agree to connected AI processing to enable this voice.'
+    : pronunciationBusy
+      ? 'Finish pronunciation practice before playing another voice.'
+      : aiConsent
+        ? 'Plays the Hindi situation, then its English translation.'
+        : 'Plays bundled Hindi lesson audio offline.';
+
   const tryAgainOffered = resolution === 'incorrect' && (effectiveMode === 'choice' || effectiveMode === 'wordOrder') && !answerShown;
-  const answerActions = resolution !== null ? (
+  const finishLabel = (review ? review.position === review.queue.length - 1 : beatIndex === activeScene.beats.length - 1 && buildReviewQueue().length === 0) ? 'Finish' : 'Continue';
+
+  const feedbackSheet = resolution !== null ? (
     <View
-      onLayout={(event) => {
-        actionBarHeightRef.current = event.nativeEvent.layout.height;
-        revealFeedback();
-      }}
-      style={[styles.actionBar, { paddingBottom: Math.max(spacing.md, insets.bottom) }]}
-      testID="scene-answer-actions"
+      style={[styles.feedbackSheet, { paddingBottom: Math.max(spacing.md, insets.bottom) }]}
+      testID="scene-feedback-sheet"
     >
-      {tryAgainOffered ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: pronunciationBusy }}
-          disabled={pronunciationBusy}
-          onPress={tryAgain}
-          style={[styles.tryAgainButton, styles.actionBarShared, pronunciationBusy && styles.disabled]}
-          testID="scene-try-again"
+      {/* Feedback can outgrow the screen at large text sizes; scroll it so the actions stay reachable. */}
+      <ScrollView
+        bounces={false}
+        keyboardShouldPersistTaps="handled"
+        style={{ maxHeight: windowHeight * 0.5, flexGrow: 0 }}
+        testID="scene-feedback-scroll"
+      >
+      <View testID="scene-feedback">
+        <MotionReveal
+          mode={motionMode}
+          motionKey={`${activeScene.id}-${turnKey}-${resolution}`}
+          style={[styles.feedbackHeader, largeTextLayout && styles.feedbackHeaderLarge]}
+          testID="scene-result"
         >
-          <RotateCcw color={colors.brand} size={19} />
-          <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.tryAgainText}>Try again</Text>
-        </Pressable>
+          <View style={styles.resultCopy}>
+            <Text style={[styles.resultEyebrow, resolution === 'incorrect' && styles.resultWrongText]}>{resultTitle(correct)}</Text>
+            {feedbackReply ? (
+              scriptPreference === 'both' ? (
+                <View style={styles.resultReplyBlock}>
+                  <Text accessibilityLanguage="hi-IN" style={styles.resultHindiScript}>{feedbackReply}</Text>
+                  <Text style={styles.resultRomanized}>{romanizeDevanagari(feedbackReply)}</Text>
+                </View>
+              ) : (
+                <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.resultHindi, scriptPreference !== 'latin' && styles.resultHindiScript]}>
+                  {lessonHindiLabel(feedbackReply, scriptPreference)}
+                </Text>
+              )
+            ) : null}
+            {englishMistakeFeedback ? (
+              <Text style={[styles.resultBody, styles.resultWrongText]} testID="scene-result-feedback">{englishMistakeFeedback}</Text>
+            ) : null}
+            {resolution === 'incorrect' && effectiveMode === 'wordOrder' ? (
+              <View style={styles.wordOrderSolution} testID="scene-word-order-solution">
+                <Text style={styles.wordOrderSolutionLabel}>NATURAL ORDER</Text>
+                {scriptPreference !== 'latin' ? <Text accessibilityLanguage="hi-IN" style={styles.wordOrderSolutionHindi}>{target.hi}</Text> : null}
+                {scriptPreference !== 'devanagari' ? <Text style={styles.wordOrderSolutionLatin}>{target.latin}</Text> : null}
+              </View>
+            ) : null}
+          </View>
+          {answerVisible ? (
+            <Pressable
+              accessibilityLabel={saved ? 'Remove saved phrase' : 'Save phrase'}
+              accessibilityRole="button"
+              accessibilityState={{ selected: saved }}
+              onPress={toggleSavedPhrase}
+              style={[styles.saveButton, saved && styles.saveButtonActive]}
+              testID="scene-save"
+            >
+              <Bookmark color={saved ? colors.white : colors.ink} fill={saved ? colors.white : 'transparent'} size={19} />
+            </Pressable>
+          ) : null}
+        </MotionReveal>
+      </View>
+
+      {answerVisible ? (
+        <View style={styles.toolStrip} testID="scene-tool-strip">
+          <Pressable
+            accessibilityLabel="Hear the answer"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: answerAudioDisabled }}
+            disabled={answerAudioDisabled}
+            hitSlop={4}
+            onPress={() => play(target.hi, 1)}
+            style={[styles.toolPillPrimary, answerAudioDisabled && styles.disabled]}
+            testID="scene-answer-listen"
+          >
+            <Volume2 color={colors.brandText} size={15} />
+            <Text style={styles.toolPillPrimaryText}>Listen</Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Hear the answer slowly"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: answerAudioDisabled }}
+            disabled={answerAudioDisabled}
+            hitSlop={4}
+            onPress={() => play(target.hi, slowRate)}
+            style={[styles.toolPillQuiet, answerAudioDisabled && styles.disabled]}
+            testID="scene-answer-slow"
+          >
+            <Text style={styles.toolPillQuietText}>0.75×</Text>
+          </Pressable>
+          <Pressable
+            accessibilityHint={aiConsent ? 'Opens word-by-word meanings for this answer.' : 'Agree to connected AI processing to unpack words.'}
+            accessibilityLabel="Unpack words"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !aiConsent }}
+            disabled={!aiConsent}
+            hitSlop={4}
+            onPress={() => openWordSheet(null)}
+            style={[styles.toolPill, !aiConsent && styles.disabled]}
+            testID="scene-unpack-words"
+          >
+            <Sparkles color={colors.ink} size={15} />
+            <Text style={styles.toolPillText}>Unpack</Text>
+          </Pressable>
+          {aiConsent && !needsName ? (
+            <Pressable
+              accessibilityHint="Opens pronunciation practice for this answer."
+              accessibilityLabel="Practice speaking"
+              accessibilityRole="button"
+              hitSlop={4}
+              onPress={openSpeakSheet}
+              style={styles.toolPill}
+              testID="scene-speak"
+            >
+              <Mic color={colors.ink} size={15} />
+              <Text style={styles.toolPillText}>Speak</Text>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
-      {choiceAnswerHidden ? (
-        <Pressable accessibilityRole="button" onPress={() => { hapticSelect(); setAnswerShown(true); }} style={[styles.secondaryButton, styles.actionBarShared]} testID="scene-show-answer">
-          <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.secondaryText}>Show answer</Text>
-        </Pressable>
-      ) : (
-        <Pressable accessibilityRole="button" onPress={next} style={tryAgainOffered ? [styles.nextButton, styles.actionBarShared] : styles.nextButton} testID="scene-continue">
-          <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.nextText}>{(review ? review.position === review.queue.length - 1 : beatIndex === activeScene.beats.length - 1 && buildReviewQueue().length === 0) ? 'Finish' : 'Continue'}</Text>
-          <ChevronRight color={colors.white} size={18} />
-        </Pressable>
-      )}
+      </ScrollView>
+
+      <View style={styles.actionRow} testID="scene-answer-actions">
+        {tryAgainOffered ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: pronunciationBusy }}
+            disabled={pronunciationBusy}
+            onPress={tryAgain}
+            style={[styles.tryAgainButton, styles.actionBarShared, pronunciationBusy && styles.disabled]}
+            testID="scene-try-again"
+          >
+            <RotateCcw color={colors.brand} size={19} />
+            <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.tryAgainText}>Try again</Text>
+          </Pressable>
+        ) : null}
+        {choiceAnswerHidden ? (
+          <Pressable accessibilityRole="button" onPress={() => { hapticSelect(); setAnswerShown(true); }} style={[styles.secondaryButton, styles.actionBarShared]} testID="scene-show-answer">
+            <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.secondaryText}>Show answer</Text>
+          </Pressable>
+        ) : (
+          <Pressable accessibilityRole="button" onPress={next} style={tryAgainOffered ? [styles.nextButton, styles.actionBarShared] : styles.nextButton} testID="scene-continue">
+            <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.nextText}>{finishLabel}</Text>
+            <ChevronRight color={colors.white} size={18} />
+          </Pressable>
+        )}
+      </View>
     </View>
   ) : null;
 
   return (
     <View
       key="scene-run"
-      onLayout={(event) => {
-        sceneViewportHeightRef.current = event.nativeEvent.layout.height;
-        revealFeedback();
-      }}
       style={sharedStyles.screen}
       testID="scene-screen"
     >
     <ScrollView
-      ref={sceneScrollRef}
       contentInsetAdjustmentBehavior="never"
-      contentContainerStyle={[styles.content, styles.contentGrow, { paddingTop: insets.top + spacing.sm }]}
+      contentContainerStyle={[
+        styles.content,
+        styles.contentGrow,
+        {
+          paddingTop: insets.top + spacing.sm,
+          paddingBottom: resolution !== null ? spacing.lg : Math.max(spacing.xl, insets.bottom + spacing.md),
+        },
+      ]}
       keyboardShouldPersistTaps="handled"
-      onScroll={(event) => {
-        sceneScrollYRef.current = Math.max(0, event.nativeEvent.contentOffset.y);
-      }}
-      scrollEventThrottle={16}
       style={sharedStyles.screen}
       testID="scene-scroll"
     >
-      {/* The serif heading below names the scene, so the lesson draws its own close button instead of a nav bar. */}
+      {/* The lesson draws its own minimal progress bar instead of a navigation bar. */}
       <Stack.Screen options={{ headerShown: false, title: activeScene.title }} />
-      <View style={styles.header}>
-        <View style={[styles.progressHeader, largeTextLayout && styles.progressHeaderLarge]} testID="scene-progress-header">
-          <Pressable
-            accessibilityHint="Leaves this lesson. Your progress is saved at the current turn."
-            accessibilityLabel="Close lesson"
-            accessibilityRole="button"
-            onPress={closeLesson}
-            style={styles.closeButton}
-            testID="scene-close"
-          >
-            <X color={colors.ink} size={18} strokeWidth={2.2} />
-          </Pressable>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.beatSegments}>
-            {/* During review the dots count the review turns, so the bar shows what is left instead of looking finished. */}
-            {(review ? review.queue : activeScene.beats).map((_, index) => {
-              const position = review ? review.position : beatIndex;
-              const filled = index < position || (index === position && (resolution !== null || alreadyResolvedIncorrect));
-              return <View key={index} style={[styles.beatSegment, filled && styles.beatSegmentFilled]} testID={`scene-beat-segment-${index}`} />;
-            })}
-          </View>
-          <Text style={styles.turn}>{review ? `Review ${review.position + 1} of ${review.queue.length}` : `Turn ${beatIndex + 1} of ${activeScene.beats.length}`}</Text>
+      <View style={[styles.progressHeader, largeTextLayout && styles.progressHeaderLarge]} testID="scene-progress-header">
+        <Pressable
+          accessibilityHint="Leaves this lesson. Your progress is saved at the current turn."
+          accessibilityLabel="Close lesson"
+          accessibilityRole="button"
+          onPress={closeLesson}
+          style={styles.closeButton}
+          testID="scene-close"
+        >
+          <X color={colors.ink} size={18} strokeWidth={2.2} />
+        </Pressable>
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.beatSegments}>
+          {/* During review the dots count the review turns, so the bar shows what is left instead of looking finished. */}
+          {(review ? review.queue : activeScene.beats).map((_, index) => {
+            const position = review ? review.position : beatIndex;
+            const filled = index < position || (index === position && (resolution !== null || alreadyResolvedIncorrect));
+            return <View key={index} style={[styles.beatSegment, filled && styles.beatSegmentFilled]} testID={`scene-beat-segment-${index}`} />;
+          })}
         </View>
-        {/* Title and tally share one row so Asha's line and the answer fit on screen without scrolling. */}
-        <View style={styles.titleRow}>
-          <Text accessibilityRole="header" style={styles.sceneTitle}>{activeScene.title}</Text>
-          <View style={styles.hudRow}>
-            <View style={styles.hud}><Text style={styles.hudText}>{correctCount} correct</Text></View>
-          </View>
-        </View>
+        <Text
+          accessibilityLabel={review ? `Review ${review.position + 1} of ${review.queue.length}` : `Turn ${beatIndex + 1} of ${activeScene.beats.length}`}
+          style={styles.turn}
+          testID="scene-turn-counter"
+        >
+          {review ? `Review ${review.position + 1}/${review.queue.length}` : `${beatIndex + 1}/${activeScene.beats.length}`}
+        </Text>
       </View>
 
       {review ? <Text style={styles.resumeNotice} testID="scene-review-note">One more time: {review.queue.length === 1 ? 'the phrase' : 'the phrases'} you missed.</Text> : null}
@@ -750,82 +856,105 @@ function SceneScreen() {
       ) : null}
       {audioError ? <Text accessibilityRole="alert" style={styles.audioError}>{audioError}</Text> : null}
 
-      <View style={[styles.ashaRow, largeTextLayout && styles.ashaRowLarge]} testID="scene-asha-row">
-        <Image accessible={false} cachePolicy="memory-disk" contentFit="cover" source={ashaPortrait} style={styles.asha} transition={0} />
-        <View style={[styles.bubble, largeTextLayout && styles.bubbleLarge]} testID="scene-asha-bubble">
-          <View style={styles.speakerRow}>
-            <Text style={styles.speakerName}>Asha</Text>
+      {resolution === null ? (
+        <View style={styles.ashaCard} testID="scene-asha-card">
+          <View style={[styles.ashaCardHeader, largeTextLayout && styles.ashaCardHeaderLarge]} testID="scene-asha-row">
+            <View style={styles.ashaIdentity}>
+              <Image accessible={false} cachePolicy="memory-disk" contentFit="cover" source={ashaPortrait} style={styles.asha} transition={0} />
+              <View style={styles.ashaIdentityCopy}>
+                <Text style={styles.speakerName}>Asha</Text>
+                <Text accessibilityRole="header" numberOfLines={largeTextLayout ? undefined : 1} style={styles.lessonSubtitle}>{activeScene.title}</Text>
+              </View>
+            </View>
             <View style={styles.speakerButtons}>
-            <Pressable
-              accessibilityLabel="Hear Asha slowly"
-              accessibilityRole="button"
-              accessibilityState={{ disabled: (!aiConsent && !hasOfflineSpeech(beat.npc)) || pronunciationBusy }}
-              disabled={(!aiConsent && !hasOfflineSpeech(beat.npc)) || pronunciationBusy}
-              hitSlop={4}
-              onPress={() => play(beat.npc, slowRate)}
-              style={[styles.speaker, styles.speakerQuiet, ((!aiConsent && !hasOfflineSpeech(beat.npc)) || pronunciationBusy) && styles.disabled]}
-              testID="scene-listen-slow"
-            >
-              <Volume1 color={colors.brandText} size={16} />
-              <Text style={styles.speakerText}>Slow</Text>
-            </Pressable>
-            <Pressable
-              accessibilityHint={!aiConsent && !hasOfflineSpeech(beat.npc)
-                ? 'Agree to connected AI processing to enable this voice.'
-                : pronunciationBusy
-                  ? 'Finish pronunciation practice before playing another voice.'
-                  : aiConsent
-                    ? 'Plays the Hindi situation, then its English translation.'
-                    : 'Plays bundled Hindi lesson audio offline.'}
-              accessibilityLabel="Hear Asha"
-              accessibilityRole="button"
-              accessibilityState={{ disabled: (!aiConsent && !hasOfflineSpeech(beat.npc)) || pronunciationBusy }}
-              disabled={(!aiConsent && !hasOfflineSpeech(beat.npc)) || pronunciationBusy}
-              hitSlop={4}
-              onPress={() => play(situationPromptSpeech ?? beat.npc)}
-              style={[styles.speaker, largeTextLayout && styles.speakerLarge, ((!aiConsent && !hasOfflineSpeech(beat.npc)) || pronunciationBusy) && styles.disabled]}
-            >
-              <Volume2 color={colors.brandText} size={16} />
-              <Text style={styles.speakerText}>Listen</Text>
-            </Pressable>
+              <Pressable
+                accessibilityHint={ashaListenHint}
+                accessibilityLabel="Hear Asha"
+                accessibilityRole="button"
+                accessibilityState={{ disabled: ashaAudioDisabled }}
+                disabled={ashaAudioDisabled}
+                hitSlop={4}
+                onPress={() => play(situationPromptSpeech ?? beat.npc)}
+                style={[styles.speaker, ashaAudioDisabled && styles.disabled]}
+              >
+                <Volume2 color={colors.brandText} size={15} />
+                <Text style={styles.speakerText}>Listen</Text>
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Hear Asha slowly"
+                accessibilityRole="button"
+                accessibilityState={{ disabled: ashaAudioDisabled }}
+                disabled={ashaAudioDisabled}
+                hitSlop={4}
+                onPress={() => play(beat.npc, slowRate)}
+                style={[styles.speakerSlow, ashaAudioDisabled && styles.disabled]}
+                testID="scene-listen-slow"
+              >
+                <Text style={styles.speakerSlowText}>0.75×</Text>
+              </Pressable>
             </View>
           </View>
           {englishFirstSetup ? (
-            <>
+            <View style={styles.ashaCardBody}>
               {/* Starter and Beginner lessons lead with the moment in English; the Hindi stays one tap of Listen away. */}
-              <Text style={[styles.setupEnglish, largeTextLayout && styles.npcLarge]}>{beat.translation}</Text>
+              <Text style={styles.setupEnglish}>{beat.translation}</Text>
               {/* A listening turn keeps the line off screen until it is answered, so the ear does the work. */}
               {hearFirst && effectiveMode === 'choice' && !answerVisible ? null : (
-              <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.setupHindi, scriptPreference !== 'latin' && styles.setupHindiScript]}>{scriptPreference === 'both'
-                ? <>{beat.npc}{'\n'}<Text style={styles.setupHindi}>{romanizeDevanagari(beat.npc)}</Text></>
-                : lessonHindiLabel(beat.npc, scriptPreference)}</Text>
+                <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.setupHindi, scriptPreference !== 'latin' && styles.setupHindiScript]}>
+                  {scriptPreference === 'both'
+                    ? <>{beat.npc}{'\n'}<Text style={styles.setupHindi}>{romanizeDevanagari(beat.npc)}</Text></>
+                    : lessonHindiLabel(beat.npc, scriptPreference)}
+                </Text>
               )}
-            </>
+            </View>
           ) : (
-            <>
-              <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.npc, scriptPreference !== 'latin' && styles.npcHindi, largeTextLayout && styles.npcLarge]}>{scriptPreference === 'both'
-                ? <>{beat.npc}{'\n'}<Text style={styles.npcLatin}>{romanizeDevanagari(beat.npc)}</Text></>
-                : lessonHindiLabel(beat.npc, scriptPreference)}</Text>
+            <View style={styles.ashaCardBody}>
+              <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.npc, scriptPreference !== 'latin' && styles.npcHindi]}>
+                {scriptPreference === 'both'
+                  ? <>{beat.npc}{'\n'}<Text style={styles.npcLatin}>{romanizeDevanagari(beat.npc)}</Text></>
+                  : lessonHindiLabel(beat.npc, scriptPreference)}
+              </Text>
               <Text style={styles.translation}>{beat.translation}</Text>
-            </>
+            </View>
           )}
         </View>
-      </View>
-
-      {picked !== null && beat.choices[picked] ? (
-        <View style={styles.learnerRow}>
-          <View style={styles.learnerBubble}>
-            <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.learnerText, scriptPreference !== 'latin' && styles.learnerTextHindi]}>{lessonHindiLabel(beat.choices[picked].hi, scriptPreference, beat.choices[picked].latin)}</Text>
+      ) : (
+        <View style={styles.ashaRecap} testID="scene-asha-recap">
+          <Image accessible={false} cachePolicy="memory-disk" contentFit="cover" source={ashaPortrait} style={styles.ashaSmall} transition={0} />
+          <View style={styles.ashaRecapCopy}>
+            {englishFirstSetup ? (
+              <>
+                <Text numberOfLines={largeTextLayout ? undefined : 1} style={styles.ashaRecapPrimary}>{beat.translation}</Text>
+                {hearFirst && effectiveMode === 'choice' && !answerVisible ? null : (
+                  <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} numberOfLines={largeTextLayout ? undefined : 1} style={styles.ashaRecapSecondary}>
+                    {lessonHindiLabel(beat.npc, scriptPreference)}
+                  </Text>
+                )}
+              </>
+            ) : (
+              <>
+                <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} numberOfLines={largeTextLayout ? undefined : 1} style={[styles.ashaRecapPrimary, scriptPreference !== 'latin' && styles.ashaRecapHindi]}>
+                  {lessonHindiLabel(beat.npc, scriptPreference)}
+                </Text>
+                <Text numberOfLines={largeTextLayout ? undefined : 1} style={styles.ashaRecapSecondary}>{beat.translation}</Text>
+              </>
+            )}
           </View>
+          <Pressable
+            accessibilityHint={ashaListenHint}
+            accessibilityLabel="Hear Asha"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: ashaAudioDisabled }}
+            disabled={ashaAudioDisabled}
+            onPress={() => play(situationPromptSpeech ?? beat.npc)}
+            style={[styles.recapAudioButton, ashaAudioDisabled && styles.disabled]}
+          >
+            <Volume2 color={colors.brandText} size={17} />
+          </Pressable>
         </View>
-      ) : null}
+      )}
 
-      {/* The tray draws under the home indicator / Android gesture bar, so it adds the bottom inset itself. */}
-      <View
-        onLayout={(event) => { sheetYRef.current = event.nativeEvent.layout.y; }}
-        style={[styles.sheet, styles.sheetGrow, { paddingBottom: resolution !== null ? spacing.xl : Math.max(34, insets.bottom + spacing.md) }]}
-        testID="scene-sheet"
-      >
+      <View style={styles.practiceStage} testID="scene-sheet">
         {currentUsesName && resolution === null && practiceName.trim() ? (
           <View style={styles.nameRow}>
             <Text numberOfLines={1} style={styles.nameRowText}>Practicing as {practiceName.trim()}</Text>
@@ -835,20 +964,22 @@ function SceneScreen() {
             </Pressable>
           </View>
         ) : null}
-        <View style={[styles.answerHeader, largeTextLayout && styles.answerHeaderLarge]}>
-          <Text style={styles.answerTitle}>{effectivePrompt}</Text>
-          {resolution === null ? (
+
+        {resolution === null ? (
+          <View style={[styles.answerHeader, largeTextLayout && styles.answerHeaderLarge]}>
+            <Text style={styles.answerTitle}>{effectivePrompt}</Text>
             <Pressable
               accessibilityLabel={showHint ? 'Hide Asha’s hint' : 'Show Asha’s hint'}
               accessibilityRole="button"
               accessibilityState={{ expanded: showHint }}
               onPress={() => setShowHint((visible) => !visible)}
               style={[styles.hintButton, showHint && styles.hintButtonActive]}
+              testID="scene-hint-button"
             >
-              <Text style={[styles.hintButtonText, showHint && styles.hintButtonTextActive]}>Hint</Text>
+              <HelpCircle color={showHint ? colors.white : colors.muted} size={19} strokeWidth={2} />
             </Pressable>
-          ) : null}
-        </View>
+          </View>
+        ) : null}
         {resolution === null && showHint ? <Text style={styles.hintBody}>{effectiveTip}</Text> : null}
 
         {effectiveMode === 'choice' ? (
@@ -858,6 +989,7 @@ function SceneScreen() {
               const revealed = picked !== null && choice.correct && answerVisible;
               const answered = picked !== null && (answerVisible || selected);
               const wrong = selected && !choice.correct;
+              const dimmed = picked !== null && !selected && !revealed;
               const answerStatus = revealed ? ', correct answer' : wrong ? ', your answer, incorrect' : '';
               const accessibilityLabel = answered
                 ? `${lessonHindiLabel(choice.hi, scriptPreference, choice.latin)} ${choice.en}${answerStatus}`
@@ -871,7 +1003,13 @@ function SceneScreen() {
                   accessibilityState={{ disabled: picked !== null || pronunciationBusy || needsName, selected }}
                   disabled={picked !== null || pronunciationBusy || needsName}
                   onPress={() => choose(sourceIndex)}
-                  style={[styles.choice, largeTextLayout && styles.choiceLarge, wrong && styles.choiceWrong, revealed && styles.choiceCorrect]}
+                  style={[
+                    styles.choice,
+                    largeTextLayout && styles.choiceLarge,
+                    dimmed && styles.choiceDimmed,
+                    wrong && styles.choiceWrong,
+                    revealed && styles.choiceCorrect,
+                  ]}
                 >
                   <View style={[styles.choiceCopy, largeTextLayout && styles.choiceCopyLarge]} testID="scene-choice-copy">
                     {scriptPreference !== 'latin' ? <Text accessibilityLanguage="hi-IN" style={[styles.choiceHindi, revealed && styles.choiceHindiCorrect, wrong && styles.choiceHindiWrong]}>{choice.hi}</Text> : null}
@@ -895,7 +1033,7 @@ function SceneScreen() {
           />
         ) : effectiveMode === 'sayAloud' ? (
           <SayAloudPractice
-            audioDisabled={(!aiConsent && !hasOfflineSpeech(target.hi)) || pronunciationBusy}
+            audioDisabled={answerAudioDisabled}
             disabled={pronunciationBusy || resolution !== null || needsName}
             key={`say-aloud-${activeScene.id}-${turnKey}-${target.hi}`}
             onPlay={(rate) => play(target.hi, rate)}
@@ -918,78 +1056,33 @@ function SceneScreen() {
             targetLatin={target.latin}
           />
         )}
-
-        {resolution !== null ? (
-          <View
-            onLayout={(event) => {
-              feedbackRectRef.current = { y: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height };
-              revealFeedback();
-            }}
-            testID="scene-feedback"
-          >
-            <MotionReveal mode={motionMode} motionKey={`${activeScene.id}-${turnKey}-${resolution}`} style={[styles.result, resolution === 'incorrect' && styles.resultWrong, largeTextLayout && styles.resultLarge]} testID="scene-result">
-              <View style={styles.resultCopy}>
-                <Text style={[styles.resultTitle, resolution === 'incorrect' && styles.resultWrongText]}>{resultTitle(correct)}</Text>
-                {englishMistakeFeedback ? <Text style={[styles.resultBody, styles.resultWrongText]} testID="scene-result-feedback">{englishMistakeFeedback}</Text> : null}
-                {resolution === 'incorrect' && effectiveMode === 'wordOrder' ? (
-                  <View style={styles.wordOrderSolution} testID="scene-word-order-solution">
-                    <Text style={styles.wordOrderSolutionLabel}>NATURAL ORDER</Text>
-                    {scriptPreference !== 'latin' ? <Text accessibilityLanguage="hi-IN" style={styles.wordOrderSolutionHindi}>{target.hi}</Text> : null}
-                    {scriptPreference !== 'devanagari' ? <Text style={styles.wordOrderSolutionLatin}>{target.latin}</Text> : null}
-                  </View>
-                ) : null}
-                {feedbackReply ? <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.resultHindi, scriptPreference !== 'latin' && styles.resultHindiScript]}>{lessonHindiLabel(feedbackReply, scriptPreference)}</Text> : null}
-              </View>
-            </MotionReveal>
-          </View>
-        ) : null}
-
-        {answerVisible ? (
-          <>
-            <View testID="scene-save">
-              <View style={[styles.saveRow, largeTextLayout && styles.saveRowLarge]} testID="scene-save-row">
-                <View style={[styles.saveCopy, largeTextLayout && styles.saveCopyLarge]}>
-                  <Text style={styles.saveTitle}>Keep the natural answer</Text><Text style={styles.saveMeaning}>{target.en}</Text>
-                  <PhraseAudioButtons disabled={(!aiConsent && !hasOfflineSpeech(target.hi)) || pronunciationBusy} label="the answer" onPlay={(rate) => play(target.hi, rate)} slowRate={slowRate} testID="scene-answer-audio" />
-                </View>
-                <Pressable accessibilityLabel={saved ? 'Remove saved phrase' : 'Save phrase'} accessibilityRole="button" accessibilityState={{ selected: saved }} onPress={toggleSavedPhrase} style={[styles.saveButton, largeTextLayout && styles.saveButtonLarge, saved && styles.saveButtonActive]}>
-                  <Bookmark color={saved ? colors.white : colors.ink} fill={saved ? colors.white : 'transparent'} size={19} />
-                </Pressable>
-              </View>
-            </View>
-            <View style={styles.wordTray} testID="scene-words">
-              <Text style={styles.wordTrayTitle}>Unpack the answer</Text>
-              <Text style={styles.wordTrayHint}>Tap a Hindi word for its meaning in this phrase.</Text>
-              <View style={styles.wordTokenWrap}>
-                {hindiWordTokens(target.hi).map((word) => {
-                  const romanizedWord = romanizeDevanagari(word);
-                  return (
-                    <Pressable
-                      accessibilityHint={aiConsent ? 'Opens a contextual English explanation.' : 'Agree to connected AI processing to unpack this word.'}
-                      accessibilityLabel={`Explain ${lessonHindiLabel(word, scriptPreference, romanizedWord)} in the answer`}
-                      accessibilityRole="button"
-                      accessibilityState={{ disabled: !aiConsent }}
-                      disabled={!aiConsent}
-                      key={word}
-                      onPress={() => openWordSheet(word)}
-                      style={[styles.wordToken, !aiConsent && styles.disabled]}
-                    ><Text style={[styles.wordTokenText, scriptPreference !== 'latin' && styles.wordTokenHindi]}>{lessonHindiLabel(word, scriptPreference, romanizedWord)}</Text></Pressable>
-                  );
-                })}
-              </View>
-            </View>
-          </>
-        ) : null}
-
-        {aiConsent && !needsName && answerVisible ? (
-          <View testID="scene-pronunciation">
-            <PronunciationRecorder key={`${activeScene.id}-${turnKey}-${target.hi}`} lessonTitle={activeScene.title} onActivityChange={setPronunciationBusy} target={target} />
-          </View>
-        ) : null}
       </View>
-      <WordDefinitionSheet clientId={clientId} initialWord={wordSheet?.word ?? null} onClose={closeWordSheet} onDismissed={finishWordSheet} phrase={wordSheet?.phrase ?? target.hi} reducedMotion={reducedMotion} scriptPreference={learnerProfile?.scriptPreference ?? 'both'} visible={wordSheetVisible && wordSheet !== null} />
+
+      <WordDefinitionSheet
+        clientId={clientId}
+        initialWord={wordSheet?.word ?? null}
+        onClose={closeWordSheet}
+        onDismissed={finishWordSheet}
+        phrase={wordSheet?.phrase ?? target.hi}
+        reducedMotion={reducedMotion}
+        scriptPreference={learnerProfile?.scriptPreference ?? 'both'}
+        visible={wordSheetVisible && wordSheet !== null}
+      />
+      {aiConsent && !needsName && speakSheetMounted ? (
+        <SceneSpeakSheet
+          key={`${activeScene.id}-${turnKey}-${target.hi}`}
+          lessonTitle={activeScene.title}
+          onActivityChange={setPronunciationBusy}
+          onClose={closeSpeakSheet}
+          onDismissed={finishSpeakSheet}
+          reducedMotion={reducedMotion}
+          scriptPreference={scriptPreference}
+          target={target}
+          visible={speakSheetVisible}
+        />
+      ) : null}
     </ScrollView>
-    {answerActions}
+    {feedbackSheet}
     </View>
   );
 }
@@ -1026,69 +1119,84 @@ function FadingNotice({ children, style }: { children: string; style: StyleProp<
 }
 
 const useStyles = makeStyles((c) => ({
-  content: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: 0, gap: spacing.lg },
+  content: { paddingHorizontal: spacing.gutter, paddingTop: spacing.sm, paddingBottom: 0, gap: spacing.lg },
+  contentGrow: { flexGrow: 1 },
   center: { flex: 1, backgroundColor: c.background, alignItems: 'center', justifyContent: 'center', gap: spacing.xl, padding: spacing.xl },
-  header: { gap: spacing.md },
   progressHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  closeButton: { width: 44, height: 44, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' },
   progressHeaderLarge: { alignItems: 'flex-start', flexDirection: 'column', gap: spacing.sm },
-  beatSegments: { minWidth: 0, flex: 1, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  beatSegment: { minWidth: 0, flex: 1, height: 8, borderRadius: radius.pill, backgroundColor: c.line },
+  closeButton: { width: 44, height: 44, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' },
+  beatSegments: { minWidth: 0, flex: 1, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  beatSegment: { minWidth: 0, flex: 1, height: 6, borderRadius: radius.pill, backgroundColor: c.line },
   beatSegmentFilled: { backgroundColor: c.brand },
   turn: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'], fontWeight: '600' },
-  titleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: spacing.md, rowGap: spacing.xs },
-  sceneTitle: { ...type.title, flexShrink: 1, color: c.ink },
-  hudRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
-  hud: { minHeight: 28, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.paperRaised, paddingHorizontal: spacing.md },
-  hudText: { ...type.caption, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'], fontWeight: '600' },
   resumeNotice: { ...type.caption, color: c.brandText, textAlign: 'left', fontWeight: '600' },
   resumeNoticeQuiet: { ...type.caption, color: c.muted, textAlign: 'left' },
-  // Asha's face sits at the top of her bubble; the tightened top-left corner reads as a chat tail.
-  ashaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
-  ashaRowLarge: { flexDirection: 'column', alignItems: 'stretch' },
-  asha: { width: 40, height: 40, borderRadius: radius.pill, borderColor: c.gold, borderWidth: 2, backgroundColor: c.brandSoft },
-  bubble: { minWidth: 0, flex: 1, maxWidth: 300, backgroundColor: c.paperRaised, borderRadius: radius.xl, borderTopLeftRadius: 6, borderCurve: 'continuous', paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs },
-  bubbleLarge: { alignSelf: 'stretch', flex: 0, maxWidth: '100%' },
-  speakerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  speakerName: { ...type.caption, color: c.muted, fontWeight: '600' },
-  npc: { ...type.headline, color: c.ink, fontWeight: '600' },
-  npcHindi: hindiType(20),
-  npcLarge: {},
-  npcLatin: { ...type.label, fontFamily: 'System', color: c.brandText },
-  translation: { ...type.bodyLarge, color: c.muted },
-  speaker: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, borderRadius: radius.pill, backgroundColor: c.brandSoft, paddingHorizontal: spacing.md },
-  speakerButtons: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  // Slow is Listen's lighter twin: same pill and icon family, outlined in rust instead of filled so it still reads on cream.
-  speakerQuiet: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: c.brand },
-  phraseAudio: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
-  learned: { gap: spacing.sm },
-  learnedRow: { backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.sm },
-  learnedCopy: { gap: spacing.xs },
-  learnedHindi: { ...hindiType(20), color: c.ink },
-  learnedLatin: { ...type.caption, color: c.brandText },
-  learnedLatinOnly: { ...type.headline, color: c.ink, fontWeight: '600' },
-  learnedMeaning: { ...type.body, color: c.muted },
-  learnedToggle: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, borderRadius: radius.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: c.line, paddingHorizontal: spacing.lg },
-  learnedToggleText: { ...type.label, color: c.ink, flexShrink: 1 },
-  speakerLarge: { alignSelf: 'flex-end', position: 'relative' },
-  speakerText: { ...type.caption, color: c.brandText, fontWeight: '600' },
-  learnerRow: { alignItems: 'flex-end' },
-  learnerBubble: { maxWidth: '82%', backgroundColor: c.brand, borderRadius: radius.xl, borderBottomRightRadius: 6, borderCurve: 'continuous', paddingHorizontal: spacing.lg, paddingVertical: spacing.md }, // Small radius on one corner draws the speech-bubble tail.
-  learnerText: { ...type.headline, color: c.white, fontWeight: '600' },
-  learnerTextHindi: hindiType(20),
-  disabled: { opacity: 0.4 },
+  offlineNote: { gap: spacing.sm },
+  offlineNoteText: { ...type.caption, color: c.muted },
+  offlineNoteLink: { color: c.brandText, fontWeight: '700' },
   audioError: { ...type.caption, color: c.danger },
-  sheet: { marginHorizontal: -spacing.lg, marginTop: spacing.xs, backgroundColor: c.paperRaised, borderTopLeftRadius: radius.xxl, borderTopRightRadius: radius.xxl, borderCurve: 'continuous', paddingHorizontal: spacing.gutter, paddingTop: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md, boxShadow: '0 -8px 24px rgba(23, 37, 35, 0.06)' },
+  // Option A — Calm Editorial Card: raised white paper card with quiet lesson subtitle and single audio cluster.
+  ashaCard: {
+    backgroundColor: c.paperRaised,
+    borderColor: c.line,
+    borderWidth: 1,
+    borderRadius: radius.xl,
+    borderCurve: 'continuous',
+    padding: spacing.lg,
+    gap: spacing.md,
+  },
+  ashaCardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  ashaCardHeaderLarge: { flexDirection: 'column', alignItems: 'stretch', gap: spacing.md },
+  ashaIdentity: { minWidth: 0, flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  ashaIdentityCopy: { minWidth: 0, flex: 1, gap: 2 },
+  asha: { width: 36, height: 36, borderRadius: radius.pill, borderColor: c.gold, borderWidth: 2, backgroundColor: c.brandSoft },
+  speakerName: { ...type.caption, color: c.ink, fontWeight: '600' },
+  lessonSubtitle: { ...type.caption, color: c.muted },
+  ashaCardBody: { gap: spacing.xs },
+  npc: { ...type.headline, color: c.ink, fontWeight: '600' },
+  npcHindi: hindiType(24),
+  npcLatin: { ...type.label, fontFamily: 'System', color: c.brandText },
+  translation: { ...type.body, color: c.muted },
+  setupEnglish: { ...type.label, color: c.ink },
+  setupHindi: { ...type.caption, color: c.muted },
+  setupHindiScript: { ...hindiType(17), color: c.muted },
+  speakerButtons: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  speaker: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.brandSoft, paddingHorizontal: spacing.md },
+  speakerQuiet: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: c.brand },
+  speakerText: { ...type.caption, color: c.brandText, fontWeight: '600' },
+  speakerSlow: { minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.background, borderWidth: 1, borderColor: c.line, paddingHorizontal: spacing.sm },
+  speakerSlowText: { ...type.caption, color: c.muted, fontWeight: '600', fontVariant: ['lining-nums', 'tabular-nums'] },
+  // Compact single-row Asha recap shown once the turn is answered so the choice and feedback sheet stay above the fold.
+  ashaRecap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: c.paper,
+    borderColor: c.line,
+    borderWidth: 1,
+    borderRadius: radius.lg,
+    borderCurve: 'continuous',
+    paddingLeft: spacing.md,
+    paddingRight: spacing.sm,
+    paddingVertical: spacing.sm,
+  },
+  ashaSmall: { width: 32, height: 32, borderRadius: radius.pill, borderColor: c.gold, borderWidth: 2, backgroundColor: c.brandSoft },
+  ashaRecapCopy: { minWidth: 0, flex: 1, gap: 2 },
+  ashaRecapPrimary: { ...type.label, color: c.ink },
+  ashaRecapHindi: { ...hindiType(17), color: c.ink },
+  ashaRecapSecondary: { ...type.caption, color: c.muted },
+  recapAudioButton: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center' },
+  practiceStage: { gap: spacing.md },
   answerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
   answerHeaderLarge: { flexDirection: 'column', alignItems: 'stretch' },
-  answerTitle: { ...type.bodyLarge, minWidth: 0, flex: 1, color: c.ink, fontFamily: displayFont, fontWeight: '600' },
-  hintButton: { ...buttons.secondary, minWidth: 44, minHeight: 44, borderRadius: radius.pill, paddingHorizontal: spacing.md },
+  answerTitle: { ...type.headline, minWidth: 0, flex: 1, color: c.ink },
+  hintButton: { width: 44, height: 44, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paper, borderWidth: 1, borderColor: c.lineStrong, alignItems: 'center', justifyContent: 'center' },
   hintButtonActive: { backgroundColor: c.ink, borderColor: c.ink },
-  hintButtonText: { ...type.caption, color: c.ink, fontWeight: '600' },
-  hintButtonTextActive: { color: c.white },
+  hintBody: { ...type.body, color: c.muted },
   choices: { gap: spacing.sm },
   choice: { minHeight: 64, backgroundColor: c.paperRaised, borderColor: c.lineStrong, borderWidth: 1.5, borderRadius: radius.lg, borderCurve: 'continuous', paddingHorizontal: spacing.lg, paddingVertical: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   choiceLarge: { alignItems: 'stretch', flexDirection: 'column' },
+  choiceDimmed: { opacity: 0.55 },
   choiceCorrect: { borderColor: c.forest, backgroundColor: c.forest },
   choiceWrong: { borderColor: c.danger, backgroundColor: c.dangerSoft },
   choiceCopy: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: spacing.sm, rowGap: spacing.xs },
@@ -1100,12 +1208,59 @@ const useStyles = makeStyles((c) => ({
   choiceMeaning: { ...type.caption, color: c.muted },
   choiceMetaCorrect: { color: c.white, opacity: 0.85 },
   choiceMetaWrong: { color: c.danger, opacity: 0.85 },
-  offlineNote: { gap: spacing.sm },
-  offlineNoteText: { ...type.caption, color: c.muted },
-  offlineNoteLink: { color: c.brandText, fontWeight: '700' },
-  setupEnglish: { ...type.label, color: c.ink },
-  setupHindi: { ...type.caption, color: c.muted },
-  setupHindiScript: { ...hindiType(17), color: c.muted },
+  disabled: { opacity: 0.4 },
+  // Unified pinned bottom feedback sheet replacing the 4 stacked post-answer cards.
+  feedbackSheet: {
+    backgroundColor: c.paperRaised,
+    borderTopWidth: 1,
+    borderTopColor: c.line,
+    borderTopLeftRadius: radius.xxl,
+    borderTopRightRadius: radius.xxl,
+    borderCurve: 'continuous',
+    paddingHorizontal: spacing.gutter,
+    paddingTop: spacing.lg,
+    gap: spacing.md,
+    boxShadow: '0 -8px 24px rgba(23, 37, 35, 0.08)',
+  },
+  feedbackHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md },
+  feedbackHeaderLarge: { flexDirection: 'column', alignItems: 'stretch' },
+  resultCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
+  resultEyebrow: { ...type.eyebrow, color: c.forestText },
+  resultWrongText: { color: c.danger },
+  resultBody: { ...type.body, color: c.ink },
+  resultReplyBlock: { gap: 2 },
+  resultHindi: { ...type.headline, color: c.ink, fontWeight: '600' },
+  resultHindiScript: { ...hindiType(20), color: c.ink },
+  resultRomanized: { ...type.caption, color: c.muted },
+  wordOrderSolution: { marginTop: spacing.xs, borderTopColor: c.dangerLine, borderTopWidth: 1, paddingTop: spacing.sm, gap: spacing.xs },
+  wordOrderSolutionLabel: { ...type.eyebrow, color: c.muted },
+  wordOrderSolutionHindi: { ...hindiType(20), color: c.ink },
+  wordOrderSolutionLatin: { ...type.label, color: c.brandText },
+  saveButton: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: c.background, borderColor: c.lineStrong, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  saveButtonActive: { backgroundColor: c.brand, borderColor: c.brand },
+  toolStrip: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
+  toolPillPrimary: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.brandSoft, paddingHorizontal: spacing.md },
+  toolPillPrimaryText: { ...type.caption, color: c.brandText, fontWeight: '600' },
+  toolPillQuiet: { minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.background, borderWidth: 1, borderColor: c.line, paddingHorizontal: spacing.md },
+  toolPillQuietText: { ...type.caption, color: c.muted, fontWeight: '600', fontVariant: ['lining-nums', 'tabular-nums'] },
+  toolPill: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.paper, borderWidth: 1, borderColor: c.lineStrong, paddingHorizontal: spacing.md },
+  toolPillText: { ...type.caption, color: c.ink, fontWeight: '600' },
+  actionRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  actionBarShared: { flex: 1, width: 'auto', minWidth: 0, minHeight: 52, paddingHorizontal: spacing.md },
+  tryAgainButton: { width: '100%', minHeight: 52, alignSelf: 'stretch', borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.brand, borderWidth: 1.5, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingHorizontal: spacing.lg },
+  tryAgainText: { ...type.label, color: c.brandText },
+  nextButton: { ...buttons.primary, width: '100%', alignSelf: 'stretch' },
+  nextText: buttons.primaryText,
+  phraseAudio: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
+  learned: { gap: spacing.sm },
+  learnedRow: { backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.sm },
+  learnedCopy: { gap: spacing.xs },
+  learnedHindi: { ...hindiType(20), color: c.ink },
+  learnedLatin: { ...type.caption, color: c.brandText },
+  learnedLatinOnly: { ...type.headline, color: c.ink, fontWeight: '600' },
+  learnedMeaning: { ...type.body, color: c.muted },
+  learnedToggle: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, borderRadius: radius.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: c.line, paddingHorizontal: spacing.lg },
+  learnedToggleText: { ...type.label, color: c.ink, flexShrink: 1 },
   nameStep: { flexGrow: 1 },
   nameStepScroll: { flex: 1 },
   nameStepFooter: { gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
@@ -1118,45 +1273,6 @@ const useStyles = makeStyles((c) => ({
   nameRowText: { ...type.caption, flexShrink: 1, color: c.muted, fontWeight: '600' },
   nameRowLink: { ...type.caption, color: c.brandText, fontWeight: '700' },
   nameInput: { ...type.headline, minHeight: 52, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderWidth: 1, borderColor: c.inputBorder, paddingHorizontal: spacing.md, color: c.ink },
-  hintBody: { ...type.caption, color: c.muted },
-  result: { borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.forestSoft, padding: spacing.lg, gap: spacing.lg },
-  resultWrong: { backgroundColor: c.dangerSoft },
-  resultWrongText: { color: c.danger },
-  resultLarge: { alignItems: 'stretch' },
-  resultCopy: { gap: spacing.xs },
-  resultTitle: { ...type.label, color: c.forestText, fontWeight: '700' },
-  resultBody: { ...type.caption, color: c.ink },
-  wordOrderSolution: { marginTop: spacing.sm, borderTopColor: c.dangerLine, borderTopWidth: 1, paddingTop: spacing.md, gap: spacing.xs },
-  wordOrderSolutionLabel: { ...type.eyebrow, color: c.muted },
-  wordOrderSolutionHindi: { ...hindiType(20), color: c.ink },
-  wordOrderSolutionLatin: { ...type.label, color: c.brandText },
-  resultHindi: { ...type.headline, color: c.ink, fontWeight: '600' },
-  resultHindiScript: hindiType(20),
-  actionBarShared: { flex: 1, width: 'auto', minWidth: 0, minHeight: 52, paddingHorizontal: spacing.md },
-  actionBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: c.paperRaised, borderTopWidth: 1, borderTopColor: c.line, paddingHorizontal: spacing.gutter, paddingTop: spacing.md },
-  contentGrow: { flexGrow: 1 },
-  sheetGrow: { flexGrow: 1 },
-  tryAgainButton: { width: '100%', minHeight: 48, alignSelf: 'stretch', borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.brand, borderWidth: 1.5, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
-  tryAgainText: { ...type.label, color: c.brandText },
-  nextButton: { ...buttons.primary, width: '100%', alignSelf: 'stretch' },
-  nextText: buttons.primaryText,
-  saveRow: { backgroundColor: c.background, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.md, flexDirection: 'row', alignItems: 'center' },
-  saveRowLarge: { alignItems: 'stretch', flexDirection: 'column' },
-  saveCopy: { flex: 1, gap: spacing.xs },
-  saveCopyLarge: { flex: 0, width: '100%' },
-  saveTitle: { ...type.label, color: c.ink },
-  saveMeaning: { ...type.caption, color: c.muted },
-  saveButton: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  saveButtonLarge: { alignSelf: 'flex-start' },
-  saveButtonActive: { backgroundColor: c.brand, borderColor: c.brand },
-  wordTray: { gap: spacing.sm, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.brandSoft, padding: spacing.lg },
-  wordTrayTitle: { ...type.label, color: c.brandText, fontWeight: '700' },
-  wordTrayHint: { ...type.caption, color: c.muted },
-  wordTokenWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  wordToken: { minHeight: 44, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  // Centred so the Hindi word sits over the middle of its romanized line, not flush left.
-  wordTokenText: { ...type.bodyLarge, color: c.brandText, fontFamily: displayFont, fontWeight: '600', textAlign: 'center' },
-  wordTokenHindi: hindiType(17),
   finish: { padding: spacing.xl, paddingBottom: spacing.xxl, gap: spacing.lg, alignItems: 'stretch' },
   finishIntro: { alignItems: 'stretch', gap: spacing.lg },
   finishBadge: { width: 74, height: 74, borderRadius: radius.pill, backgroundColor: c.brand, alignItems: 'center', justifyContent: 'center', alignSelf: 'center' },
@@ -1170,7 +1286,7 @@ const useStyles = makeStyles((c) => ({
   finishStat: { minWidth: 96, flexGrow: 1, flexBasis: 96, backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.md, alignItems: 'center', gap: spacing.xs },
   finishValue: { ...type.title, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
   finishLabel: { ...type.caption, color: c.muted, textAlign: 'center' },
-  secondaryButton: { minHeight: 52, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderWidth: 1, borderColor: c.line, flexDirection: 'row', gap: spacing.sm, alignItems: 'center', justifyContent: 'center' },
+  secondaryButton: { minHeight: 52, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderWidth: 1, borderColor: c.lineStrong, flexDirection: 'row', gap: spacing.sm, alignItems: 'center', justifyContent: 'center' },
   secondaryText: { ...type.label, color: c.ink },
   tertiaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md },
   tertiaryText: { ...type.label, color: c.brandText },

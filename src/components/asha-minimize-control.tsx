@@ -24,7 +24,7 @@ export function AshaMinimizeButton({ onPress }: MinimizeProps) {
       style={styles.minimizeButton}
       testID="asha-minimize"
     >
-      <ChevronDown accessibilityLabel="Minimize Asha" accessible={false} color={colors.white} size={18} strokeWidth={2.4} />
+      <ChevronDown accessibilityLabel="Minimize Asha" accessible={false} color={colors.ink} size={18} strokeWidth={2.4} />
     </TapPressable>
   );
 }
@@ -74,9 +74,9 @@ const useStyles = makeStyles((c) => ({
     minHeight: layout.touchTarget,
     borderRadius: radius.pill,
     borderCurve: 'continuous',
-    borderColor: c.nightLine,
+    borderColor: c.line,
     borderWidth: 1,
-    backgroundColor: c.nightSurface,
+    backgroundColor: c.paperRaised,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -87,24 +87,24 @@ const useStyles = makeStyles((c) => ({
     bottom: 0,
     left: 0,
     zIndex: 4,
-    backgroundColor: c.night,
+    backgroundColor: c.background,
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.md,
     paddingHorizontal: spacing.xl,
   },
-  kicker: { ...type.eyebrow, color: c.gold },
-  title: { ...type.display, color: c.white, textAlign: 'center' },
-  body: { ...type.body, maxWidth: 300, color: c.heroSubtle, textAlign: 'center' },
+  kicker: { ...type.eyebrow, color: c.brandText },
+  title: { ...type.display, color: c.ink, textAlign: 'center' },
+  body: { ...type.body, maxWidth: 300, color: c.muted, textAlign: 'center' },
   returnButton: {
     minHeight: 48,
     marginTop: spacing.sm,
     borderRadius: radius.pill,
     borderCurve: 'continuous',
-    backgroundColor: c.gold,
+    backgroundColor: c.brand,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xl,
   },
-  returnText: { ...type.label, color: c.ink },
+  returnText: { ...type.label, color: c.white },
 }));
