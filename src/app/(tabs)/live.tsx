@@ -168,10 +168,10 @@ export default function LiveScreen() {
   const [chipClipWidth, setChipClipWidth] = useState(0);
   const [chipWidths, setChipWidths] = useState<number[]>([0, 0, 0, 0]);
   const [scrolledCompact, setScrolledCompact] = useState(false);
+  const [activeMode, setActiveMode] = useState<'voice' | 'chat'>('voice');
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   if (!accessibilityCompact && languageMenuOpen) setLanguageMenuOpen(false);
-  if (!accessibilityCompact && suggestionsOpen) setSuggestionsOpen(false);
   const chipViewportWidth = visibleChipRowWidth(chipWidths, chipClipWidth, layout.chipPeek, spacing.sm);
   const visibleMessages = useMemo(
     () => clearingChat ? [welcome] : pendingUserMessage ? [welcome, ...chatHistory, pendingUserMessage] : [welcome, ...chatHistory],
@@ -225,13 +225,24 @@ export default function LiveScreen() {
   }[realtimeStatus];
   // Missing live URL is a build setup problem, so voice stays off in every build. Typing still works.
   const liveConfigError = liveVoiceConfigError();
+  const pendingComposerFocusRef = useRef(false);
   const focusAshaComposer = useCallback(() => {
     if (!aiConsent) {
       setConsentSheetOpen(true);
       return;
     }
+    if (activeMode !== 'chat') {
+      pendingComposerFocusRef.current = true;
+      setActiveMode('chat');
+      return;
+    }
     composerRef.current?.focus();
-  }, [aiConsent]);
+  }, [activeMode, aiConsent]);
+  useEffect(() => {
+    if (activeMode !== 'chat' || !pendingComposerFocusRef.current) return;
+    pendingComposerFocusRef.current = false;
+    composerRef.current?.focus();
+  }, [activeMode]);
   // Same gate as the portrait control, plus connecting (the button blocks that itself)
   // and a missing turn action, which happens when the floating session has no voice yet.
   const composerMicDisabled = !aiConsent || busy || clearingChat || liveConfigError !== null || (!floatingAsha.available && !screenFocused) || realtimeStatus === 'connecting' || !composerMicActionBound;
@@ -259,6 +270,7 @@ export default function LiveScreen() {
     listRef.current?.scrollToEnd({ animated });
   }, []);
   const scrollToChat = useCallback(() => {
+    setActiveMode('chat');
     scrollTailIntoView(!reducedMotion);
   }, [reducedMotion, scrollTailIntoView]);
 
@@ -276,11 +288,9 @@ export default function LiveScreen() {
     setPendingUserMessage((current) => current?.id === expectedId ? null : current);
   }, []);
 
-  // Only the dark Asha screen uses light status-bar text; every other screen
-  // relies on the root layout's dark style, so restore it on blur.
+  // Warm cream Asha screen uses dark status-bar text like the rest of Bolo.
   useFocusEffect(useCallback(() => {
-    setStatusBarStyle('light', true);
-    return () => setStatusBarStyle('dark', true);
+    setStatusBarStyle('dark', true);
   }, []));
 
   useFocusEffect(useCallback(() => {
@@ -547,6 +557,7 @@ export default function LiveScreen() {
     if (!mountedRef.current) return;
     setBusy(false);
     setPendingUserMessage(null);
+    setActiveMode('chat');
   }), []);
 
   /** New chat: the chat on screen moves to Chat history and the screen starts empty. */
@@ -718,10 +729,19 @@ export default function LiveScreen() {
     handleSessionEvent(event);
   }, [handleSessionEvent, responseLanguage]);
   // Delete Bolo data ends the owned call as `data_deleted` before it removes the log.
+  const ownedDisconnectRef = useRef<((reason?: AshaSessionEndReason) => void) | null>(null);
   const unregisterLiveCallEnderRef = useRef<(() => void) | null>(null);
   const bindOwnedDisconnect = useCallback((disconnect: ((reason?: AshaSessionEndReason) => void) | null) => {
+    ownedDisconnectRef.current = disconnect;
     unregisterLiveCallEnderRef.current?.();
     unregisterLiveCallEnderRef.current = disconnect ? registerLiveCallEnder(disconnect) : null;
+  }, []);
+  const endVoiceCall = useCallback(() => {
+    if (floatingAshaRef.current.available && floatingAshaRef.current.voice) {
+      floatingAshaRef.current.voice.disconnect('user_ended');
+      return;
+    }
+    ownedDisconnectRef.current?.('user_ended');
   }, []);
   const updateLiveTranscript = useCallback((update: RealtimeTranscriptUpdate) => {
     if (update.speaker === 'asha') setLiveAshaTranscript(update.text);
@@ -817,7 +837,7 @@ export default function LiveScreen() {
       onPress={openChatHistory}
       style={[styles.chatHistoryButton, !aiConsent && styles.chatHistoryButtonConsent]}
     >
-      <History color={colors.gold} size={17} />
+      <History color={colors.brandText} size={17} />
       <Text style={styles.secondaryActionText}>History</Text>
     </Pressable>
   );
@@ -884,6 +904,7 @@ export default function LiveScreen() {
       composerRef={composerRef}
       focusAshaComposer={focusAshaComposer}
       accessibilityCompact={accessibilityCompact}
+      activeMode={activeMode}
       aiConsent={aiConsent}
       animatedFollowRef={animatedFollowRef}
       audioError={audioError}
@@ -910,6 +931,7 @@ export default function LiveScreen() {
       startNewChat={startNewChat}
       conversationStarted={conversationStarted}
       discardReport={discardReport}
+      endVoiceCall={endVoiceCall}
       error={error}
       finishPhraseSheet={finishPhraseSheet}
       finishWordSheet={finishWordSheet}
@@ -963,6 +985,7 @@ export default function LiveScreen() {
       screenFocused={screenFocused}
       scrollToChat={scrollToChat}
       sendText={sendText}
+      setActiveMode={setActiveMode}
       setChipClipWidth={setChipClipWidth}
       setChipWidths={setChipWidths}
       setConsentSheetOpen={setConsentSheetOpen}

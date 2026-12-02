@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Linking, KeyboardAvoidingView, Platform, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Platform, Text, View } from 'react-native';
 
 import { AshaMinimizedCover } from '@/components/asha-minimize-control';
 import { LiveChatList } from '@/components/live/live-chat-list';
@@ -7,88 +7,64 @@ import { LiveComposerDock } from '@/components/live/live-composer-dock';
 import { ashaPortrait } from '@/components/live/live-helpers';
 import { LiveScreenHeader } from '@/components/live/live-screen-header';
 import type { LiveScreenViewProps } from '@/components/live/live-screen-types';
+import { VoiceHero } from '@/components/live/voice-hero';
 import { RealtimeVoiceButton } from '@/components/realtime-voice-button';
-import { SegmentedControl } from '@/components/segmented-control';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { TranscriptPhrasePicker } from '@/components/transcript-phrase-picker';
 import { WordDefinitionSheet } from '@/components/word-definition-sheet';
 import { LIVE_MIC_EXPLAINER } from '@/lib/live-microphone';
 import { LIVE_MIC_PERMISSION_MESSAGE } from '@/lib/live-permission';
-import { layout } from '@/theme';
 
 export function LiveScreenView(props: LiveScreenViewProps) {
   const {
-  accessibilityCompact,
-  aiConsent,
-  bindComposerMicAction,
-  bindOwnedDisconnect,
-  busy,
-  changeResponseLanguage,
-  chatHistory,
-  clearingChat,
-  clientId,
-  liveConfigError,
-  closePhraseSheet,
-  closeWordSheet,
-  compactVoiceLayout,
-  finishPhraseSheet,
-  finishWordSheet,
-  floatingAsha,
-  headerCollapsed,
-  heroContentWidth,
-  languageControlLocked,
-  learnerProfile,
-  liveSession,
-  microphonePhase,
-  motionMode,
-  phraseMessage,
-  phraseSheetVisible,
-  realtimeStatus,
-  recordOwnedSessionEvent,
-  recordOwnedSnapshot,
-  reducedMotion,
-  responseLanguage,
-  saveTranscriptPhrase,
-  screenFocused,
-  setMicrophonePhase,
-  showRealtimeError,
-  startNewConversation,
-  styles,
-  updateLiveTranscript,
-  updateRealtimeStatus,
-  wordDefinitionPhrase,
-  wordSheetVisible,
+    accessibilityCompact,
+    activeMode,
+    aiConsent,
+    bindComposerMicAction,
+    bindOwnedDisconnect,
+    busy,
+    chatHistory,
+    clearingChat,
+    clientId,
+    closePhraseSheet,
+    closeWordSheet,
+    compactVoiceLayout,
+    finishPhraseSheet,
+    finishWordSheet,
+    floatingAsha,
+    learnerProfile,
+    liveConfigError,
+    liveSession,
+    microphonePhase,
+    motionMode,
+    phraseMessage,
+    phraseSheetVisible,
+    realtimeStatus,
+    recordOwnedSessionEvent,
+    recordOwnedSnapshot,
+    reducedMotion,
+    responseLanguage,
+    saveTranscriptPhrase,
+    screenFocused,
+    setMicrophonePhase,
+    showRealtimeError,
+    startNewConversation,
+    styles,
+    updateLiveTranscript,
+    updateRealtimeStatus,
+    wordDefinitionPhrase,
+    wordSheetVisible,
   } = props;
 
   const statusKicker = aiConsent
     ? { disconnected: 'READY', connecting: 'CONNECTING', ready: 'MUTED', recording: 'LISTENING', responding: 'SPEAKING' }[realtimeStatus]
     : 'LIVE VOICE';
 
-  // The portrait and the rings around it shrink together. A collapsed header uses the
-  // compact orb, so Asha's photo still fills the circle after a call adds chat rows.
-  const compactPortrait = compactVoiceLayout || (headerCollapsed && !accessibilityCompact);
+  const compactPortrait = compactVoiceLayout || accessibilityCompact;
   const portraitStyle = [
     styles.ashaPortrait,
     compactPortrait && styles.ashaPortraitCompact,
   ];
-
-  const languageControl = (
-    <SegmentedControl
-      accessibilityLabel="Asha voice language"
-      disabled={languageControlLocked}
-      disabledHint="End the current request or live voice session to change Asha voice language."
-      onValueChange={changeResponseLanguage}
-      options={[
-        { accessibilityLabel: 'English', label: 'English', value: 'en' },
-        { accessibilityLabel: 'Hindi', label: 'Hindi', value: 'hi' },
-      ]}
-      maxFontSizeMultiplier={accessibilityCompact ? layout.headerFontScaleCap : undefined}
-      stackedAtLargeText={!accessibilityCompact}
-      style={[styles.languageSelector, { width: heroContentWidth }]}
-      tone="dark"
-      value={responseLanguage}
-    />
-  );
 
   const talkControl = floatingAsha.available && !floatingAsha.voice ? (
     <View
@@ -97,24 +73,47 @@ export function LiveScreenView(props: LiveScreenViewProps) {
       accessible
       style={liveConfigError ? styles.voiceUnavailable : undefined}
     >
-    <Image
-      accessible={false}
-      cachePolicy="memory-disk"
-      contentFit="cover"
-      source={ashaPortrait}
-      style={accessibilityCompact ? styles.ashaPortraitCollapsed : portraitStyle}
-      testID="asha-header-portrait"
-      transition={0}
-    />
-    </View>
-  ) : (
-    <RealtimeVoiceButton key={floatingAsha.available ? `shared-${clientId}` : `${screenFocused && aiConsent ? 'enabled' : 'disabled'}-${clientId}`} active={screenFocused} clientId={clientId} compact={compactPortrait} disabled={!aiConsent || busy || clearingChat || liveConfigError !== null || (!floatingAsha.available && !screenFocused)} motionMode={motionMode} onError={showRealtimeError} onMicrophonePhase={setMicrophonePhase} liveSession={floatingAsha.available ? undefined : liveSession} onConnectionStart={floatingAsha.available ? undefined : startNewConversation} onDisconnectReady={floatingAsha.available ? undefined : bindOwnedDisconnect} onSessionEvent={floatingAsha.available ? undefined : recordOwnedSessionEvent} onTranscriptSnapshot={floatingAsha.available ? undefined : recordOwnedSnapshot} onStatusChange={updateRealtimeStatus} onTranscriptChange={floatingAsha.available ? undefined : updateLiveTranscript} onTurnActionReady={bindComposerMicAction} responseLanguage={responseLanguage} size={accessibilityCompact ? 'avatar' : 'portrait'} tone="dark" unavailable={liveConfigError !== null} voice={floatingAsha.voice ?? undefined}>
       <Image
         accessible={false}
         cachePolicy="memory-disk"
         contentFit="cover"
         source={ashaPortrait}
-        style={accessibilityCompact ? styles.ashaPortraitCollapsed : portraitStyle}
+        style={portraitStyle}
+        testID="asha-header-portrait"
+        transition={0}
+      />
+    </View>
+  ) : (
+    <RealtimeVoiceButton
+      key={floatingAsha.available ? `shared-${clientId}` : `${screenFocused && aiConsent ? 'enabled' : 'disabled'}-${clientId}`}
+      active={screenFocused}
+      clientId={clientId}
+      compact={compactPortrait}
+      disabled={!aiConsent || busy || clearingChat || liveConfigError !== null || (!floatingAsha.available && !screenFocused)}
+      motionMode={motionMode}
+      onError={showRealtimeError}
+      onMicrophonePhase={setMicrophonePhase}
+      liveSession={floatingAsha.available ? undefined : liveSession}
+      onConnectionStart={floatingAsha.available ? undefined : startNewConversation}
+      onDisconnectReady={floatingAsha.available ? undefined : bindOwnedDisconnect}
+      onSessionEvent={floatingAsha.available ? undefined : recordOwnedSessionEvent}
+      onTranscriptSnapshot={floatingAsha.available ? undefined : recordOwnedSnapshot}
+      onStatusChange={updateRealtimeStatus}
+      onTranscriptChange={floatingAsha.available ? undefined : updateLiveTranscript}
+      onTurnActionReady={bindComposerMicAction}
+      responseLanguage={responseLanguage}
+      showEndButton={false}
+      size="portrait"
+      tone="light"
+      unavailable={liveConfigError !== null}
+      voice={floatingAsha.voice ?? undefined}
+    >
+      <Image
+        accessible={false}
+        cachePolicy="memory-disk"
+        contentFit="cover"
+        source={ashaPortrait}
+        style={portraitStyle}
         testID="asha-header-portrait"
         transition={0}
       />
@@ -133,13 +132,55 @@ export function LiveScreenView(props: LiveScreenViewProps) {
     </View>
   ) : null;
 
+  const showVoice = !aiConsent || activeMode === 'voice';
+
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.screen}>
-      <LiveScreenHeader {...props} languageControl={languageControl} statusKicker={statusKicker} talkControl={talkControl} />
-      <LiveChatList {...props} languageControl={languageControl} microphoneGuidance={microphoneGuidance} portraitStyle={portraitStyle} statusKicker={statusKicker} talkControl={talkControl} />
-      <LiveComposerDock {...props} />
-      {phraseMessage ? <TranscriptPhrasePicker aiConsent={aiConsent} clientId={clientId} message={phraseMessage.message} onClose={closePhraseSheet} onDismissed={finishPhraseSheet} onSave={saveTranscriptPhrase} prefill={phraseMessage.prefill} reducedMotion={reducedMotion} selectedText={phraseMessage.selectedText} sourceText={phraseMessage.sourceText} visible={phraseSheetVisible} /> : null}
-      {aiConsent ? <WordDefinitionSheet key={chatHistory[0]?.id ?? 'empty'} clientId={clientId} onClose={closeWordSheet} onDismissed={finishWordSheet} phrase={wordDefinitionPhrase ?? ''} reducedMotion={reducedMotion} scriptPreference={learnerProfile?.scriptPreference ?? 'both'} visible={wordSheetVisible && !!wordDefinitionPhrase} /> : null}
+      <LiveScreenHeader {...props} />
+      {/* Keep VoiceHero mounted when switched to Chat so an active RealtimeVoiceButton session never drops. */}
+      <View style={showVoice ? styles.voiceScreen : styles.hiddenStage}>
+        <VoiceHero
+          {...props}
+          microphoneGuidance={microphoneGuidance}
+          portraitStyle={portraitStyle}
+          statusKicker={statusKicker}
+          talkControl={talkControl}
+        />
+      </View>
+      {/* Keep chat mounted while Voice is showing so an unsent typed draft survives a mode switch. */}
+      {aiConsent ? (
+        <View style={activeMode === 'chat' ? styles.chatStage : styles.hiddenStage}>
+          <LiveChatList {...props} />
+          <LiveComposerDock {...props} />
+        </View>
+      ) : null}
+      {phraseMessage ? (
+        <TranscriptPhrasePicker
+          aiConsent={aiConsent}
+          clientId={clientId}
+          message={phraseMessage.message}
+          onClose={closePhraseSheet}
+          onDismissed={finishPhraseSheet}
+          onSave={saveTranscriptPhrase}
+          prefill={phraseMessage.prefill}
+          reducedMotion={reducedMotion}
+          selectedText={phraseMessage.selectedText}
+          sourceText={phraseMessage.sourceText}
+          visible={phraseSheetVisible}
+        />
+      ) : null}
+      {aiConsent ? (
+        <WordDefinitionSheet
+          key={chatHistory[0]?.id ?? 'empty'}
+          clientId={clientId}
+          onClose={closeWordSheet}
+          onDismissed={finishWordSheet}
+          phrase={wordDefinitionPhrase ?? ''}
+          reducedMotion={reducedMotion}
+          scriptPreference={learnerProfile?.scriptPreference ?? 'both'}
+          visible={wordSheetVisible && !!wordDefinitionPhrase}
+        />
+      ) : null}
       {floatingAsha.minimized ? <AshaMinimizedCover onExpand={floatingAsha.expand} statusLabel={aiConsent ? statusKicker : 'LIVE VOICE'} /> : null}
       {props.children}
     </KeyboardAvoidingView>
