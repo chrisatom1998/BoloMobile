@@ -24,7 +24,7 @@ export function AshaMinimizeButton({ onPress }: MinimizeProps) {
       style={styles.minimizeButton}
       testID="asha-minimize"
     >
-      <ChevronDown accessibilityLabel="Minimize Asha" accessible={false} color={colors.ink} size={18} strokeWidth={2.4} />
+      <ChevronDown aria-hidden color={colors.ink} size={18} strokeWidth={2.4} />
     </TapPressable>
   );
 }

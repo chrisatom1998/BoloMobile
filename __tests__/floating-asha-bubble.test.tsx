@@ -1,5 +1,5 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AshaMinimizeButton, AshaMinimizedCover, AshaSwipeToMinimize } from '../src/components/asha-minimize-control';
@@ -8,7 +8,7 @@ import { FloatingAshaBubble } from '../src/components/floating-asha-bubble';
 jest.mock('expo-image', () => {
   const React = jest.requireActual('react');
   const { View: NativeView } = jest.requireActual('react-native');
-  return { Image: (props: { testID?: string }) => React.createElement(NativeView, props) };
+  return { Image: (props: { accessible?: boolean; alt?: string; testID?: string }) => React.createElement(NativeView, props) };
 });
 
 jest.mock('expo-router', () => ({
@@ -19,10 +19,14 @@ jest.mock('@/state/app-state', () => ({
   useAppState: () => ({ motionPreference: 'reduced' }),
 }));
 
-jest.mock('lucide-react-native', () => ({
-  ChevronDown: () => null,
-  X: () => null,
-}));
+jest.mock('lucide-react-native', () => {
+  const React = jest.requireActual('react');
+  const { View: NativeView } = jest.requireActual('react-native');
+  return {
+    ChevronDown: (props: Record<string, unknown>) => React.createElement(NativeView, { ...props, testID: 'asha-minimize-icon' }),
+    X: () => null,
+  };
+});
 
 const metrics = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -91,5 +95,26 @@ describe('floating Asha controls', () => {
     );
     expect(view.getByLabelText('Asha. Tap to return to the conversation.')).toBeTruthy();
     expect(view.queryByTestId('asha-bubble-speaking')).toBeNull();
+  });
+
+  it('omits accessible={false} on Web images and lucide icons to prevent React DOM warnings', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+    try {
+      const view = await render(
+        <Phone>
+          <AshaMinimizeButton onPress={jest.fn()} />
+          <FloatingAshaBubble isPlaying={false} status="disconnected" onEnd={jest.fn()} onExpand={jest.fn()} />
+        </Phone>,
+      );
+      const minimizeIcon = view.getByTestId('asha-minimize-icon', { includeHiddenElements: true });
+      expect(minimizeIcon.props.accessible).toBeUndefined();
+      expect(minimizeIcon.props['aria-hidden']).toBe(true);
+      const portrait = view.getByTestId('asha-bubble-portrait');
+      expect(portrait.props.accessible).toBeUndefined();
+      expect(portrait.props.alt).toBe('');
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
   });
 });

@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { X } from 'lucide-react-native';
 import { useEffect, useMemo } from 'react';
-import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -184,7 +184,7 @@ export function FloatingAshaBubble({ isPlaying, onEnd, onExpand, status }: Props
             testID={speaking ? 'asha-bubble-speaking' : 'asha-bubble-ring'}
           />
           <Image
-            accessible={false}
+            {...(Platform.OS === 'web' ? { alt: '' } : { accessible: false })}
             cachePolicy="memory-disk"
             contentFit="cover"
             source={ashaPortrait}

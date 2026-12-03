@@ -1,6 +1,8 @@
+import { useCallback, useEffect, useRef } from 'react';
 import { Modal, Platform, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useSheetDismiss } from '@/components/sheet-exit';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { makeStyles, radius, spacing, type } from '@/theme';
 
@@ -21,10 +23,15 @@ export type ChatMessageMenuItem = {
  * Small accessible action sheet for a chat bubble's secondary actions. A real
  * in-app Modal rather than `showAppAlert`, which on web chains window.confirm
  * dialogs. Every item is a 48pt button; the backdrop and Cancel both close it.
+ *
+ * Selected actions run only after the Modal finishes dismissing so iOS UIKit
+ * never drops a follow-up Modal (`WordDefinitionSheet`, `TranscriptPhrasePicker`)
+ * or `Alert` presented while this sheet is still closing.
  */
 export function ChatMessageMenu({
   items,
   onClose,
+  onDismissed,
   reducedMotion,
   testID = 'chat-message-menu',
   title,
@@ -32,6 +39,8 @@ export function ChatMessageMenu({
 }: {
   items: ChatMessageMenuItem[];
   onClose: () => void;
+  /** Fires once the close animation has finished and the sheet can unmount. */
+  onDismissed?: () => void;
   reducedMotion: boolean;
   testID?: string;
   title: string;
@@ -39,17 +48,39 @@ export function ChatMessageMenu({
 }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const pendingActionRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (visible) pendingActionRef.current = null;
+  }, [visible]);
+
+  const handleDismissed = useCallback(() => {
+    const action = pendingActionRef.current;
+    pendingActionRef.current = null;
+    onDismissed?.();
+    action?.();
+  }, [onDismissed]);
+
+  const finishDismiss = useSheetDismiss(visible, handleDismissed);
+
+  const dismissWithoutAction = useCallback(() => {
+    if (!visible) return;
+    pendingActionRef.current = null;
+    onClose();
+  }, [onClose, visible]);
 
   return (
     <Modal
       animationType={reducedMotion ? 'none' : 'fade'}
-      onRequestClose={onClose}
+      onDismiss={finishDismiss}
+      onRequestClose={dismissWithoutAction}
       supportedOrientations={['portrait', 'landscape']}
+      testID={`${testID}-modal`}
       transparent
       visible={visible}
     >
       <View accessibilityViewIsModal style={styles.backdrop} testID={testID}>
-        <Pressable accessibilityLabel="Close menu" accessibilityRole="button" onPress={onClose} style={styles.scrim} />
+        <Pressable accessibilityLabel="Close menu" accessibilityRole="button" onPress={dismissWithoutAction} style={styles.scrim} />
         <View
           style={[styles.sheet, { paddingBottom: Math.max(spacing.md, insets.bottom + spacing.sm) }, Platform.OS === 'web' && styles.sheetWeb]}
         >
@@ -63,8 +94,8 @@ export function ChatMessageMenu({
               disabled={item.disabled}
               key={item.key}
               onPress={() => {
-                if (item.disabled) return;
-                item.onPress();
+                if (item.disabled || !visible || pendingActionRef.current) return;
+                pendingActionRef.current = item.onPress;
                 onClose();
               }}
               style={[styles.item, item.disabled && styles.itemDisabled]}
@@ -76,7 +107,7 @@ export function ChatMessageMenu({
               ) : null}
             </Pressable>
           ))}
-          <Pressable accessibilityRole="button" onPress={onClose} style={[styles.item, styles.cancel]} testID={`${testID}-cancel`}>
+          <Pressable accessibilityRole="button" onPress={dismissWithoutAction} style={[styles.item, styles.cancel]} testID={`${testID}-cancel`}>
             <Text style={styles.cancelLabel}>Cancel</Text>
           </Pressable>
         </View>

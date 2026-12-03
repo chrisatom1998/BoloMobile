@@ -74,7 +74,7 @@ export function LiveScreenView(props: LiveScreenViewProps) {
       style={liveConfigError ? styles.voiceUnavailable : undefined}
     >
       <Image
-        accessible={false}
+        {...(Platform.OS === 'web' ? { alt: '' } : { accessible: false })}
         cachePolicy="memory-disk"
         contentFit="cover"
         source={ashaPortrait}
@@ -109,7 +109,7 @@ export function LiveScreenView(props: LiveScreenViewProps) {
       voice={floatingAsha.voice ?? undefined}
     >
       <Image
-        accessible={false}
+        {...(Platform.OS === 'web' ? { alt: '' } : { accessible: false })}
         cachePolicy="memory-disk"
         contentFit="cover"
         source={ashaPortrait}
@@ -126,16 +126,28 @@ export function LiveScreenView(props: LiveScreenViewProps) {
     <View style={styles.micDenied} testID="mic-denied">
       <Text accessibilityRole="alert" style={styles.heroTitle}>The microphone is off</Text>
       <Text style={styles.heroBody}>{LIVE_MIC_PERMISSION_MESSAGE}</Text>
-      <Pressable accessibilityLabel="Open Settings to allow microphone access" accessibilityRole="button" onPress={() => void Linking.openSettings()} style={styles.talkButton} testID="mic-open-settings">
-        <Text style={styles.talkButtonText}>Open Settings</Text>
-      </Pressable>
+      {Platform.OS !== 'web' ? (
+        <Pressable
+          accessibilityLabel="Open Settings to allow microphone access"
+          accessibilityRole="button"
+          onPress={() => void Linking.openSettings().catch(() => undefined)}
+          style={styles.talkButton}
+          testID="mic-open-settings"
+        >
+          <Text style={styles.talkButtonText}>Open Settings</Text>
+        </Pressable>
+      ) : null}
     </View>
   ) : null;
 
   const showVoice = !aiConsent || activeMode === 'voice';
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.screen}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+      style={styles.screen}
+      testID="live-keyboard-avoiding"
+    >
       <LiveScreenHeader {...props} />
       {/* Keep VoiceHero mounted when switched to Chat so an active RealtimeVoiceButton session never drops. */}
       <View style={showVoice ? styles.voiceScreen : styles.hiddenStage}>

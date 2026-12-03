@@ -1,5 +1,5 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { Keyboard, Platform, StyleSheet } from 'react-native';
 
 import { displayHindiTranscript } from '../src/lib/learner-phrase-display';
 
@@ -200,4 +200,45 @@ it('keeps unknown Romanized spellings on word labels while looking up canonical 
   await waitFor(() => expect(view.getByText('Kripayaa paanee dijiye.')).toBeTruthy());
   await fireEvent.press(view.getByRole('button', { name: 'Explain paanee' }));
   expect(mockContextualDefinition).toHaveBeenCalledWith({ clientId: 'client-12345678', phrase: 'कृपया पानी दीजिए।', word: 'पानी' }, expect.any(AbortSignal));
+});
+
+describe('WordDefinitionSheet keyboard handling and excerpt disabled styling', () => {
+  const originalOS = Platform.OS;
+
+  afterEach(() => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    jest.restoreAllMocks();
+  });
+
+  it('shrinks for the Android keyboard, persists taps while typing, and dims disabled Prepare words', async () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    const listeners = new Map<string, (event?: unknown) => void>();
+    jest.spyOn(Keyboard, 'addListener').mockImplementation(((event: string, listener: (event?: unknown) => void) => {
+      listeners.set(event, listener);
+      return { remove: jest.fn() };
+    }) as unknown as typeof Keyboard.addListener);
+
+    const view = await render(
+      <WordDefinitionSheet clientId="client-12345678" onClose={jest.fn()} phrase={'Namaste! '.repeat(70)} visible />,
+    );
+
+    const avoiding = view.getByTestId('word-definition-keyboard-avoiding');
+    await act(async () => {
+      fireEvent(avoiding, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 800 } }, persist: jest.fn() });
+      listeners.get('keyboardDidShow')?.({ endCoordinates: { height: 300, screenX: 0, screenY: 500, width: 390 } });
+      await Promise.resolve();
+    });
+    expect(StyleSheet.flatten(view.getByTestId('word-definition-keyboard-avoiding').props.style).height).toBe(500);
+
+    const scroll = view.getByTestId('word-definition-scroll');
+    expect(scroll.props.automaticallyAdjustKeyboardInsets).toBe(true);
+    expect(scroll.props.keyboardShouldPersistTaps).toBe('handled');
+
+    const prepareButton = view.getByRole('button', { name: 'Prepare words from excerpt' });
+    expect(prepareButton.props.accessibilityState.disabled).toBe(true);
+    expect(StyleSheet.flatten(prepareButton.props.style).opacity).toBeLessThan(1);
+
+    await fireEvent.changeText(view.getByLabelText('Hindi excerpt for word meanings'), 'Namaste');
+    expect(StyleSheet.flatten(view.getByRole('button', { name: 'Prepare words from excerpt' }).props.style).opacity).toBeUndefined();
+  });
 });

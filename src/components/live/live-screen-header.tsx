@@ -1,5 +1,5 @@
 import { Settings } from 'lucide-react-native';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 
 import { AshaMinimizeButton, AshaSwipeToMinimize } from '@/components/asha-minimize-control';
 import { JournalDisplay } from '@/components/journal-chrome';
@@ -107,15 +107,21 @@ export function LiveScreenHeader({
             style={styles.headerSettings}
             testID="asha-settings"
           >
-            <Settings accessibilityLabel="Settings" accessible={false} color={colors.ink} size={20} strokeWidth={2} />
+            <Settings aria-hidden color={colors.ink} size={20} strokeWidth={2} />
           </Pressable>
         </View>
       )}
     </View>
   );
 
+  // On web, Expo's NativeTabs pill bar is fixed at the top of the viewport (y=24..64px),
+  // so Asha's header starts below it rather than sitting behind the tab bar.
+  const headerTopPadding = Platform.OS === 'web'
+    ? insets.top + layout.webTabBarInset + spacing.sm
+    : insets.top + spacing.xs;
+
   return (
-    <View style={[styles.screenHeader, { paddingTop: insets.top + spacing.xs }]}>
+    <View style={[styles.screenHeader, { paddingTop: headerTopPadding }]} testID="asha-screen-header">
       {floatingAsha.available
         ? <AshaSwipeToMinimize onMinimize={floatingAsha.minimize}>{headerTopbar}</AshaSwipeToMinimize>
         : headerTopbar}

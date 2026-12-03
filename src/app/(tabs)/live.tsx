@@ -333,8 +333,12 @@ export default function LiveScreen() {
       if (!mountedRef.current) return;
       const { height, screenY } = event.endCoordinates;
       const screenHeight = Dimensions.get('window').height;
-      // A floating keyboard does not reach the bottom edge, so it leaves the tab bar visible.
-      setKeyboardOverlap(screenY + height >= screenHeight - 1 ? Math.max(0, screenHeight - screenY) : 0);
+      // On Android, adjustResize may shrink window.height so screenY equals screenHeight while height > 0.
+      // On iOS, a floating keyboard does not reach the bottom edge, so it leaves the tab bar visible.
+      const overlap = Platform.OS === 'android'
+        ? Math.max(height, Math.max(0, screenHeight - screenY))
+        : (screenY + height >= screenHeight - 1 ? Math.max(0, screenHeight - screenY) : 0);
+      setKeyboardOverlap(overlap);
       if (screenFocused) scrollTailIntoView(!reducedMotion);
     });
     const hideSubscription = Keyboard.addListener(hideEvent, () => {

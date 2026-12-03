@@ -73,7 +73,7 @@ export function VoiceHero({
                 style={liveConfigError ? styles.voiceUnavailable : undefined}
               >
                 <Image
-                  accessible={false}
+                  {...(Platform.OS === 'web' ? { alt: '' } : { accessible: false })}
                   cachePolicy="memory-disk"
                   contentFit="cover"
                   source={ashaPortrait}
@@ -104,12 +104,18 @@ export function VoiceHero({
     );
   }
 
+  const voiceBottomPadding = Platform.OS === 'android'
+    ? Math.max(spacing.md, insets.bottom + 52)
+    : Platform.OS === 'web'
+      ? spacing.md
+      : undefined;
+
   return (
     <SafeAreaView
       edges={Platform.OS === 'ios' ? { bottom: 'additive' } : {}}
       style={[
         styles.liveControls,
-        Platform.OS !== 'ios' && { paddingBottom: Math.max(spacing.md, insets.bottom + 52) },
+        voiceBottomPadding !== undefined && { paddingBottom: voiceBottomPadding },
       ]}
       testID="voice-conversation-hero"
     >
