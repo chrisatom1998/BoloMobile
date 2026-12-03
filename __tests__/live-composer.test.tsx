@@ -1,5 +1,5 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, Platform, StyleSheet } from 'react-native';
 
 import type { createLiveStyles } from '../src/app/(tabs)/live';
 import { LiveComposer } from '../src/components/live-composer';
@@ -134,6 +134,43 @@ describe('typed message draft acknowledgement', () => {
       );
       await a11yView.unmount();
     } finally {
+      await act(async () => {
+        Dimensions.set({ screen: originalScreen, window: originalWindow });
+      });
+    }
+  });
+
+  it('sets rows=1 on Web at default scale so textarea aligns to 52px and grows with newlines', async () => {
+    const originalPlatform = Platform.OS;
+    const originalWindow = Dimensions.get('window');
+    const originalScreen = Dimensions.get('screen');
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+    try {
+      await act(async () => {
+        const normal = { ...originalWindow, fontScale: 1 };
+        Dimensions.set({ screen: normal, window: normal });
+      });
+      const view = await render(<LiveComposer disabled={false} onSend={jest.fn()} styles={styles} />);
+      const input = view.getByTestId('message-asha-input');
+      expect(input.props.rows).toBe(1);
+      expect(StyleSheet.flatten(input.props.style).minHeight).toBe(52);
+
+      await fireEvent.changeText(input, 'Line 1\nLine 2');
+      expect(view.getByTestId('message-asha-input').props.rows).toBe(2);
+
+      await fireEvent.changeText(input, 'Line 1\nLine 2\nLine 3\nLine 4');
+      expect(view.getByTestId('message-asha-input').props.rows).toBe(layout.composerLines);
+      await view.unmount();
+
+      await act(async () => {
+        const a11y = { ...originalWindow, fontScale: 2 };
+        Dimensions.set({ screen: a11y, window: a11y });
+      });
+      const a11yView = await render(<LiveComposer disabled={false} onSend={jest.fn()} styles={styles} />);
+      expect(a11yView.getByTestId('message-asha-input').props.rows).toBe(layout.composerLines);
+      await a11yView.unmount();
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalPlatform });
       await act(async () => {
         Dimensions.set({ screen: originalScreen, window: originalWindow });
       });

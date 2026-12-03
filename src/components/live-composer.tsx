@@ -1,6 +1,6 @@
 import { Send } from 'lucide-react-native';
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { ActivityIndicator, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Platform, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
 import type { createLiveStyles } from '@/app/(tabs)/live';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
@@ -79,6 +79,13 @@ export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function 
   const submit = useCallback(() => { void send(); }, [send]);
 
   const nearLimit = input.length >= 420;
+  // On Web, multiline TextInput renders a <textarea> whose default rows=2 (~69px).
+  // Setting rows keeps single-line Web height aligned to the 52px mic/send circles
+  // while still expanding up to composerLines as the learner enters newlines.
+  const webRows = Math.min(
+    layout.composerLines,
+    Math.max(accessibilityComposer ? layout.composerLines : 1, input.split('\n').length),
+  );
 
   return (
     <View style={styles.composerField}>
@@ -100,6 +107,7 @@ export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function 
           maxFontSizeMultiplier={layout.composerFontScaleCap}
           placeholder="Ask in English or Hindi…"
           placeholderTextColor={colors.muted}
+          {...(Platform.OS === 'web' ? ({ rows: webRows } as object) : {})}
           style={[styles.input, { maxHeight: composerMaxHeight, minHeight: composerMinHeight }, locked && styles.inputDisabled]}
           submitBehavior="newline"
           testID="message-asha-input"
