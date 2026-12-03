@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { StatusBarScrim } from '@/components/status-bar-scrim';
@@ -105,6 +105,8 @@ export default function OnboardingScreen() {
 
   useEffect(() => {
     if (step !== 'listen') return undefined;
+    // Browsers block unmuted audio before a user gesture; on web, wait for "Hear it again".
+    if (Platform.OS === 'web' && replayToken === 0) return undefined;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -213,7 +215,17 @@ export default function OnboardingScreen() {
           {step === 'goal' ? (
             <View style={styles.stack}>
               <View style={styles.ashaRow}>
-                <Image accessible={false} cachePolicy="memory-disk" contentFit="cover" source={ashaPortrait} style={styles.asha} transition={0} />
+                <Image
+                  {...(Platform.OS === 'web'
+                    ? { 'aria-hidden': true }
+                    : { accessible: false, accessibilityElementsHidden: true, importantForAccessibility: 'no' })}
+                  cachePolicy="memory-disk"
+                  contentFit="cover"
+                  source={ashaPortrait}
+                  style={styles.asha}
+                  testID="onboarding-asha-portrait"
+                  transition={0}
+                />
                 <View style={styles.ashaCopy}>
                   <Text accessibilityRole="header" style={styles.heading}>Meet Asha</Text>
                   <Text style={sharedStyles.body}>Asha is your voice tutor. When you are ready, she practices these lines out loud with you.</Text>

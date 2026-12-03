@@ -4,6 +4,12 @@ import type { ReminderSettings } from '@/state/app-state-types';
 
 const CHANNEL_ID = 'practice-reminders';
 const PRACTICE_REMINDER_KIND = 'bolo-practice-reminder';
+const UNSUPPORTED_PLATFORM_MESSAGE = 'Practice reminders are available in the Bolo iOS and Android apps.';
+
+/** Local daily notification scheduling is only supported on iOS and Android. */
+export function supportsPracticeReminders() {
+  return Platform.OS !== 'web';
+}
 
 /** Thrown when a reminder cannot be scheduled because notification permission is off. */
 export class NotificationPermissionError extends Error {
@@ -20,6 +26,9 @@ function loadNotifications(): typeof import('expo-notifications') {
 }
 
 export async function schedulePracticeReminder(current: ReminderSettings, hour: number, minute = 0): Promise<ReminderSettings> {
+  if (!supportsPracticeReminders()) {
+    throw new Error(UNSUPPORTED_PLATFORM_MESSAGE);
+  }
   const Notifications = loadNotifications();
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
@@ -71,6 +80,7 @@ export async function schedulePracticeReminder(current: ReminderSettings, hour: 
 
 /** Cancel only Bolo practice reminders, retaining keepId when provided. */
 export async function cancelOtherPracticeReminders(keepId: string | null, knownReminderIds: string[] = []) {
+  if (!supportsPracticeReminders()) return;
   const Notifications = loadNotifications();
   const knownIds = new Set(knownReminderIds);
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
@@ -88,6 +98,9 @@ export async function cancelOtherPracticeReminders(keepId: string | null, knownR
 }
 
 export async function cancelPracticeReminder(current: ReminderSettings): Promise<ReminderSettings> {
+  if (!supportsPracticeReminders()) {
+    return { ...current, enabled: false, notificationId: null };
+  }
   if (current.notificationId) {
     const Notifications = loadNotifications();
     await Notifications.cancelScheduledNotificationAsync(current.notificationId);
@@ -96,6 +109,7 @@ export async function cancelPracticeReminder(current: ReminderSettings): Promise
 }
 
 export async function clearAllPracticeReminders() {
+  if (!supportsPracticeReminders()) return;
   const Notifications = loadNotifications();
   await Notifications.cancelAllScheduledNotificationsAsync();
 }

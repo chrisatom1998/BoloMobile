@@ -69,4 +69,11 @@ describe('privacy rendered UI', () => {
     ));
   });
 
+  it('discloses offline deletion behavior truthfully when Bolo cannot reach its server', async () => {
+    const view = await render(<PrivacyScreen />);
+
+    expect(view.getByText(/If Bolo cannot reach its server, local data is still cleared and the identifier is replaced/u)).toBeTruthy();
+    expect(view.queryByText(/Bolo keeps the current identifier if deletion fails/u)).toBeNull();
+  });
+
 });

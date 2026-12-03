@@ -1,6 +1,6 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
-import { Alert, Dimensions, StyleSheet } from 'react-native';
+import { Alert, Dimensions, Platform, StyleSheet } from 'react-native';
 
 import { lessonHindiLabel } from '../src/lib/lesson-display';
 import type { SceneAttempt, ScriptPreference } from '../src/state/app-state-types';
@@ -1170,5 +1170,62 @@ describe('lesson audit regressions', () => {
     expect(view.getByTestId('scene-continue')).toBeTruthy();
     await fireEvent.press(view.getByTestId('scene-ai-details'));
     expect(view.getByTestId('scene-ai-details').props.accessibilityState.expanded).toBe(true);
+  });
+
+  it('uses padding keyboard avoidance on Android for the name step', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    mockSceneId = 'plan-essentials-02';
+    try {
+      const view = await render(<SceneScreen />);
+      const avoider = view.getByTestId('scene-name-step-keyboard');
+      expect(StyleSheet.flatten(avoider.props.style).paddingBottom).toBe(0);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
+  });
+
+  it('keeps offline Listen and Slow enabled for personalized names and plays the bundled template clip', async () => {
+    const speech = jest.requireMock('../src/lib/speech') as { hasOfflineSpeech: jest.Mock };
+    speech.hasOfflineSpeech.mockImplementation((text: string) => text === 'मेरा नाम ... है।');
+    mockAppState.aiConsent = false;
+    mockSceneId = 'plan-essentials-02';
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Priya Sharma' };
+
+    const view = await render(<SceneScreen />);
+    for (const index of [0, 1, 2, 3, 4]) await fireEvent.press(view.getByTestId(`scene-word-order-tile-${index}`));
+    await fireEvent.press(view.getByTestId('scene-word-order-check'));
+
+    const answerAudio = view.getByTestId('scene-tool-strip');
+    const listen = within(answerAudio).getByRole('button', { name: 'Hear the answer' });
+    const slow = within(answerAudio).getByRole('button', { name: 'Hear the answer slowly' });
+    expect(listen.props.accessibilityState).toEqual({ disabled: false });
+    expect(slow.props.accessibilityState).toEqual({ disabled: false });
+
+    await fireEvent.press(listen);
+    expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।');
+    await fireEvent.press(slow);
+    expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।', undefined, 0.72);
+    speech.hasOfflineSpeech.mockReturnValue(true);
+  });
+
+  it('omits accessible={false} and uses aria-hidden on decorative portraits on web', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+    mockSceneId = 'plan-essentials-02';
+    try {
+      const nameView = await render(<SceneScreen />);
+      const namePortrait = nameView.getByTestId('scene-name-asha-portrait', { includeHiddenElements: true });
+      expect(namePortrait.props.accessible).toBeUndefined();
+      expect(namePortrait.props['aria-hidden']).toBe(true);
+
+      await fireEvent.changeText(nameView.getByTestId('scene-practice-name'), 'Priya');
+      await fireEvent.press(nameView.getByTestId('scene-name-continue'));
+      const ashaPortrait = nameView.getByTestId('scene-asha-portrait', { includeHiddenElements: true });
+      expect(ashaPortrait.props.accessible).toBeUndefined();
+      expect(ashaPortrait.props['aria-hidden']).toBe(true);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, Linking, Platform, StyleSheet } from 'react-native';
 
 const mockPush = jest.fn();
 const mockUseAppState = jest.fn();
@@ -49,6 +49,7 @@ jest.mock('@/lib/practice-reminder', () => ({
     minute,
     notificationId: 'test-reminder',
   })),
+  supportsPracticeReminders: jest.fn(() => true),
 }));
 
 jest.mock('@/services/bolo-api', () => ({
@@ -65,7 +66,7 @@ jest.mock('@/state/app-state', () => ({
 
 import SettingsScreen, { formatReminderTime } from '../src/app/settings';
 import { showAppAlert } from '../src/lib/app-alert';
-import { cancelOtherPracticeReminders, cancelPracticeReminder, clearAllPracticeReminders, schedulePracticeReminder } from '../src/lib/practice-reminder';
+import { cancelOtherPracticeReminders, cancelPracticeReminder, clearAllPracticeReminders, NotificationPermissionError, schedulePracticeReminder, supportsPracticeReminders } from '../src/lib/practice-reminder';
 import { syncOutbox } from '../src/lib/sync-outbox';
 import { deleteMobileData } from '../src/services/bolo-api';
 
@@ -74,6 +75,7 @@ const clearAllPracticeRemindersMock = clearAllPracticeReminders as jest.MockedFu
 const cancelOtherPracticeRemindersMock = cancelOtherPracticeReminders as jest.MockedFunction<typeof cancelOtherPracticeReminders>;
 const cancelPracticeReminderMock = cancelPracticeReminder as jest.MockedFunction<typeof cancelPracticeReminder>;
 const schedulePracticeReminderMock = schedulePracticeReminder as jest.MockedFunction<typeof schedulePracticeReminder>;
+const supportsPracticeRemindersMock = supportsPracticeReminders as jest.MockedFunction<typeof supportsPracticeReminders>;
 const deleteMobileDataMock = deleteMobileData as jest.MockedFunction<typeof deleteMobileData>;
 
 type AlertAction = {
@@ -531,6 +533,39 @@ describe('SettingsScreen lifecycle and UI', () => {
 
     await fireEvent.press(view.getByRole('button', { name: /Privacy & data use/u }));
     expect(mockPush).toHaveBeenCalledWith('/privacy');
+  });
+
+  it('hides the practice reminder card when reminders are unsupported on web', async () => {
+    supportsPracticeRemindersMock.mockReturnValueOnce(false);
+    const view = await render(<SettingsScreen />);
+
+    expect(view.queryByTestId('practice-reminder-control')).toBeNull();
+    expect(view.queryByText('Practice reminder')).toBeNull();
+  });
+
+  it('guards Linking.openSettings rejections when notification permission is denied', async () => {
+    const originalOS = Platform.OS;
+    const openSettingsSpy = jest.spyOn(Linking, 'openSettings').mockRejectedValueOnce(new Error('cannot open'));
+    schedulePracticeReminderMock.mockRejectedValueOnce(new NotificationPermissionError('Notification permission is off.'));
+    try {
+      const view = await render(<SettingsScreen />);
+      await fireEvent.press(view.getByLabelText('Practice reminder time: 7:00 AM'));
+      await flushMicrotasks();
+
+      expect(() => runAlertAction('Could not update reminder', 'Open Settings')).not.toThrow();
+      await flushMicrotasks();
+      expect(openSettingsSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+      openSettingsSpy.mockRestore();
+    }
+  });
+
+  it('describes offline local deletion truthfully in the Delete Bolo data card', async () => {
+    const view = await render(<SettingsScreen />);
+
+    expect(view.getByText(/data on this device is still deleted and Bolo shows your old app ID/u)).toBeTruthy();
+    expect(view.queryByText(/nothing is erased/u)).toBeNull();
   });
 
   it('stacks settings rows and keeps link-card copy full width at accessibility text sizes', async () => {

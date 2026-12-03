@@ -27,7 +27,7 @@ import { lessonHindiLabel } from '@/lib/lesson-display';
 import type { SceneAttempt } from '@/state/app-state-types';
 import { showAppAlert } from '@/lib/app-alert';
 import { observe } from '@/lib/observability';
-import { cancelPracticeReminder } from '@/lib/practice-reminder';
+import { cancelPracticeReminder, supportsPracticeReminders } from '@/lib/practice-reminder';
 import { hapticSelect, hapticSuccess, hapticWarning } from '@/lib/haptics';
 import { romanizeDevanagari } from '@/lib/devanagari-romanization';
 import { hasOfflineSpeech, speakText, stopSpeaking } from '@/lib/speech';
@@ -40,6 +40,19 @@ import { hindiType, makeStyles, radius, spacing, useSharedStyles, useTheme, type
 export { RouteErrorBoundary as ErrorBoundary } from '@/components/app-error-boundary';
 
 const ashaPortrait = require('../../../assets/images/asha-portrait.png');
+const BUNDLED_NAME_TEMPLATE = 'मेरा नाम ... है।';
+const EXACT_NAME_CLIPS = new Set(['मेरा नाम क्रिस है।', 'मेरा नाम एक कमरा है।', BUNDLED_NAME_TEMPLATE]);
+
+/** Maps personalized "मेरा नाम <Name> है।" phrases back to the bundled template clip for offline playback. */
+function lessonAudioText(text: string) {
+  const trimmed = text.trim();
+  if (EXACT_NAME_CLIPS.has(trimmed)) return text;
+  const match = /^मेरा नाम (.+) है[।.]?$/u.exec(trimmed);
+  const slot = match?.[1]?.trim();
+  if (!slot || slot === '...' || slot === '…' || slot.length > 40) return text;
+  if (/(?:^|\s)(?:है|हैं|हूँ|और|लेकिन|क्योंकि|क्या)(?:\s|$)/u.test(slot)) return text;
+  return BUNDLED_NAME_TEMPLATE;
+}
 
 export default function SceneRoute() {
   const { id } = useLocalSearchParams<{ id: string | string[] }>();
@@ -280,9 +293,10 @@ function SceneScreen() {
     : '';
 
   function play(text: string, playbackRate = 1) {
-    if ((!aiConsent && !hasOfflineSpeech(text)) || pronunciationBusy) return;
-    if (playbackRate === 1) void speak(text);
-    else void speak(text, undefined, playbackRate);
+    const audioText = lessonAudioText(text);
+    if ((!aiConsent && !hasOfflineSpeech(audioText)) || pronunciationBusy) return;
+    if (playbackRate === 1) void speak(audioText);
+    else void speak(audioText, undefined, playbackRate);
   }
 
   /** One turn per missed phrase: the turn it was missed on, else the first turn that practices it. */
@@ -391,7 +405,7 @@ function SceneScreen() {
     if (review ? reviewPosition >= queue.length : onLastBeat && queue.length === 0) {
       completedRef.current = true;
       const completions = Object.values(sceneProgress ?? {}).reduce((sum, progress) => sum + (progress.completions ?? 0), 0);
-      if (completions === 0 && reminder.enabled !== true && reminder.offerAnswered !== true) {
+      if (completions === 0 && supportsPracticeReminders() && reminder.enabled !== true && reminder.offerAnswered !== true) {
         setReminderOffer((current) => (current === 'closed' ? current : 'open'));
       }
       markSceneComplete(activeScene.id, elapsedBeforeResumeRef.current + elapsedSeconds(), {
@@ -501,7 +515,7 @@ function SceneScreen() {
           {scriptPreference !== 'devanagari' ? <Text style={scriptPreference === 'latin' ? styles.learnedLatinOnly : styles.learnedLatin}>{phrase.latin}</Text> : null}
           <Text style={styles.learnedMeaning}>{phrase.en}</Text>
         </View>
-        <PhraseAudioButtons disabled={!aiConsent && !hasOfflineSpeech(phrase.hi)} label={phrase.latin} onPlay={(rate) => play(phrase.hi, rate)} slowRate={slowRate} />
+        <PhraseAudioButtons disabled={!aiConsent && !hasOfflineSpeech(lessonAudioText(phrase.hi))} label={phrase.latin} onPlay={(rate) => play(phrase.hi, rate)} slowRate={slowRate} />
       </View>
     );
     return (
@@ -569,12 +583,12 @@ function SceneScreen() {
       setNameStepOpen(false);
     };
     return (
-      // iOS: pad the whole step above the keyboard. Continue stays in a footer, not in the scrolling
-      // content, so larger text can grow the heading without sliding the button under the keyboard.
-      // Android resizes the window (softwareKeyboardLayoutMode), so no behavior there.
+      // Pad the step above the keyboard on both iOS and Android (under Android edge-to-edge,
+      // softwareKeyboardLayoutMode alone does not resize the window). Continue stays in a footer,
+      // not in the scrolling content, so larger text scrolls inside the step without sliding the button under the keyboard.
       <KeyboardAvoidingView
         key="scene-name-step"
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'web' ? undefined : 'padding'}
         style={sharedStyles.screen}
         testID="scene-name-step-keyboard"
       >
@@ -590,7 +604,17 @@ function SceneScreen() {
             <X color={colors.ink} size={18} strokeWidth={2.2} />
           </Pressable>
           <View style={styles.nameStepBody}>
-            <Image accessible={false} cachePolicy="memory-disk" contentFit="cover" source={ashaPortrait} style={styles.nameStepAsha} transition={0} />
+            <Image
+              {...(Platform.OS === 'web'
+                ? { 'aria-hidden': true }
+                : { accessible: false, accessibilityElementsHidden: true, importantForAccessibility: 'no' })}
+              cachePolicy="memory-disk"
+              contentFit="cover"
+              source={ashaPortrait}
+              style={styles.nameStepAsha}
+              testID="scene-name-asha-portrait"
+              transition={0}
+            />
             <Text accessibilityRole="header" style={styles.nameStepTitle}>What’s your name?</Text>
             <Text style={styles.nameStepBody2}>You’ll learn to say it in Hindi.</Text>
             <TextInput
@@ -631,7 +655,7 @@ function SceneScreen() {
   }
 
   const ashaAudioDisabled = (!aiConsent && !hasOfflineSpeech(beat.npc)) || pronunciationBusy;
-  const answerAudioDisabled = (!aiConsent && !hasOfflineSpeech(target.hi)) || pronunciationBusy;
+  const answerAudioDisabled = (!aiConsent && !hasOfflineSpeech(lessonAudioText(target.hi))) || pronunciationBusy;
   const ashaListenHint = !aiConsent && !hasOfflineSpeech(beat.npc)
     ? 'Agree to connected AI processing to enable this voice.'
     : pronunciationBusy
@@ -860,7 +884,17 @@ function SceneScreen() {
         <View style={styles.ashaCard} testID="scene-asha-card">
           <View style={[styles.ashaCardHeader, largeTextLayout && styles.ashaCardHeaderLarge]} testID="scene-asha-row">
             <View style={styles.ashaIdentity}>
-              <Image accessible={false} cachePolicy="memory-disk" contentFit="cover" source={ashaPortrait} style={styles.asha} transition={0} />
+              <Image
+                {...(Platform.OS === 'web'
+                  ? { 'aria-hidden': true }
+                  : { accessible: false, accessibilityElementsHidden: true, importantForAccessibility: 'no' })}
+                cachePolicy="memory-disk"
+                contentFit="cover"
+                source={ashaPortrait}
+                style={styles.asha}
+                testID="scene-asha-portrait"
+                transition={0}
+              />
               <View style={styles.ashaIdentityCopy}>
                 <Text style={styles.speakerName}>Asha</Text>
                 <Text accessibilityRole="header" numberOfLines={largeTextLayout ? undefined : 1} style={styles.lessonSubtitle}>{activeScene.title}</Text>
@@ -920,7 +954,17 @@ function SceneScreen() {
         </View>
       ) : (
         <View style={styles.ashaRecap} testID="scene-asha-recap">
-          <Image accessible={false} cachePolicy="memory-disk" contentFit="cover" source={ashaPortrait} style={styles.ashaSmall} transition={0} />
+          <Image
+            {...(Platform.OS === 'web'
+              ? { 'aria-hidden': true }
+              : { accessible: false, accessibilityElementsHidden: true, importantForAccessibility: 'no' })}
+            cachePolicy="memory-disk"
+            contentFit="cover"
+            source={ashaPortrait}
+            style={styles.ashaSmall}
+            testID="scene-asha-recap-portrait"
+            transition={0}
+          />
           <View style={styles.ashaRecapCopy}>
             {englishFirstSetup ? (
               <>

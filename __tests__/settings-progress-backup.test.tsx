@@ -37,6 +37,7 @@ jest.mock('@/lib/practice-reminder', () => ({
   cancelPracticeReminder: jest.fn(),
   clearAllPracticeReminders: jest.fn(),
   schedulePracticeReminder: jest.fn(),
+  supportsPracticeReminders: jest.fn(() => true),
 }));
 
 jest.mock('@/lib/progress-backup-file', () => {

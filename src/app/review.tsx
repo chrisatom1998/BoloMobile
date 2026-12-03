@@ -14,6 +14,20 @@ import { hasOfflineSpeech, stopSpeaking } from '@/lib/speech';
 import { useAppState } from '@/state/app-state';
 import { hindiType, makeStyles, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
 
+const BUNDLED_NAME_TEMPLATE = 'मेरा नाम ... है।';
+const EXACT_NAME_CLIPS = new Set(['मेरा नाम क्रिस है।', 'मेरा नाम एक कमरा है।', BUNDLED_NAME_TEMPLATE]);
+
+/** Maps personalized "मेरा नाम <Name> है।" phrases to the bundled template clip so multi-word Latin names stay offline. */
+function reviewAudioText(text: string) {
+  const trimmed = text.trim();
+  if (EXACT_NAME_CLIPS.has(trimmed)) return text;
+  const match = /^मेरा नाम (.+) है[।.]?$/u.exec(trimmed);
+  const slot = match?.[1]?.trim();
+  if (!slot || slot === '...' || slot === '…' || slot.length > 40) return text;
+  if (/(?:^|\s)(?:है|हैं|हूँ|और|लेकिन|क्योंकि|क्या)(?:\s|$)/u.test(slot)) return text;
+  return BUNDLED_NAME_TEMPLATE;
+}
+
 export default function ReviewScreen() {
   const router = useRouter();
   const { colors } = useTheme();
@@ -41,8 +55,9 @@ export default function ReviewScreen() {
   const [recorderBusy, setRecorderBusy] = useState(false);
   const phrase = session[index];
   const phraseHi = phrase?.hi;
+  const phraseAudioText = phraseHi ? reviewAudioText(phraseHi) : undefined;
   const mastery = phraseHi ? (phraseReviews[phraseHi]?.mastery ?? 0) : 0;
-  const canListen = !!phraseHi && (aiConsent || hasOfflineSpeech(phraseHi));
+  const canListen = !!phraseAudioText && (aiConsent || hasOfflineSpeech(phraseAudioText));
   // Choose the mix once per presented card. Granting consent can enable audio,
   // but must not change an English prompt into listen-first mid-card.
   const [presentedCard, setPresentedCard] = useState(() => ({
@@ -57,8 +72,8 @@ export default function ReviewScreen() {
   useEffect(() => {
     // Depend on the phrase text, not the re-derived session array, so revealing
     // the answer or checking pronunciation never restarts the reference audio.
-    if (listenFirst && phraseHi) void speak(phraseHi, undefined, 1);
-  }, [listenFirst, phraseHi, speak]);
+    if (listenFirst && phraseAudioText) void speak(phraseAudioText, undefined, 1);
+  }, [listenFirst, phraseAudioText, speak]);
   useEffect(() => {
     if (session.length > 0 && index >= session.length) observe('review_completed');
   }, [index, session.length]);
@@ -105,14 +120,15 @@ export default function ReviewScreen() {
     // clear a hint the learner already started. Only the latest hint run may
     // clear, and only when it fails and no earlier hint on this card finished.
     const run = ++hintRunRef.current;
+    const spokenText = reviewAudioText(phrase.hi);
     if (listenFirst || revealed) {
-      void speak(phrase.hi, undefined, playbackRate);
+      void speak(spokenText, undefined, playbackRate);
       return;
     }
     const hintedPhrase = phrase.hi;
     supportedRecallRef.current = true;
     setHintUsed(true);
-    void speak(hintedPhrase, undefined, playbackRate).then((played) => {
+    void speak(spokenText, undefined, playbackRate).then((played) => {
       if (gradedPhraseRef.current === hintedPhrase || run !== hintRunRef.current) return;
       if (played) {
         hintHeardRef.current = true;

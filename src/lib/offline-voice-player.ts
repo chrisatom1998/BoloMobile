@@ -7,6 +7,13 @@ import { setVoiceAudioMode, type VoiceAudioMode } from '@/lib/voice';
 const PLAYBACK_TIMEOUT_MS = 60_000;
 const MAX_PLAYBACK_TIMEOUT_MS = 90_000;
 const MIN_PLAYBACK_RATE = 0.1;
+const PERSONALIZED_NAME_KEY_DEVANAGARI = 'मेरा नाम है';
+const PERSONALIZED_NAME_KEY_ROMANIZED = 'mera nam hai';
+const MAX_PERSONALIZED_NAME_LENGTH = 40;
+const PERSONALIZED_NAME_DEVANAGARI = /^मेरा नाम (.+) है$/u;
+const PERSONALIZED_NAME_ROMANIZED = /^mera nam (.+) hai$/u;
+const NON_NAME_DEVANAGARI_WORD = /(?:^| )(?:है|हैं|हूँ|और|लेकिन|क्योंकि|क्या)(?: |$)/u;
+const NON_NAME_ROMANIZED_WORD = /(?:^| )(?:hai|hain|hun|aur|lekin|kyonki|kya)(?: |$)/u;
 
 let lessonTextIndex: { devanagari: Map<string, string>; romanized: Map<string, string> } | null = null;
 
@@ -54,19 +61,82 @@ function getLessonTextIndex() {
   return lessonTextIndex;
 }
 
-/** Resolves a displayed Romanized lesson phrase back to its bundled Hindi clip. */
+function matchPersonalizedNameClip(
+  normalized: string,
+  normalizedRomanized: string,
+  index: { devanagari: Map<string, string>; romanized: Map<string, string> },
+) {
+  const devanagariTemplate = index.devanagari.get(PERSONALIZED_NAME_KEY_DEVANAGARI);
+  if (devanagariTemplate) {
+    const devanagariMatch = PERSONALIZED_NAME_DEVANAGARI.exec(normalized);
+    const slot = devanagariMatch?.[1];
+    if (slot && slot.length <= MAX_PERSONALIZED_NAME_LENGTH && !NON_NAME_DEVANAGARI_WORD.test(slot)) {
+      return devanagariTemplate;
+    }
+  }
+  const romanizedTemplate = index.romanized.get(PERSONALIZED_NAME_KEY_ROMANIZED);
+  if (romanizedTemplate) {
+    const romanizedMatch = PERSONALIZED_NAME_ROMANIZED.exec(normalizedRomanized);
+    const slot = romanizedMatch?.[1];
+    if (slot && slot.length <= MAX_PERSONALIZED_NAME_LENGTH && !NON_NAME_ROMANIZED_WORD.test(slot)) {
+      return romanizedTemplate;
+    }
+  }
+  return null;
+}
+
+/** Resolves a displayed Romanized or personalized lesson phrase back to its bundled Hindi clip. */
 export function canonicalLessonAudioText(text: string) {
   const normalized = normalizeLessonText(text);
   if (!normalized) return null;
   const index = getLessonTextIndex();
+  const normalizedRomanized = normalizeRomanizedLessonText(text);
   return index.devanagari.get(normalized)
-    ?? index.romanized.get(normalizeRomanizedLessonText(text))
-    ?? null;
+    ?? index.romanized.get(normalizedRomanized)
+    ?? matchPersonalizedNameClip(normalized, normalizedRomanized, index);
 }
 
 export function hasOfflineSpeech(text: string) {
   const lessonText = canonicalLessonAudioText(text);
   return lessonText !== null && offlineHindiAudio[lessonText] !== undefined;
+}
+
+function asPlaybackError(error: unknown) {
+  return error instanceof Error ? error : new Error('Offline lesson audio could not play.');
+}
+
+function startAudioPlayback(player: ReturnType<typeof createAudioPlayer>, onError: (error: Error) => void) {
+  // On Web, expo-audio's AudioPlayerWeb.play() calls this.media.play() without returning or
+  // catching the HTMLAudioElement promise. Wrap media.play on this instance so browser autoplay
+  // rejections settle cleanly instead of firing an unhandled promise rejection.
+  const webMedia = (player as unknown as { media?: { play?: () => unknown } }).media;
+  if (webMedia && typeof webMedia.play === 'function') {
+    const originalMediaPlay = webMedia.play.bind(webMedia);
+    webMedia.play = () => {
+      try {
+        const result = originalMediaPlay();
+        if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+          return Promise.resolve(result).catch((error: unknown) => {
+            onError(asPlaybackError(error));
+          });
+        }
+        return result;
+      } catch (error) {
+        onError(asPlaybackError(error));
+        return undefined;
+      }
+    };
+  }
+  try {
+    const result = player.play() as unknown;
+    if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+      void Promise.resolve(result).catch((error: unknown) => {
+        onError(asPlaybackError(error));
+      });
+    }
+  } catch (error) {
+    onError(asPlaybackError(error));
+  }
 }
 
 export async function playOfflineSpeech(text: string, signal: AbortSignal, playbackRate = 1, audioMode: VoiceAudioMode = 'playback') {
@@ -112,7 +182,7 @@ export async function playOfflineSpeech(text: string, signal: AbortSignal, playb
         Math.min(MAX_PLAYBACK_TIMEOUT_MS, PLAYBACK_TIMEOUT_MS / rate),
       );
       if (signal.aborted) cancel();
-      else player.play();
+      else startAudioPlayback(player, (error) => finish(error));
     });
     return true;
   } finally {

@@ -20,7 +20,9 @@ jest.mock('expo-notifications', () => ({
   setNotificationChannelAsync: jest.fn(),
 }));
 
-import { applyRestoredReminder, cancelOtherPracticeReminders, cancelPracticeReminder, clearAllPracticeReminders, schedulePracticeReminder } from '../src/lib/practice-reminder';
+import { Platform } from 'react-native';
+
+import { applyRestoredReminder, cancelOtherPracticeReminders, cancelPracticeReminder, clearAllPracticeReminders, schedulePracticeReminder, supportsPracticeReminders } from '../src/lib/practice-reminder';
 
 describe('practice reminders', () => {
   beforeEach(() => {
@@ -190,6 +192,36 @@ describe('practice reminders', () => {
       const outcome = await applyRestoredReminder(current, { enabled: false, hour: 7, minute: 15 });
 
       expect(outcome).toEqual({ reminder: current, status: 'unchanged' });
+    });
+  });
+
+  describe('web platform guard', () => {
+    const originalOS = Platform.OS;
+
+    afterEach(() => {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    });
+
+    it('reports reminders unsupported on web and avoids native notification calls', async () => {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+      const current = { enabled: true, hour: 19, minute: 0, notificationId: 'rem-1' };
+
+      expect(supportsPracticeReminders()).toBe(false);
+      await expect(schedulePracticeReminder(current, 20)).rejects.toThrow(/iOS and Android apps/u);
+      await expect(cancelPracticeReminder(current)).resolves.toEqual({ ...current, enabled: false, notificationId: null });
+      await expect(cancelOtherPracticeReminders(null)).resolves.toBeUndefined();
+      await expect(clearAllPracticeReminders()).resolves.toBeUndefined();
+      await expect(applyRestoredReminder(current, { enabled: true, hour: 20, minute: 15 })).resolves.toEqual({
+        reminder: { enabled: false, hour: 20, minute: 15, notificationId: null },
+        status: 'not-scheduled',
+      });
+
+      expect(mockGetPermissions).not.toHaveBeenCalled();
+      expect(mockRequestPermissions).not.toHaveBeenCalled();
+      expect(mockSchedule).not.toHaveBeenCalled();
+      expect(mockCancel).not.toHaveBeenCalled();
+      expect(mockCancelAll).not.toHaveBeenCalled();
+      expect(mockGetAllScheduled).not.toHaveBeenCalled();
     });
   });
 });

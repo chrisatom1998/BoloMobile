@@ -1,12 +1,14 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 
 const mockRouter = { back: jest.fn(), push: jest.fn(), replace: jest.fn() };
 const mockCompleteOnboarding = jest.fn(async (..._args: unknown[]) => true);
 const mockObserve = jest.fn();
+let mockOnboardingMode: string | undefined = 'recalibrate';
 let mockAppState: Record<string, unknown>;
 
 jest.mock('expo-router', () => ({
-  useLocalSearchParams: () => ({ mode: 'recalibrate' }),
+  useLocalSearchParams: () => ({ mode: mockOnboardingMode }),
   useRouter: () => mockRouter,
 }));
 
@@ -27,6 +29,9 @@ jest.mock('@/state/app-state', () => ({
 }));
 
 import OnboardingScreen from '../src/app/onboarding';
+import { playOfflineSpeech } from '../src/lib/offline-voice-player';
+
+const playOfflineSpeechMock = playOfflineSpeech as jest.MockedFunction<typeof playOfflineSpeech>;
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -40,6 +45,7 @@ function deferred<T>() {
 
 describe('OnboardingScreen finish', () => {
   beforeEach(() => {
+    mockOnboardingMode = 'recalibrate';
     mockAppState = {
       completeOnboarding: mockCompleteOnboarding,
       goal: 10,
@@ -129,5 +135,33 @@ describe('OnboardingScreen finish', () => {
     expect(mockRouter.replace).toHaveBeenCalledTimes(1);
     expect(mockObserve).toHaveBeenCalledWith('onboarding_completed');
     expect(view.queryByTestId('onboarding-save-error')).toBeNull();
+  });
+
+  it('skips unprompted web autoplay on initial mount, handles manual replay failures, and omits accessible on web images', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+    mockOnboardingMode = undefined;
+    mockAppState = {
+      ...mockAppState,
+      learnerProfile: { ...(mockAppState.learnerProfile as Record<string, unknown>), completed: false },
+    };
+    try {
+      const view = await render(<OnboardingScreen />);
+      expect(playOfflineSpeechMock).not.toHaveBeenCalled();
+
+      playOfflineSpeechMock.mockRejectedValueOnce(new Error('Autoplay blocked'));
+      await fireEvent.press(view.getByTestId('onboarding-hear-again'));
+      await waitFor(() => expect(playOfflineSpeechMock).toHaveBeenCalledTimes(1));
+
+      await fireEvent.press(view.getByTestId('onboarding-reply-namaste'));
+      await fireEvent.press(view.getByTestId('onboarding-continue'));
+      await fireEvent.press(view.getByTestId('onboarding-continue'));
+
+      const portrait = view.getByTestId('onboarding-asha-portrait', { includeHiddenElements: true });
+      expect(portrait.props.accessible).toBeUndefined();
+      expect(portrait.props['aria-hidden']).toBe(true);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
   });
 });
