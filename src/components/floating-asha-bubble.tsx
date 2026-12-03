@@ -29,13 +29,14 @@ import {
 } from '@/lib/floating-asha';
 import { useAppState } from '@/state/app-state';
 import { DEFAULT_MOTION_PREFERENCE } from '@/lib/storage';
-import { makeStyles, radius, useTheme } from '@/theme';
+import { layout, makeStyles, radius, useTheme } from '@/theme';
 
 const ashaPortrait = require('../../assets/images/asha-portrait.png');
 const SPRING = { damping: 22, stiffness: 240, mass: 0.8 };
-/** Room around the bubble so the end control sits inside the touchable frame (iOS ignores touches outside a parent). */
-const SLOT_PAD = 8;
+/** Room around the bubble so the 44pt end target sits completely inside the touchable frame (iOS clips touches outside a parent). */
+const SLOT_PAD = 16;
 const SLOT_SIZE = FLOATING_ASHA_BUBBLE_SIZE + SLOT_PAD * 2;
+const END_BADGE_SIZE = 28;
 const DRAG_HIT_SLOP = 12;
 
 type DragCells = {
@@ -103,12 +104,14 @@ export function FloatingAshaBubble({ isPlaying, onEnd, onExpand, status }: Props
   const { reducedMotion } = useMotionPreference(motionPreference);
   const onTabs = pathname === '/' || pathname === '/live' || pathname === '/phrases' || pathname === '/progress';
   const speaking = status === 'responding' || status === 'recording' || isPlaying;
+  const isWeb = Platform.OS === 'web';
   const bounds = floatingAshaBounds({
     width,
     height,
     topInset: insets.top,
     bottomInset: insets.bottom,
-    tabBarHeight: onTabs ? FLOATING_ASHA_TAB_BAR_HEIGHT : 0,
+    topTabBarHeight: onTabs && isWeb ? layout.webTabBarInset : 0,
+    tabBarHeight: onTabs && !isWeb ? FLOATING_ASHA_TAB_BAR_HEIGHT : 0,
   });
   const initial = initialFloatingAshaPosition(width, height, bounds);
   const x = useSharedValue(initial.x);
@@ -167,7 +170,7 @@ export function FloatingAshaBubble({ isPlaying, onEnd, onExpand, status }: Props
   const ringStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.get() }] }));
 
   return (
-    <Animated.View pointerEvents="box-none" style={[styles.slot, position]}>
+    <Animated.View style={[styles.slot, position]} testID="asha-bubble-slot">
       <GestureDetector gesture={gesture}>
         <Animated.View
           accessible
@@ -179,7 +182,6 @@ export function FloatingAshaBubble({ isPlaying, onEnd, onExpand, status }: Props
           testID="asha-bubble"
         >
           <Animated.View
-            pointerEvents="none"
             style={[styles.ring, speaking && styles.ringLive, ringStyle]}
             testID={speaking ? 'asha-bubble-speaking' : 'asha-bubble-ring'}
           />
@@ -191,18 +193,19 @@ export function FloatingAshaBubble({ isPlaying, onEnd, onExpand, status }: Props
             style={styles.portrait}
             testID="asha-bubble-portrait"
           />
-          {speaking ? <View pointerEvents="none" style={styles.liveDot} testID="asha-bubble-live-dot" /> : null}
+          {speaking ? <View style={styles.liveDot} testID="asha-bubble-live-dot" /> : null}
         </Animated.View>
       </GestureDetector>
       <TapPressable
         accessibilityLabel="End live voice session"
         accessibilityRole="button"
-        hitSlop={10}
         onPress={onEnd}
         style={styles.end}
         testID="asha-bubble-end"
       >
-        <X color={colors.white} size={14} strokeWidth={2.6} />
+        <View style={styles.endBadge}>
+          <X color={colors.white} size={14} strokeWidth={2.6} />
+        </View>
       </TapPressable>
     </Animated.View>
   );
@@ -218,6 +221,7 @@ const useStyles = makeStyles((c) => ({
     width: SLOT_SIZE,
     height: SLOT_SIZE,
     padding: SLOT_PAD,
+    pointerEvents: 'box-none',
   },
   bubble: {
     width: FLOATING_ASHA_BUBBLE_SIZE,
@@ -239,6 +243,7 @@ const useStyles = makeStyles((c) => ({
     borderRadius: radius.pill,
     borderWidth: 2,
     borderColor: c.portraitRingFaint,
+    pointerEvents: 'none',
   },
   ringLive: {
     borderWidth: 3,
@@ -262,13 +267,22 @@ const useStyles = makeStyles((c) => ({
     borderWidth: 2,
     borderColor: c.night,
     backgroundColor: c.gold,
+    pointerEvents: 'none',
   },
   end: {
     position: 'absolute',
     top: 0,
     right: 0,
-    width: 28,
-    height: 28,
+    width: layout.touchTarget,
+    height: layout.touchTarget,
+    minWidth: layout.touchTarget,
+    minHeight: layout.touchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  endBadge: {
+    width: END_BADGE_SIZE,
+    height: END_BADGE_SIZE,
     borderRadius: radius.pill,
     backgroundColor: c.nightSurface,
     borderWidth: StyleSheet.hairlineWidth,

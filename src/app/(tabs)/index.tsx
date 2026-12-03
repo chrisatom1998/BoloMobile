@@ -17,7 +17,7 @@ import { selectNextLesson } from '@/lib/lesson-path';
 import { useCalendarDay } from '@/hooks/use-calendar-day';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { useMotionPreference } from '@/hooks/use-motion-preference';
-import { learnerPhraseLatin } from '@/lib/learner-phrase-display';
+import { displayHindiTranscript, learnerPhraseLatin } from '@/lib/learner-phrase-display';
 import { dueSavedPhrases } from '@/lib/learning';
 import { DEFAULT_MOTION_PREFERENCE } from '@/lib/storage';
 import { buildTodayPlan, completedLessonIds, isFirstRun, type TodayStep } from '@/lib/today-plan';
@@ -66,8 +66,7 @@ export default function HomeScreen() {
     ? spacing.xxl
     : insets.bottom + nativeTabBarClearance + spacing.xxl;
   const largeTextLayout = useLargeTextLayout();
-  const { width: windowWidth } = useWindowDimensions();
-  const stackedTopbarLayout = largeTextLayout || windowWidth <= 380;
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   const compactHero = largeTextLayout || windowWidth <= 380;
   const { goal, learnerProfile, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews, phrases, practice, practiceHistory, reviewStreakDays, sceneProgress: savedSceneProgress, streak, streakDays } = state;
   const { mode: motionMode } = useMotionPreference(motionPreference);
@@ -134,6 +133,11 @@ export default function HomeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay re-checks whether today's minutes are today's.
     [calendarDay, practice, practiceHistory, reviewStreakDays, sceneProgress, streak, streakDays],
   );
+  // Stack when the streak pill is present and the viewport is narrow or Dynamic Type is enlarged (1.15-1.39x);
+  // on first run (no streak pill), keep the lone Settings gear beside "Namaste" on the first row.
+  const hasStreakPill = !firstRun;
+  const stackedTopbarLayout = largeTextLayout || (hasStreakPill && (windowWidth <= 380 || (fontScale >= 1.15 && windowWidth <= 440)));
+  const greetingMinWidth = Math.round(150 * Math.min(fontScale, layout.headerFontScaleCap));
   const lessonSelection = useMemo(() => {
     const { lessonId, mode, plan } = selectNextLesson(sceneProgress, learnerProfile);
     const scene = getScene(lessonId);
@@ -163,7 +167,11 @@ export default function HomeScreen() {
     // `context` leads the row's one caption ("Lesson 1 of 10 · 4 of 10 min today"); the plan title waits in the panel's Your path section.
     const lessonStep = {
       action: lessonSelection.action,
-      chips: (heroScene?.words ?? []).map((word) => ({ key: word, latin: false, text: word })),
+      chips: (heroScene?.words ?? []).map((word) => ({
+        key: word,
+        latin: showLatinPreview,
+        text: showLatinPreview ? displayHindiTranscript(word) : word,
+      })),
       context: lessonNumber > 0 ? `Lesson ${lessonNumber} of ${lessonSelection.plan.lessonIds.length}` : undefined,
       hint: lessonSelection.hint,
       kicker: stepKicker('lesson', lessonSelection.kicker),
@@ -274,7 +282,7 @@ export default function HomeScreen() {
       style={styles.goalDial}
       testID="today-goal-dial"
     >
-      <Svg aria-hidden height={goalRingSize} pointerEvents="none" style={styles.goalRing} viewBox={`0 0 ${goalRingSize} ${goalRingSize}`} width={goalRingSize}>
+      <Svg aria-hidden height={goalRingSize} style={styles.goalRing} viewBox={`0 0 ${goalRingSize} ${goalRingSize}`} width={goalRingSize}>
         <Circle cx={goalRingSize / 2} cy={goalRingSize / 2} fill="none" r={goalRingRadius} stroke={colors.track} strokeWidth={goalRingStroke} />
         {goalReached ? (
           <Circle cx={goalRingSize / 2} cy={goalRingSize / 2} fill="none" r={goalRingRadius} stroke={colors.brand} strokeWidth={goalRingStroke} />
@@ -293,7 +301,7 @@ export default function HomeScreen() {
       </Svg>
       {/* No numeral: the ring only shows progress, and the caption beside it carries the minutes. A check marks a met goal. */}
       {goalReached ? (
-        <View pointerEvents="none" style={styles.goalCheck} testID="today-goal-check">
+        <View style={styles.goalCheck} testID="today-goal-check">
           <Check color={colors.brand} size={layout.goalCheckIconSize} strokeWidth={3} />
         </View>
       ) : null}
@@ -319,7 +327,7 @@ export default function HomeScreen() {
   const header = (
     <View style={styles.headerContent}>
       <View style={[styles.topbar, stackedTopbarLayout && styles.topbarLarge]} testID="today-topbar">
-        <View style={styles.greetingCopy}>
+        <View style={[styles.greetingCopy, stackedTopbarLayout ? styles.greetingCopyLarge : { minWidth: greetingMinWidth }]} testID="today-greeting-copy">
           <Text style={styles.dateLine}>{dateLine}</Text>
           <View style={styles.greetingRow}>
             {/* Capped like the Asha header title, so the stacked header leaves room for the streak and settings row. */}
@@ -532,10 +540,11 @@ const useStyles = makeStyles((c) => {
   // Wraps, so a streak-and-gear row that no longer fits beside the greeting drops below it instead of overlapping.
   topbar: { width: '100%', minHeight: 56, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
   topbarLarge: { minHeight: 0, flexDirection: 'column', alignItems: 'stretch', gap: spacing.md, paddingRight: 0 },
-  greetingCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
+  greetingCopy: { minWidth: 0, maxWidth: '100%', flexGrow: 1, flexShrink: 1, flexBasis: 'auto', gap: spacing.xs },
+  greetingCopyLarge: { minWidth: 0, flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: '100%' },
   dateLine: { ...type.caption, color: c.muted },
   greetingRow: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: spacing.sm },
-  greeting: { ...type.display },
+  greeting: { ...type.display, flexShrink: 0 },
   greetingHindi: { ...hindiType(20), color: c.brand },
   topbarActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   // Its own row under the greeting, left-aligned; wraps rather than overflowing if the pill grows.
@@ -564,8 +573,8 @@ const useStyles = makeStyles((c) => {
   nextToggleLarge: { position: 'absolute', top: spacing.md, right: spacing.sm },
   goalDial: { width: goalRingSize, height: goalRingSize, alignItems: 'center', justifyContent: 'center' },
   // Rotating the whole ring starts the arc at 12 o'clock without SVG transform props, which web rejects.
-  goalRing: { transform: [{ rotate: '-90deg' }] },
-  goalCheck: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
+  goalRing: { transform: [{ rotate: '-90deg' }], pointerEvents: 'none' },
+  goalCheck: { position: 'absolute', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' },
   goalLine: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
   nextCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
   // Full width below the top line in the column layout, so long titles wrap at the card's width.

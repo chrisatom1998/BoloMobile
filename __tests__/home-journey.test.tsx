@@ -385,13 +385,22 @@ describe('HomeScreen primary journey', () => {
     expect(mockRouterPush).toHaveBeenCalledWith('/review');
   });
 
-  it('previews romanized phrases for Latin-script learners', async () => {
+  it('previews romanized phrases and lesson word chips for Latin-script learners', async () => {
     Object.assign(mockAppState, { learnerProfile: { completed: true, scriptPreference: 'latin' } });
     try {
       const view = await renderExpanded();
       const preview = view.getByTestId('today-review-preview');
       expect(within(preview).getByText(/^namaste$/i)).toBeTruthy();
       expect(within(preview).queryByText('नमस्ते')).toBeNull();
+      await view.unmount();
+
+      // When the next step is a lesson, its expanded preview chips also use Latin instead of Devanagari.
+      mockAppState.phrases = [];
+      const lessonView = await renderExpanded();
+      const words = lessonView.getByTestId('today-lesson-words');
+      const renderedWords = within(words).getAllByRole('text').map((node) => String(node.props.children));
+      expect(renderedWords.length).toBeGreaterThan(0);
+      expect(renderedWords.every((word) => !/[ऀ-ॿ]/u.test(word))).toBe(true);
     } finally {
       delete (mockAppState as { learnerProfile?: unknown }).learnerProfile;
     }

@@ -61,6 +61,15 @@ describe('RootLayout hydration gate', () => {
     expect(screen.getByTestId('stack-screen-privacy')).toBeTruthy();
     expect(screen.getByTestId('stack-screen-last-session')).toBeTruthy();
     expect(screen.getByTestId('stack-screen-scene/[id]')).toBeTruthy();
+
+    // Route group name "(tabs)" must never leak into iOS VoiceOver or Web Back labels.
+    const screenMock = Stack.Screen as unknown as jest.Mock;
+    const tabsCall = screenMock.mock.calls.find(([props]) => props.name === '(tabs)');
+    expect(tabsCall?.[0]?.options).toMatchObject({
+      headerShown: false,
+      title: 'Bolo',
+      headerBackTitle: 'Bolo',
+    });
   });
 
   it('routes Quick review header Done back when possible and replaces to Today on direct deep links', async () => {

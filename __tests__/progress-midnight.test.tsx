@@ -1,7 +1,7 @@
-import { act, render } from '@testing-library/react-native';
-import { Platform, StyleSheet } from 'react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Dimensions, Platform, StyleSheet } from 'react-native';
 
-import { layout, spacing } from '../src/theme';
+import { layout, maxContentWidth, spacing } from '../src/theme';
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: jest.fn() }),
@@ -40,8 +40,15 @@ jest.mock('@/state/app-state', () => ({
 }));
 
 import ProgressScreen from '../src/app/(tabs)/progress';
+import { showAppAlert } from '@/lib/app-alert';
+
+const showAppAlertMock = showAppAlert as jest.MockedFunction<typeof showAppAlert>;
 
 describe('ProgressScreen midnight rollover and web layout', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
   afterEach(() => {
     jest.useRealTimers();
   });
@@ -76,7 +83,67 @@ describe('ProgressScreen midnight rollover and web layout', () => {
       const watermark = view.getByText('बोलो', { includeHiddenElements: true });
       expect(watermark.props.accessible).toBeUndefined();
       expect(watermark.props['aria-hidden']).toBe(true);
+      expect(StyleSheet.flatten(view.getByTestId('progress-content').props.style)).toMatchObject({ maxWidth: maxContentWidth });
     } finally {
+      platformSpy.restore();
+    }
+  });
+
+  it('stacks the 7-day heading cleanly at accessibility text sizes', async () => {
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 2 }, window: { ...window, fontScale: 2 } }));
+    try {
+      const view = await render(<ProgressScreen />);
+      expect(StyleSheet.flatten(view.getByTestId('progress-week-heading').props.style)).toMatchObject({ flexDirection: 'column', alignItems: 'flex-start' });
+      expect(StyleSheet.flatten(view.getByTestId('progress-week-total').props.style)).toMatchObject({ textAlign: 'left' });
+    } finally {
+      await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
+  it('ignores AbortError when cancelling Web Share and falls back to clipboard when Web Share is unavailable', async () => {
+    const platformSpy = jest.replaceProperty(Platform, 'OS', 'web');
+    const originalNavigator = globalThis.navigator;
+    try {
+      // 1) Web Share cancel (AbortError): no error alert, no clipboard fallback.
+      const abortError = Object.assign(new Error('Share canceled'), { name: 'AbortError' });
+      const shareMock = jest.fn().mockRejectedValue(abortError);
+      const writeTextMock = jest.fn().mockResolvedValue(undefined);
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { share: shareMock, clipboard: { writeText: writeTextMock } },
+      });
+
+      const view = await render(<ProgressScreen />);
+      await fireEvent.press(view.getByLabelText('Share progress'));
+      await waitFor(() => expect(shareMock).toHaveBeenCalledTimes(1));
+      expect(writeTextMock).not.toHaveBeenCalled();
+      expect(showAppAlertMock).not.toHaveBeenCalled();
+
+      // 2) Web Share unavailable + clipboard succeeds: copies summary and shows inline confirmation, no alert.
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { clipboard: { writeText: writeTextMock } },
+      });
+      await fireEvent.press(view.getByLabelText('Share progress'));
+      await waitFor(() => expect(writeTextMock).toHaveBeenCalledTimes(1));
+      expect(writeTextMock).toHaveBeenCalledWith(expect.stringContaining('Bolo'));
+      expect(view.getByTestId('progress-share-feedback')).toHaveTextContent('Progress copied to clipboard.');
+      expect(showAppAlertMock).not.toHaveBeenCalled();
+
+      // 3) Web Share unavailable + clipboard fails: alerts user.
+      const failingWriteText = jest.fn().mockRejectedValue(new Error('Clipboard denied'));
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { clipboard: { writeText: failingWriteText } },
+      });
+      await fireEvent.press(view.getByLabelText('Share progress'));
+      await waitFor(() => expect(showAppAlertMock).toHaveBeenCalledWith('Could not share your progress', 'Clipboard denied'));
+
+      await view.unmount();
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: originalNavigator });
       platformSpy.restore();
     }
   });

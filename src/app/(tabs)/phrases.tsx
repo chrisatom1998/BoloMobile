@@ -14,7 +14,7 @@ import { useCalendarDay } from '@/hooks/use-calendar-day';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { useSpeakText } from '@/hooks/use-speak-text';
 import { showAppAlert } from '@/lib/app-alert';
-import { learnerPhraseLatin } from '@/lib/learner-phrase-display';
+import { phraseCardLines } from '@/lib/phrase-card-lines';
 import { dueSavedPhrases } from '@/lib/learning';
 import { hasOfflineSpeech, stopSpeaking } from '@/lib/speech';
 import { defaultLearnerProfile } from '@/lib/storage';
@@ -84,8 +84,8 @@ export default function PhrasesScreen() {
     const present = new Set(phrases.map((phrase) => phraseCategories.get(phrase.hi)).filter((category): category is SceneCategory => Boolean(category)));
     return (Object.keys(categoryLabels) as SceneCategory[]).filter((category) => present.has(category)).map((category) => ({ label: categoryLabels[category], value: category as Filter }));
   }, [phrases]);
-  // A filter whose last phrase was removed falls back to All instead of showing an empty list.
-  const activeFilter: Filter = filter !== 'All' && filterOptions.some((option) => option.value === filter) ? filter : 'All';
+  // A filter whose last phrase was removed — or when fewer than two categories remain and the chip bar hides — falls back to All.
+  const activeFilter: Filter = filter !== 'All' && filterOptions.length >= 2 && filterOptions.some((option) => option.value === filter) ? filter : 'All';
   // Forget the stale choice too, so saving into that category later doesn't silently re-filter the list.
   if (activeFilter !== filter) setFilter('All');
   const visible = useMemo(() => {
@@ -128,7 +128,7 @@ export default function PhrasesScreen() {
         <View style={[styles.headerRow, largeTextLayout && styles.headerRowLarge]}>
           <JournalDisplay style={styles.headerTitle}>Phrases</JournalDisplay>
           {phrases.length > 0 ? (
-            <View style={styles.headerMeta}>
+            <View style={[styles.headerMeta, largeTextLayout && styles.headerMetaLarge]}>
               <Text style={styles.savedCount}>{savedCount}</Text>
               {/* One shared Listen speed, like a podcast player. Tapping cycles Slower, Slow, Normal. */}
               <Pressable accessibilityHint="Changes how fast Listen plays" accessibilityLabel={`Playback speed: ${currentSpeed.label}`} accessibilityRole="button" onPress={() => updateLearnerProfile({ phrasePlaybackRate: nextSpeed.rate })} style={styles.speedButton} testID="phrases-playback-speed">
@@ -141,9 +141,9 @@ export default function PhrasesScreen() {
       </View>
       {phrases.length > 0 ? (
         <>
-          <PressableFeedback accessibilityLabel={due.length ? `Review ${due.length} phrase${due.length === 1 ? '' : 's'} due today` : 'All phrases reviewed for today. Practice them again'} accessibilityRole="button" onPress={() => router.push('/review' as Href)} style={[styles.dueCard, largeTextLayout && styles.dueCardLarge]}>
+          <PressableFeedback accessibilityLabel={due.length ? `Review ${due.length} phrase${due.length === 1 ? '' : 's'} due today` : 'All phrases reviewed for today. Practice them again'} accessibilityRole="button" onPress={() => router.push('/review' as Href)} style={[styles.dueCard, largeTextLayout && styles.dueCardLarge]} testID="phrases-due-card">
             <Text style={styles.dueCount}>{due.length}</Text>
-            <View style={styles.dueCopy}>
+            <View style={[styles.dueCopy, largeTextLayout && styles.dueCopyLarge]} testID="phrases-due-copy">
               <Text style={styles.dueTitle}>{due.length ? 'Ready for review' : 'All caught up'}</Text>
               <Text style={styles.dueBody}>{due.length ? `A quick practice keeps ${due.length} phrase${due.length === 1 ? '' : 's'} fresh.` : 'New phrases come back for review tomorrow.'}</Text>
             </View>
@@ -226,13 +226,19 @@ export default function PhrasesScreen() {
           const review = reviews[item.hi];
           const mastery = review?.mastery ?? 0;
           const isDue = dueSet.has(item.hi);
+          const lines = phraseCardLines({
+            devanagari: item.hi,
+            romanized: item.latin,
+            english: item.en,
+            scriptPreference: profile.scriptPreference,
+          });
           return (
             <View style={[styles.card, largeTextLayout && styles.cardLarge]}>
               <View style={[styles.cardMain, largeTextLayout && styles.cardMainLarge]}>
-                <View style={styles.copy}>
-                  {profile.scriptPreference !== 'latin' && item.hi.trim().toLocaleLowerCase() !== item.latin.trim().toLocaleLowerCase() ? <Text accessibilityLanguage="hi-IN" style={styles.hindi}>{item.hi}</Text> : null}
-                  <Text style={styles.latin}>{learnerPhraseLatin(item.hi, item.latin)}</Text>
-                  <Text style={styles.english}>{item.en}</Text>
+                <View style={[styles.copy, largeTextLayout && styles.copyLarge]} testID="saved-phrase-copy">
+                  {lines.devanagari ? <Text accessibilityLanguage="hi-IN" style={styles.hindi}>{lines.devanagari}</Text> : null}
+                  {lines.romanized ? <Text style={styles.latin}>{lines.romanized}</Text> : null}
+                  {lines.english ? <Text style={styles.english}>{lines.english}</Text> : null}
                   <View style={styles.masteryRow}>
                     <MasteryMeter mastery={mastery} />
                     <Text style={[styles.mastery, isDue && styles.masteryDue]}>{isDue ? 'Due now' : `${mastery}/5`}</Text>
@@ -270,9 +276,10 @@ const useStyles = makeStyles((c) => ({
   headerSubtitleLarge: { maxWidth: '100%' },
   savedCount: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'], paddingBottom: spacing.xs },
   dueCard: { width: '100%', minHeight: 76, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brandSoft, flexDirection: 'row', alignItems: 'center', gap: spacing.lg, paddingVertical: spacing.lg, paddingLeft: spacing.lg, paddingRight: spacing.lg },
-  dueCardLarge: { alignItems: 'flex-start', flexDirection: 'column' },
+  dueCardLarge: { minHeight: 0, alignItems: 'flex-start', flexDirection: 'column' },
   dueCount: { color: c.ink, fontFamily: displayFont, fontSize: 44, lineHeight: 48, fontWeight: '700', fontVariant: ['lining-nums', 'tabular-nums'] },  // Exception to the type scale: hero numeral.
   dueCopy: { minWidth: 0, flex: 1, alignItems: 'flex-start', gap: spacing.xs },
+  dueCopyLarge: { flex: 0, flexBasis: 'auto', width: '100%' },
   dueTitle: { ...type.label, color: c.ink, textAlign: 'left' },
   dueBody: { ...type.caption, color: c.muted, textAlign: 'left' },
   dueAction: { ...buttons.primary, minHeight: 44 },
@@ -289,6 +296,7 @@ const useStyles = makeStyles((c) => ({
   cardActionsLarge: { flexDirection: 'row', justifyContent: 'flex-end' },
   listenButton: { width: 44, height: 44, minHeight: 44, borderRadius: radius.pill, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center' },
   copy: { minWidth: 0, flex: 1, alignItems: 'flex-start', gap: spacing.xs },
+  copyLarge: { flex: 0, flexBasis: 'auto', width: '100%' },
   hindi: { ...hindiType(20), color: c.ink, textAlign: 'left' },
   latin: { ...type.label, color: c.brand, textAlign: 'left' },
   english: { ...type.caption, color: c.muted, textAlign: 'left' },
@@ -300,11 +308,12 @@ const useStyles = makeStyles((c) => ({
   masteryDue: { color: c.brandText },
   removeButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   headerMeta: { alignItems: 'flex-end', gap: spacing.xs },
-  speedButton: { ...buttons.secondary, minHeight: 36, paddingHorizontal: spacing.md },
+  headerMetaLarge: { alignItems: 'flex-start' },
+  speedButton: { ...buttons.secondary, minHeight: layout.touchTarget, paddingHorizontal: spacing.md },
   speedButtonText: { ...buttons.secondaryText, ...type.caption, fontWeight: '600' },
   chipRow: { width: '100%', flexGrow: 0 },
   chips: { gap: spacing.sm, paddingRight: spacing.lg },
-  chip: { minHeight: 36, justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', borderWidth: 1, borderColor: c.lineStrong, backgroundColor: c.paper, paddingHorizontal: spacing.md },
+  chip: { minHeight: layout.touchTarget, justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', borderWidth: 1, borderColor: c.lineStrong, backgroundColor: c.paper, paddingHorizontal: spacing.md },
   chipSelected: { backgroundColor: c.ink, borderColor: c.ink },
   chipText: { ...type.label, color: c.ink },
   chipTextSelected: { color: c.white },

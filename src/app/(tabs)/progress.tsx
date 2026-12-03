@@ -1,7 +1,7 @@
 import { useRouter, type Href } from 'expo-router';
 import { Share2 } from 'lucide-react-native';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Share, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -15,8 +15,17 @@ import { showAppAlert } from '@/lib/app-alert';
 import { completedLessonCount, learningAccuracy, milestoneProgress, weeklyPractice } from '@/lib/learning';
 import { dateKey } from '@/lib/storage';
 import { useAppStateValue } from '@/state/app-state';
-import { createButtonStyles, displayFont, hindiType, layout, makeStyles, radius, spacing, type, useSharedStyles, useTheme, type NamedStyles, type ThemeColors } from '@/theme';
+import { createButtonStyles, displayFont, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type, useSharedStyles, useTheme, type NamedStyles, type ThemeColors } from '@/theme';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
+
+function isShareAbortError(error: unknown) {
+  return Boolean(
+    error
+    && typeof error === 'object'
+    && 'name' in error
+    && (error as { name?: unknown }).name === 'AbortError',
+  );
+}
 
 export default function ProgressScreen() {
   const router = useRouter();
@@ -90,14 +99,58 @@ export default function ProgressScreen() {
       : { accessibilityLabel: 'Answer accuracy, no answers yet', key: 'accuracy', label: 'accuracy', value: '–' },
   ];
 
-  function shareMilestones() {
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const shareFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (shareFeedbackTimerRef.current) clearTimeout(shareFeedbackTimerRef.current);
+  }, []);
+
+  function announceShareFeedback(text: string) {
+    setShareFeedback(text);
+    if (shareFeedbackTimerRef.current) clearTimeout(shareFeedbackTimerRef.current);
+    shareFeedbackTimerRef.current = setTimeout(() => {
+      shareFeedbackTimerRef.current = null;
+      setShareFeedback(null);
+    }, 4000);
+  }
+
+  async function shareMilestones() {
     const achieved = milestones.filter((item) => item.achieved).map((item) => item.title);
     const message = achieved.length
       ? `I’m practicing real-life Hindi with Bolo. ${completedScenes} lesson${completedScenes === 1 ? '' : 's'} complete — ${achieved.join(', ')}.`
       : `I’m building practical Hindi confidence with Bolo. ${completedScenes} lesson${completedScenes === 1 ? '' : 's'} complete.`;
-    void Share.share({ message, title: 'My Bolo progress' }).catch((error: unknown) => {
+
+    if (Platform.OS === 'web') {
+      const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+      if (typeof nav?.share === 'function') {
+        try {
+          await nav.share({ text: message, title: 'My Bolo progress' });
+          return;
+        } catch (error: unknown) {
+          if (isShareAbortError(error)) return;
+        }
+      }
+      if (typeof nav?.clipboard?.writeText === 'function') {
+        try {
+          await nav.clipboard.writeText(message);
+          announceShareFeedback('Progress copied to clipboard.');
+          return;
+        } catch (error: unknown) {
+          showAppAlert('Could not share your progress', error instanceof Error ? error.message : 'Try again in a moment.');
+          return;
+        }
+      }
+      showAppAlert('Could not share your progress', 'Sharing and clipboard access are unavailable in this browser.');
+      return;
+    }
+
+    try {
+      await Share.share({ message, title: 'My Bolo progress' });
+    } catch (error: unknown) {
+      if (isShareAbortError(error)) return;
       showAppAlert('Could not share your progress', error instanceof Error ? error.message : 'Try again in a moment.');
-    });
+    }
   }
 
   return (
@@ -112,27 +165,33 @@ export default function ProgressScreen() {
         style={sharedStyles.screen}
         testID="progress-scroll"
       >
+        <View style={styles.inner} testID="progress-content">
         <View style={[styles.pageHeading, largeTextLayout && styles.pageHeadingLarge]} testID="progress-page-heading">
           <View style={[styles.pageHeadingCopy, largeTextLayout && styles.pageHeadingCopyLarge]}>
             <JournalDisplay style={styles.pageTitle}>Progress</JournalDisplay>
             <Text style={[styles.pageSubtitle, largeTextLayout && styles.pageSubtitleLarge]}>What is taking root.</Text>
           </View>
-          <PressableFeedback accessibilityLabel="Share progress" accessibilityRole="button" onPress={shareMilestones} style={styles.shareButton}>
+          <PressableFeedback accessibilityLabel="Share progress" accessibilityRole="button" onPress={() => { void shareMilestones(); }} style={styles.shareButton}>
             <Share2 color={colors.ink} size={18} />
           </PressableFeedback>
         </View>
+        {shareFeedback ? (
+          <Text accessibilityLiveRegion="polite" style={styles.shareFeedback} testID="progress-share-feedback">
+            {shareFeedback}
+          </Text>
+        ) : null}
 
         {hasLearningActivity ? <>
         <View style={styles.weekCard}>
           <Text accessibilityElementsHidden accessible={Platform.OS === 'web' ? undefined : false} aria-hidden importantForAccessibility="no-hide-descendants" numberOfLines={1} style={styles.weekWatermark}>बोलो</Text>
-          <View style={styles.weekHeading}>
+          <View style={[styles.weekHeading, largeTextLayout && styles.weekHeadingLarge]} testID="progress-week-heading">
             <View style={styles.weekHeadingCopy}>
               <Text style={styles.weekEyebrow}>Last 7 days</Text>
               <Text style={styles.weekMeta}>{weekActivityLabel}</Text>
             </View>
             <Text
               accessibilityLabel={`${minutesThisWeek} minute${minutesThisWeek === 1 ? '' : 's'} practiced in the last 7 days`}
-              style={styles.weekTotal}
+              style={[styles.weekTotal, largeTextLayout && styles.weekTotalLarge]}
               testID="progress-week-total"
             >
               {minutesThisWeek}<Text style={styles.weekTotalUnit}> min</Text>
@@ -227,6 +286,7 @@ export default function ProgressScreen() {
             </View>
           ))}
         </View>
+        </View>
       </ScrollView>
       <StatusBarScrim />
     </>
@@ -236,7 +296,8 @@ export default function ProgressScreen() {
 export const createProgressStyles = (c: ThemeColors) => {
   const button = createButtonStyles(c);
   return {
-  content: { alignItems: 'center', padding: spacing.gutter, paddingTop: spacing.lg, paddingBottom: 120, gap: spacing.lg },
+  content: { alignItems: 'center', padding: spacing.gutter, paddingTop: spacing.lg, paddingBottom: 120 },
+  inner: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', gap: spacing.lg },
   pageHeading: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, paddingTop: spacing.sm },
   pageHeadingLarge: { flexDirection: 'column', alignItems: 'stretch' },
   pageHeadingCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
@@ -245,14 +306,17 @@ export const createProgressStyles = (c: ThemeColors) => {
   pageSubtitle: { ...type.body, maxWidth: 300, color: c.muted, fontFamily: displayFont, textAlign: 'left' },
   pageSubtitleLarge: { maxWidth: '100%' },
   shareButton: { width: 44, height: 44, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  shareFeedback: { ...type.caption, color: c.forestText, width: '100%', textAlign: 'left' },
   weekCard: { width: '100%', overflow: 'hidden', borderRadius: radius.xxl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter, gap: spacing.lg },
   // Tucked into the top-right corner, small and faint, so it never sits behind the bars.
   weekWatermark: { ...hindiType(64), position: 'absolute', top: -14, right: -6, color: c.onBrandWatermark },
-  weekHeading: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md },
+  weekHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md },
+  weekHeadingLarge: { flexDirection: 'column', alignItems: 'flex-start', gap: spacing.sm },
   weekHeadingCopy: { minWidth: 0, flexShrink: 1, gap: spacing.xs, paddingTop: spacing.sm },
   weekEyebrow: { ...type.eyebrow, color: c.brandSoft },
   weekMeta: { ...type.caption, color: c.brandSoft },
   weekTotal: { ...type.display, color: c.white, fontVariant: ['lining-nums', 'tabular-nums'], textAlign: 'right' },
+  weekTotalLarge: { textAlign: 'left' },
   weekTotalUnit: { ...type.label, color: c.brandSoft },
   chart: { minHeight: 132, flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm },
   barColumn: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm },

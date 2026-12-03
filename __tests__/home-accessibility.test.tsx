@@ -18,6 +18,8 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => mockSafeAreaInsets,
 }));
 
+let mockFirstRun = false;
+
 jest.mock('@/state/app-state', () => ({
   useAppState: () => ({
     duePhrases: [],
@@ -26,7 +28,7 @@ jest.mock('@/state/app-state', () => ({
     phrases: [],
     practice: { chaiDone: false, date: '2026-07-14', liveDone: false, seconds: 0 },
     // A past practice day keeps this fixture out of the first-run state, so the streak pill and ring render at 0.
-    practiceHistory: [{ answers: 0, correct: 0, date: '2026-07-13', reviews: 0, seconds: 120 }],
+    practiceHistory: mockFirstRun ? [] : [{ answers: 0, correct: 0, date: '2026-07-13', reviews: 0, seconds: 120 }],
     setGoal: jest.fn(),
     streak: 0,
   }),
@@ -301,6 +303,45 @@ describe('home accessibility', () => {
       expect(StyleSheet.flatten(view.getByTestId('today-asha-portrait').props.style).width).toBe(layout.todayPortraitSizeCompact);
     }
     finally {
+      await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
+  it('prevents Namaste from colliding with the streak pill at 1.15-1.39x font scale on >380pt widths', async () => {
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1.25, width: 393 }, window: { ...window, fontScale: 1.25, width: 393 } }));
+
+    try {
+      const phoneView = await render(<HomeScreen />);
+      expect(StyleSheet.flatten(phoneView.getByTestId('today-topbar').props.style)).toMatchObject({ flexDirection: 'column', alignItems: 'stretch' });
+      expect(StyleSheet.flatten(phoneView.getByTestId('today-greeting-copy').props.style)).toMatchObject({ flexGrow: 0, flexBasis: 'auto', width: '100%' });
+      await phoneView.unmount();
+
+      await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1.25, width: 520 }, window: { ...window, fontScale: 1.25, width: 520 } }));
+      const wideView = await render(<HomeScreen />);
+      expect(StyleSheet.flatten(wideView.getByTestId('today-topbar').props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+      const greetingCopyStyle = StyleSheet.flatten(wideView.getByTestId('today-greeting-copy').props.style);
+      expect(greetingCopyStyle.flexBasis).toBe('auto');
+      expect(greetingCopyStyle.minWidth).toBeGreaterThanOrEqual(180);
+    } finally {
+      await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
+  it('keeps the lone Settings gear on the first row on narrow <=380pt first-run screens', async () => {
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    mockFirstRun = true;
+    await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1, width: 375 }, window: { ...window, fontScale: 1, width: 375 } }));
+
+    try {
+      const view = await render(<HomeScreen />);
+      expect(view.queryByTestId('today-streak')).toBeNull();
+      expect(StyleSheet.flatten(view.getByTestId('today-topbar').props.style)).toMatchObject({ flexDirection: 'row', justifyContent: 'space-between' });
+      expect(StyleSheet.flatten(view.getByTestId('today-topbar-actions').props.style).alignSelf).toBeUndefined();
+    } finally {
+      mockFirstRun = false;
       await act(async () => Dimensions.set({ screen, window }));
     }
   });

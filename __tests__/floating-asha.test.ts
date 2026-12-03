@@ -41,6 +41,19 @@ describe('floating Asha placement', () => {
     expect(stackBounds.maxY).toBe(bounds.maxY + FLOATING_ASHA_TAB_BAR_HEIGHT);
   });
 
+  it('reserves topTabBarHeight at the top without reducing bottom room (for Web top tabs)', () => {
+    const webBounds = floatingAshaBounds({
+      width: 390,
+      height: 844,
+      topInset: 0,
+      bottomInset: 0,
+      topTabBarHeight: 64,
+      tabBarHeight: 0,
+    });
+    expect(webBounds.minY).toBe(64 + FLOATING_ASHA_EDGE_MARGIN);
+    expect(webBounds.maxY).toBe(844 - FLOATING_ASHA_BUBBLE_SIZE - FLOATING_ASHA_EDGE_MARGIN);
+  });
+
   it('snaps to the nearer side and clamps the vertical position', () => {
     expect(snapFloatingAshaPosition(20, 400, 390, bounds).x).toBe(bounds.minX);
     expect(snapFloatingAshaPosition(200, 400, 390, bounds).x).toBe(bounds.maxX);
