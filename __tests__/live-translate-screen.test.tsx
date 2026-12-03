@@ -1,5 +1,7 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Linking, Platform } from 'react-native';
 
+import { LIVE_MIC_PERMISSION_MESSAGE } from '../src/lib/live-permission';
 import type { LiveTranscriptRow } from '../src/lib/live-transcripts';
 
 type HookOptions = {
@@ -33,6 +35,7 @@ jest.mock('@/services/bolo-api', () => ({
   sendMobileChat: (...args: unknown[]) => mockSendMobileChat(...args),
 }));
 jest.mock('@/hooks/use-realtime-conversation', () => ({
+  isRealtimeCommandCanceledError: (cause: unknown) => cause instanceof Error && cause.name === 'RealtimeCommandCanceledError',
   useRealtimeConversation: (options: HookOptions) => {
     mockOptions = options;
     return { ...mockVoice, connect: jest.fn(), disconnect: mockDisconnect, finishTurn: mockFinishTurn, startTurn: mockStartTurn, isPlaying: false };
@@ -119,5 +122,54 @@ describe('Live Translate screen', () => {
     await act(async () => mockOptions.onTranscriptSnapshot?.([row('c', 'you', 'खाना तैयार है।'), row('d', 'asha', 'Food is ready.'), row('e', 'you', 'चाय पियोगे?'), row('f', 'asha', 'Will you have tea?')]));
     expect(screen.queryByText('Food is ready.')).toBeNull();
     expect(screen.getByText('Will you have tea?')).toBeTruthy();
+  });
+
+  it('surfaces real pause errors cleanly while ignoring benign command cancellations', async () => {
+    mockVoice = { status: 'recording', microphoneEnabled: true };
+    const sessionEnded = Object.assign(new Error('The live voice session ended.'), { name: 'RealtimeCommandCanceledError', reason: 'session_ended' });
+    mockFinishTurn
+      .mockRejectedValueOnce(sessionEnded)
+      .mockRejectedValueOnce(new Error('The live voice service did not confirm the microphone change. Reconnect to continue.'));
+    const screen = await render(<LiveTranslateScreen />);
+
+    await fireEvent.press(screen.getByTestId('translate-pause'));
+    expect(screen.queryByTestId('translate-error')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('translate-pause'));
+    await waitFor(() => expect(screen.getByTestId('translate-error')).toHaveTextContent('The live voice service did not confirm the microphone change. Reconnect to continue.'));
+  });
+
+  it('scrolls big text subtitles and clears Translating… once stopped', async () => {
+    mockVoice = { status: 'recording', microphoneEnabled: true };
+    const screen = await render(<LiveTranslateScreen />);
+    await act(async () => mockOptions.onTranscriptSnapshot?.([row('a', 'you', 'चाय बना दो ना')]));
+    await fireEvent.press(screen.getByTestId('translate-big-text-toggle'));
+
+    const bigText = screen.getByTestId('translate-big-text');
+    expect(bigText.type).toBe('RCTScrollView');
+    expect(typeof bigText.props.onContentSizeChange).toBe('function');
+    expect(screen.getByText('Translating…')).toBeTruthy();
+
+    mockVoice = { status: 'disconnected', microphoneEnabled: false };
+    await act(async () => { screen.rerender(<LiveTranslateScreen />); });
+    expect(screen.queryByText('Translating…')).toBeNull();
+    expect(screen.getByText('Not translated')).toBeTruthy();
+  });
+
+  it('offers Open Settings on native when microphone permission is denied', async () => {
+    const openSettings = jest.spyOn(Linking, 'openSettings').mockRejectedValueOnce(new Error('settings unavailable'));
+    mockStartTurn.mockRejectedValueOnce(new Error(LIVE_MIC_PERMISSION_MESSAGE));
+    const originalPlatform = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+    try {
+      const screen = await render(<LiveTranslateScreen />);
+      await fireEvent.press(screen.getByTestId('translate-start'));
+      await waitFor(() => expect(screen.getByTestId('translate-open-settings')).toBeTruthy());
+      await fireEvent.press(screen.getByTestId('translate-open-settings'));
+      expect(openSettings).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalPlatform });
+      openSettings.mockRestore();
+    }
   });
 });

@@ -31,10 +31,15 @@ export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function 
     },
   }), []);
   const composerScale = Math.min(fontScale, layout.composerFontScaleCap);
-  const composerLines = fontScale >= layout.accessibilityFontScale ? layout.composerLines : 1;
+  const accessibilityComposer = fontScale >= layout.accessibilityFontScale;
   const composerPad = spacing.lg + spacing.lg + layout.composerLineSlack;
-  const composerMinHeight = type.body.lineHeight * composerScale * composerLines + composerPad;
-  const composerMaxHeight = type.body.lineHeight * composerScale * layout.composerLines + composerPad;
+  // Match the 52pt mic and send circles at default font scale while growing smoothly
+  // for larger Dynamic Type and reserving three lines at accessibility sizes.
+  const singleLineMinHeight = Math.max(52, Math.ceil(type.body.lineHeight * composerScale) + spacing.md * 2 + 2);
+  const composerMinHeight = accessibilityComposer
+    ? type.body.lineHeight * composerScale * layout.composerLines + composerPad
+    : singleLineMinHeight;
+  const composerMaxHeight = Math.max(composerMinHeight, type.body.lineHeight * composerScale * layout.composerLines + composerPad);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);

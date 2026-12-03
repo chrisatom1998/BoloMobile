@@ -74,7 +74,8 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   modeToggle: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 3,
+    // Tight 2pt frame keeps the pill sleek around the 44pt touch-target buttons.
+    padding: 2,
     gap: 2,
     borderRadius: radius.pill,
     borderCurve: 'continuous',
@@ -83,9 +84,9 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
     borderWidth: 1,
   },
   modeToggleTab: {
-    minHeight: 36,
-    minWidth: 64,
-    paddingHorizontal: spacing.md,
+    minHeight: layout.touchTarget,
+    minWidth: 56,
+    paddingHorizontal: spacing.sm,
     borderRadius: radius.pill,
     borderCurve: 'continuous',
     alignItems: 'center',
@@ -97,7 +98,7 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   languageChip: {
     minWidth: layout.touchTarget,
     minHeight: layout.touchTarget,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: spacing.sm,
     borderRadius: radius.pill,
     borderCurve: 'continuous',
     backgroundColor: c.brandSoft,

@@ -567,4 +567,30 @@ describe('GPT-Live conversation lifecycle', () => {
       await unmount();
     });
   });
+
+  it('tags pending mute/unmute cancellations on disconnect and rapid toggle as RealtimeCommandCanceledError', async () => {
+    const onError = jest.fn();
+    const { result, unmount } = await mount({ onError });
+    await act(async () => { await result.current.connect(); });
+
+    let unmuteOutcome!: Promise<unknown>;
+    let muteOutcome!: Promise<unknown>;
+    await act(async () => {
+      unmuteOutcome = result.current.startTurn().catch((error: unknown) => error);
+      await flush();
+    });
+    await act(async () => {
+      muteOutcome = result.current.finishTurn().catch((error: unknown) => error);
+      await flush();
+    });
+    expect(await unmuteOutcome).toMatchObject({ name: 'RealtimeCommandCanceledError', reason: 'superseded' });
+
+    await act(async () => {
+      result.current.disconnect('user_ended');
+      await flush();
+    });
+    expect(await muteOutcome).toMatchObject({ name: 'RealtimeCommandCanceledError', reason: 'session_ended' });
+    expect(onError).not.toHaveBeenCalled();
+    await unmount();
+  });
 });

@@ -19,6 +19,22 @@ import type { AshaResponseLanguage } from '@/state/app-state-types';
 export type { LiveTranscriptRow } from '@/lib/live-transcripts';
 export type RealtimeVoiceStatus = 'disconnected' | 'connecting' | 'ready' | 'recording' | 'responding';
 export type RealtimeTranscriptUpdate = { speaker: 'you' | 'asha'; text: string };
+export type RealtimeCommandCancelReason = 'session_ended' | 'superseded';
+
+/** Benign rejection when a pending mic command is canceled by hangup or a newer toggle. */
+export class RealtimeCommandCanceledError extends Error {
+  readonly reason: RealtimeCommandCancelReason;
+
+  constructor(reason: RealtimeCommandCancelReason) {
+    super(reason === 'superseded' ? 'The microphone command was superseded.' : 'The live voice session ended.');
+    this.name = 'RealtimeCommandCanceledError';
+    this.reason = reason;
+  }
+}
+
+export function isRealtimeCommandCanceledError(cause: unknown): cause is RealtimeCommandCanceledError {
+  return cause instanceof RealtimeCommandCanceledError;
+}
 /** Startup-only session setup, read once when a live session connects. */
 export type LiveSessionSetup = {
   mode?: LiveCallMode;
@@ -118,7 +134,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     pendingCommandRef.current = null;
     if (pending) {
       clearTimeout(pending.timer);
-      pending.reject(new Error('The live voice session ended.'));
+      pending.reject(new RealtimeCommandCanceledError('session_ended'));
     }
     toolExecutorRef.current?.dispose();
     toolExecutorRef.current = null;
@@ -330,7 +346,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     if (previous) {
       clearTimeout(previous.timer);
       pendingCommandRef.current = null;
-      previous.reject(new Error('The microphone command was superseded.'));
+      previous.reject(new RealtimeCommandCanceledError('superseded'));
     }
     // Disable capture immediately, including while the server confirms a mute.
     // Enable only after Live accepts the matching unmute command.

@@ -1,9 +1,12 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { Platform, StyleSheet } from 'react-native';
 
 import { createAshaChatRecord, type AshaChatRecord } from '../src/lib/asha-chat-archive';
 import type { ChatMessage } from '../src/state/app-state-types';
+import { spacing } from '../src/theme';
 
 const mockRouter = { back: jest.fn(), dismissTo: jest.fn(), push: jest.fn() };
+let mockInsets = { top: 0, bottom: 0, left: 0, right: 0 };
 let mockParams: { chatId?: string } = {};
 let mockChats: AshaChatRecord[] = [];
 let mockChatHistory: ChatMessage[] = [];
@@ -22,6 +25,9 @@ jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
   useLocalSearchParams: () => mockParams,
   useRouter: () => mockRouter,
+}));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => mockInsets,
 }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('@/lib/app-alert', () => ({ showAppAlert: (...args: unknown[]) => mockShowAppAlert(...args) }));
@@ -68,6 +74,7 @@ function alertAction(text: string) {
 describe('Chat history screen', () => {
   beforeEach(() => {
     mockScript = 'latin';
+    mockInsets = { top: 0, bottom: 0, left: 0, right: 0 };
     jest.clearAllMocks();
     mockParams = {};
     mockChats = [voiceChat, typedChat];
@@ -201,11 +208,31 @@ describe('Chat history screen', () => {
       fireEvent.press(view.getByTestId('chat-history-continue'));
       for (let index = 0; index < 10; index += 1) await Promise.resolve();
     });
+    expect(mockAnnounceSwitch).toHaveBeenCalledTimes(1);
     expect(mockArchive).not.toHaveBeenCalled();
     expect(mockClearChatHistory).not.toHaveBeenCalled();
     expect(mockAppendChatMessages).not.toHaveBeenCalled();
     expect(mockRemove).toHaveBeenCalledWith(typedChat.id);
     expect(mockRouter.dismissTo).toHaveBeenCalledWith('/live');
+  });
+
+  it('guards Continue this chat against rapid double-taps before state commits', async () => {
+    let finishClear!: (ok: boolean) => void;
+    mockClearChatHistory.mockReturnValueOnce(new Promise<boolean>((resolve) => { finishClear = resolve; }));
+    mockParams = { chatId: typedChat.id };
+    mockChatHistory = currentChat;
+    const view = await render(<ChatHistoryScreen />);
+    const button = view.getByTestId('chat-history-continue');
+    await act(async () => {
+      fireEvent.press(button);
+      fireEvent.press(button);
+    });
+    expect(mockClearChatHistory).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finishClear(true);
+      for (let index = 0; index < 10; index += 1) await Promise.resolve();
+    });
+    expect(mockRouter.dismissTo).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -271,5 +298,21 @@ describe('Chat history screen', () => {
     expect(view.getByTestId('chat-history-missing')).toBeTruthy();
     await fireEvent.press(view.getByText('Back'));
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds bottom safe-area inset padding on Android across list and detail views', async () => {
+    const originalPlatform = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    mockInsets = { top: 0, bottom: 48, left: 0, right: 0 };
+    try {
+      const listView = await render(<ChatHistoryScreen />);
+      expect(StyleSheet.flatten(listView.getByTestId('chat-history-scroll').props.contentContainerStyle).paddingBottom).toBe(spacing.xxl + 48);
+
+      mockParams = { chatId: typedChat.id };
+      const detailView = await render(<ChatHistoryScreen />);
+      expect(StyleSheet.flatten(detailView.getByTestId('chat-history-scroll').props.contentContainerStyle).paddingBottom).toBe(spacing.xxl + 48);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalPlatform });
+    }
   });
 });

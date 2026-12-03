@@ -14,6 +14,7 @@ const mockClearChatHistory = jest.fn();
 const mockArchiveAshaChat = jest.fn(async (_messages: unknown) => true);
 const mockPreviousChat = [{ id: 'you-1763000000000', role: 'you', text: 'Earlier chat' }];
 let mockStatus: 'disconnected' | 'connecting' | 'ready' | 'recording' | 'responding' = 'disconnected';
+let mockAiConsent = true;
 let mockTranscriptSnapshot: ((rows: { id: string; speaker: 'you' | 'asha'; text: string }[]) => void) | undefined;
 let mockConnectionStart: ((signal: AbortSignal) => void | Promise<void>) | undefined;
 let mockSessionEvent: ((event: { type: 'starting' | 'ready' | 'ended'; reason?: string }) => void) | undefined;
@@ -84,7 +85,7 @@ jest.mock('@/state/app-state', () => ({
   useAppState: () => ({
     hydrated: true,
     clientId: 'client-12345678',
-    aiConsent: true,
+    aiConsent: mockAiConsent,
     learnerProfile: { responseLanguage: 'en' },
     replaceLiveChatSnapshot: mockReplaceLiveChatSnapshot,
     markLiveTurn: mockMarkLiveTurn,
@@ -113,6 +114,7 @@ function renderSession(children: ReactNode = <Probe />) {
 describe('Asha voice session above the navigator', () => {
   beforeEach(() => {
     mockStatus = 'disconnected';
+    mockAiConsent = true;
     mockDisconnect.mockClear();
     mockNavigate.mockClear();
     mockReplaceLiveChatSnapshot.mockClear();
@@ -223,6 +225,7 @@ describe('Asha voice session above the navigator', () => {
   });
 
   it('keeps a minimized session available and restores it from the bubble', async () => {
+    mockStatus = 'ready';
     const view = await renderSession();
     expect(view.getByTestId('available').props.children).toBe('yes');
     expect(view.queryByTestId('bubble-status')).toBeNull();
@@ -232,7 +235,7 @@ describe('Asha voice session above the navigator', () => {
     });
     expect(isFloatingAshaMinimized()).toBe(true);
     expect(view.getByTestId('minimized').props.children).toBe('yes');
-    expect(view.getByTestId('bubble-status').props.children).toBe('disconnected');
+    expect(view.getByTestId('bubble-status').props.children).toBe('ready');
 
     await act(async () => {
       fireEvent.press(view.getByTestId('bubble-expand'));
@@ -243,7 +246,48 @@ describe('Asha voice session above the navigator', () => {
     expect(view.queryByTestId('bubble-status')).toBeNull();
   });
 
+  it('ignores minimize when disconnected or without AI consent and clears minimized on disconnect', async () => {
+    mockStatus = 'disconnected';
+    const view = await renderSession();
+    await act(async () => {
+      fireEvent.press(view.getByTestId('minimize'));
+    });
+    expect(isFloatingAshaMinimized()).toBe(false);
+    expect(view.getByTestId('minimized').props.children).toBe('no');
+    expect(view.queryByTestId('bubble-status')).toBeNull();
+
+    mockStatus = 'ready';
+    mockAiConsent = false;
+    await act(async () => {
+      view.rerender(<AshaVoiceSessionProvider><Probe /></AshaVoiceSessionProvider>);
+    });
+    await act(async () => {
+      fireEvent.press(view.getByTestId('minimize'));
+    });
+    expect(isFloatingAshaMinimized()).toBe(false);
+    expect(view.getByTestId('minimized').props.children).toBe('no');
+
+    mockAiConsent = true;
+    await act(async () => {
+      view.rerender(<AshaVoiceSessionProvider><Probe /></AshaVoiceSessionProvider>);
+    });
+    await act(async () => {
+      fireEvent.press(view.getByTestId('minimize'));
+    });
+    expect(isFloatingAshaMinimized()).toBe(true);
+    expect(view.getByTestId('minimized').props.children).toBe('yes');
+
+    mockStatus = 'disconnected';
+    await act(async () => {
+      view.rerender(<AshaVoiceSessionProvider><Probe /></AshaVoiceSessionProvider>);
+    });
+    expect(isFloatingAshaMinimized()).toBe(false);
+    expect(view.getByTestId('minimized').props.children).toBe('no');
+    expect(view.queryByTestId('bubble-status')).toBeNull();
+  });
+
   it('ends the shared session from the bubble', async () => {
+    mockStatus = 'ready';
     const view = await renderSession();
     await act(async () => {
       fireEvent.press(view.getByTestId('minimize'));

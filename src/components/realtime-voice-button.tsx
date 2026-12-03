@@ -15,7 +15,7 @@ import Animated, {
 import type { EffectiveMotion } from '@/hooks/use-motion-preference';
 import type { AshaSessionEndReason, AshaSessionEvent } from '@/lib/asha-session-log';
 import { boloApiErrorKind, type BoloApiErrorKind } from '@/services/bolo-api';
-import { useRealtimeConversation, type LiveSessionSetup, type LiveTranscriptRow, type RealtimeTranscriptUpdate, type RealtimeVoiceStatus } from '@/hooks/use-realtime-conversation';
+import { isRealtimeCommandCanceledError, useRealtimeConversation, type LiveSessionSetup, type LiveTranscriptRow, type RealtimeTranscriptUpdate, type RealtimeVoiceStatus } from '@/hooks/use-realtime-conversation';
 import { hapticSelect, hapticStartRecording, hapticTap } from '@/lib/haptics';
 import { ensureLiveMicrophone, type LiveMicrophonePhase } from '@/lib/live-microphone';
 import { layout, makeStyles, radius, spacing, useTheme } from '@/theme';
@@ -187,6 +187,11 @@ function errorDetails(cause: unknown): RealtimeErrorDetails {
   return kind ? { kind } : {};
 }
 
+function isCanceledCommand(cause: unknown): boolean {
+  if (typeof isRealtimeCommandCanceledError === 'function') return isRealtimeCommandCanceledError(cause);
+  return cause instanceof Error && cause.name === 'RealtimeCommandCanceledError';
+}
+
 function OwnedRealtimeVoiceButton(props: Props) {
   const { clientId, enabled = true, history, liveSession, onConnectionStart, onError, onSessionEvent, onTranscriptChange, onTranscriptSnapshot, responseLanguage = 'en' } = props;
   const voice = useRealtimeConversation({ clientId, enabled, history, liveSession, onConnectionStart, onError, onSessionEvent, onTranscriptChange, onTranscriptSnapshot, responseLanguage });
@@ -264,7 +269,10 @@ function RealtimeVoiceButtonView({ active = true, children, compact = false, dis
     if (blocked) return;
     if (voice.microphoneEnabled) {
       hapticTap();
-      void Promise.resolve().then(voice.finishTurn).catch((cause: unknown) => onError(cause instanceof Error ? cause.message : 'Live voice practice failed.', errorDetails(cause)));
+      void Promise.resolve().then(voice.finishTurn).catch((cause: unknown) => {
+        if (isCanceledCommand(cause)) return;
+        onError(cause instanceof Error ? cause.message : 'Live voice practice failed.', errorDetails(cause));
+      });
       return;
     }
     // Starting WebRTC reconfigures the native audio session. Keep the initial
@@ -295,7 +303,10 @@ function RealtimeVoiceButtonView({ active = true, children, compact = false, dis
         }
       }
       await voice.startTurn();
-    })().catch((cause: unknown) => onError(cause instanceof Error ? cause.message : 'Live voice practice failed.', errorDetails(cause)));
+    })().catch((cause: unknown) => {
+      if (isCanceledCommand(cause)) return;
+      onError(cause instanceof Error ? cause.message : 'Live voice practice failed.', errorDetails(cause));
+    });
   }, [blocked, onError, voice]);
 
   useEffect(() => {

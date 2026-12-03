@@ -6,6 +6,25 @@ import type { RealtimePeerOptions, RealtimePeerSession } from '@/lib/realtime-pe
 const DISCONNECTED_WATCHDOG_MS = 10_000;
 // Allow the 10s ICE gather and 30s backend request budgets, plus peer setup.
 const NEGOTIATION_TIMEOUT_MS = 45_000;
+export const WEB_LIVE_VOICE_UNSUPPORTED_MESSAGE = 'Live voice isn’t supported in this browser. Try a current browser over HTTPS or use the Bolo mobile app.';
+
+function mapWebMediaError(cause: unknown): Error {
+  const name = cause instanceof Error ? cause.name : '';
+  const message = cause instanceof Error ? cause.message.trim() : typeof cause === 'string' ? cause.trim() : '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return new Error('Microphone access is required for live voice practice.');
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return new Error('No microphone is available for live voice practice.');
+  }
+  if (name === 'NotReadableError' || name === 'AbortError') {
+    return new Error('Your microphone is busy or unavailable right now. Close other apps using it and try again.');
+  }
+  if (name === 'NotSupportedError' || name === 'SecurityError' || /^not supported\.?$/i.test(message) || /not supported/i.test(message)) {
+    return new Error(WEB_LIVE_VOICE_UNSUPPORTED_MESSAGE);
+  }
+  return cause instanceof Error ? cause : new Error(message || 'Live voice could not start in this browser.');
+}
 
 export async function createRealtimePeerSession({
   exchangeSdp,
@@ -17,11 +36,11 @@ export async function createRealtimePeerSession({
   signal,
 }: RealtimePeerOptions): Promise<RealtimePeerSession> {
   if (signal?.aborted) throw new Error('The live voice connection was canceled.');
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    throw new Error(WEB_LIVE_VOICE_UNSUPPORTED_MESSAGE);
+  }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false }).catch((cause: unknown) => {
-    const name = cause instanceof Error ? cause.name : '';
-    if (name === 'NotAllowedError') throw new Error('Microphone access is required for live voice practice.');
-    if (name === 'NotFoundError') throw new Error('No microphone is available for live voice practice.');
-    throw cause;
+    throw mapWebMediaError(cause);
   });
   if (signal?.aborted) {
     stream.getTracks().forEach((track) => track.stop());
@@ -31,6 +50,10 @@ export async function createRealtimePeerSession({
   if (!microphone) {
     stream.getTracks().forEach((track) => track.stop());
     throw new Error('No microphone is available for live voice practice.');
+  }
+  if (typeof RTCPeerConnection !== 'function') {
+    stream.getTracks().forEach((track) => track.stop());
+    throw new Error(WEB_LIVE_VOICE_UNSUPPORTED_MESSAGE);
   }
 
   microphone.enabled = false;
@@ -45,7 +68,7 @@ export async function createRealtimePeerSession({
     stream.getTracks().forEach((track) => track.stop());
     // A native constructor or addTrack can fail before negotiation begins.
     peer?.close();
-    throw cause;
+    throw mapWebMediaError(cause);
   }
   const audio = new Audio();
   audio.autoplay = true;

@@ -50,6 +50,7 @@ export function LiveComposerDock({
   setChipClipWidth,
   setChipWidths,
   setError,
+  setHideSuggestionsChipWidth,
   setMicrophonePhase,
   setSuggestionsOpen,
   styles,
@@ -205,7 +206,13 @@ export function LiveComposerDock({
               testID="live-example-chips"
             >
               {collapseSuggestions ? (
-                <View style={styles.exampleSpacer}>
+                <View
+                  onLayout={(event) => {
+                    const width = event.nativeEvent.layout.width;
+                    setHideSuggestionsChipWidth((current) => (current === width ? current : width));
+                  }}
+                  style={styles.exampleSpacer}
+                >
                   <Pressable
                     accessibilityLabel="Hide suggestions"
                     accessibilityRole="button"

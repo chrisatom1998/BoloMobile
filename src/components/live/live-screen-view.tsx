@@ -193,7 +193,9 @@ export function LiveScreenView(props: LiveScreenViewProps) {
           visible={wordSheetVisible && !!wordDefinitionPhrase}
         />
       ) : null}
-      {floatingAsha.minimized ? <AshaMinimizedCover onExpand={floatingAsha.expand} statusLabel={aiConsent ? statusKicker : 'LIVE VOICE'} /> : null}
+      {floatingAsha.minimized && aiConsent && realtimeStatus !== 'disconnected'
+        ? <AshaMinimizedCover onExpand={floatingAsha.expand} statusLabel={statusKicker} />
+        : null}
       {props.children}
     </KeyboardAvoidingView>
   );

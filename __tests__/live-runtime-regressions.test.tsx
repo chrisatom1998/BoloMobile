@@ -1042,7 +1042,7 @@ describe('immersive live conversation design', () => {
     }
   });
 
-  it('does not auto-scroll when the voice header grows during a live session', async () => {
+  it('auto-scrolls growing live captions in Chat mode when near bottom and respects scroll-up', async () => {
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
     const view = await renderChat();
     const scrollList = (offsetY: number) => {
@@ -1057,8 +1057,6 @@ describe('immersive live conversation design', () => {
     try {
       await fireVoiceMock(view, 'Create Asha reply');
       // The tail follow retries once on the next frame (16ms, then two frames).
-      // A 20ms wait can clear the spy before that second call, which then looks
-      // like the header growth scrolled.
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 80));
       });
@@ -1066,13 +1064,21 @@ describe('immersive live conversation design', () => {
       expect(scrollToEnd).toHaveBeenNthCalledWith(2, { animated: false });
       scrollToEnd.mockClear();
 
+      // Near the bottom during an active voice call: growing live captions follow the tail.
       await fireVoiceMock(view, 'Mock realtime ready');
+      await act(async () => {
+        view.getByTestId('live-chat-list').props.onContentSizeChange();
+      });
+      expect(scrollToEnd).toHaveBeenCalledWith({ animated: false });
+      scrollToEnd.mockClear();
+
+      // Once the reader scrolls up during a live call, live caption growth stays put.
+      await act(async () => { scrollList(0); });
       await act(async () => {
         view.getByTestId('live-chat-list').props.onContentSizeChange();
       });
       expect(scrollToEnd).not.toHaveBeenCalled();
 
-      await act(async () => { scrollList(0); });
       await fireVoiceMock(view, 'Mock realtime disconnected');
       scrollToEnd.mockClear();
       await act(async () => {
@@ -3202,5 +3208,152 @@ describe('live screen platform layout, chat mic guidance, and live call bar', ()
 
     await view.unmount();
     await flushMicrotasks();
+  });
+
+  it('uses >=44pt button targets for Voice and Chat mode pills and wraps narrow active-call headers', async () => {
+    const originalWindow = Dimensions.get('window');
+    const originalScreen = Dimensions.get('screen');
+    const narrowPhone = { fontScale: 1, height: 812, scale: 3, width: 375 };
+    mockFloatingAvailable = true;
+    mockFloatingVoice = {
+      disconnect: jest.fn(),
+      finishTurn: jest.fn(),
+      microphoneEnabled: false,
+      startTurn: jest.fn(),
+      status: 'disconnected',
+    };
+    await act(async () => {
+      Dimensions.set({ screen: narrowPhone, window: narrowPhone });
+      await Promise.resolve();
+    });
+    const view = await render(<LiveScreen />);
+    try {
+      const voiceMode = view.getByTestId('asha-mode-voice');
+      const chatMode = view.getByTestId('asha-mode-chat');
+      expect(voiceMode.props.accessibilityRole).toBe('button');
+      expect(chatMode.props.accessibilityRole).toBe('button');
+      expect(voiceMode.props.accessibilityState).toEqual({ selected: true });
+      expect(chatMode.props.accessibilityState).toEqual({ selected: false });
+      expect(StyleSheet.flatten(voiceMode.props.style).minHeight).toBeGreaterThanOrEqual(44);
+      expect(StyleSheet.flatten(chatMode.props.style).minHeight).toBeGreaterThanOrEqual(44);
+
+      // Disconnected at 375pt: minimize button is absent and header does not wrap.
+      expect(view.queryByTestId('asha-minimize')).toBeNull();
+      expect(StyleSheet.flatten(view.getByTestId('asha-header-topbar').props.style).flexWrap).toBeUndefined();
+
+      // Active call at 375pt: minimize button appears and header enables wrapping so Settings never clips.
+      await fireEvent.press(view.getByLabelText('Mock realtime recording'));
+      expect(view.getByTestId('asha-minimize')).toBeTruthy();
+      expect(StyleSheet.flatten(view.getByTestId('asha-header-topbar').props.style).flexWrap).toBe('wrap');
+    } finally {
+      mockFloatingAvailable = false;
+      mockFloatingVoice = null;
+      await view.unmount();
+      await flushMicrotasks();
+      await act(async () => {
+        Dimensions.set({ screen: originalScreen, window: originalWindow });
+        await Promise.resolve();
+      });
+    }
+  });
+
+  it('scrolls to the latest message when switching Voice to Chat or tapping Open transcript', async () => {
+    const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
+    const view = await render(<LiveScreen />);
+    try {
+      await fireEvent.press(view.getByLabelText('Create Asha reply'));
+      scrollToEnd.mockClear();
+
+      await fireEvent.press(view.getByTestId('asha-open-chat'));
+      await flushScrollFrames();
+      expect(scrollToEnd).toHaveBeenCalledWith({ animated: true });
+
+      scrollToEnd.mockClear();
+      await fireEvent.press(view.getByTestId('asha-mode-voice'));
+      await fireEvent.press(view.getByTestId('asha-mode-chat'));
+      await flushScrollFrames();
+      expect(scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    } finally {
+      scrollToEnd.mockRestore();
+      await view.unmount();
+      await flushMicrotasks();
+    }
+  });
+
+  it('saves a typed reply without speaking it aloud if the user switched away from Asha first', async () => {
+    const request = deferred<{ transcript: string; reply: string; language: 'en' }>();
+    boloApi.sendMobileChat.mockReturnValueOnce(request.promise);
+    const view = await renderChat();
+    try {
+      await fireEvent.changeText(view.getByLabelText('Message Asha'), 'How do I say water?');
+      await fireEvent.press(view.getByLabelText('Send message'));
+      await act(async () => { mockBlurScreen(); });
+
+      await act(async () => {
+        request.resolve({ transcript: '', reply: 'Say paani.', language: 'en' });
+        for (let index = 0; index < 12; index += 1) await Promise.resolve();
+      });
+
+      expect(view.getByLabelText('Asha: Say paani.')).toBeTruthy();
+      expect(speech.speakText).not.toHaveBeenCalled();
+    } finally {
+      await view.unmount();
+      await flushMicrotasks();
+    }
+  });
+
+  it('clears voice-specific errors when switching from Voice mode to Chat mode', async () => {
+    const view = await render(<LiveScreen />);
+    try {
+      await fireEvent.press(view.getByLabelText('Mock realtime error'));
+      expect(view.getByText('I didn’t receive enough audio.')).toBeTruthy();
+
+      await fireEvent.press(view.getByTestId('asha-mode-chat'));
+      expect(view.queryByText('I didn’t receive enough audio.')).toBeNull();
+    } finally {
+      await view.unmount();
+      await flushMicrotasks();
+    }
+  });
+
+  it('clears stale interrupted banners, errors, and live captions when reopening a past chat', async () => {
+    const view = await render(<LiveScreen />);
+    try {
+      await fireEvent.press(view.getByLabelText('Create Asha reply'));
+      await fireEvent.press(view.getByLabelText('Mock realtime error'));
+      await fireEvent.press(view.getByLabelText('Mock session interrupted'));
+      expect(view.getByTestId('live-interrupted-banner')).toBeTruthy();
+      expect(view.getByText('I didn’t receive enough audio.')).toBeTruthy();
+
+      await act(async () => {
+        mockChatSwitchListeners.forEach((listener) => listener());
+      });
+      expect(view.getByTestId('live-chat-list')).toBeTruthy();
+      expect(view.queryByTestId('live-interrupted-banner')).toBeNull();
+      expect(view.queryByText('I didn’t receive enough audio.')).toBeNull();
+    } finally {
+      await view.unmount();
+      await flushMicrotasks();
+    }
+  });
+
+  it('includes the Hide suggestions chip width when computing expanded chip viewport width', async () => {
+    const view = await renderChat();
+    try {
+      await fireVoiceMock(view, 'Create Asha reply');
+      await fireEvent.press(view.getByTestId('asha-suggestions'));
+
+      const hideButton = view.getByTestId('asha-suggestions-hide');
+      const hideWrapper = hideButton.parent;
+      expect(typeof hideWrapper?.props.onLayout).toBe('function');
+      await act(async () => {
+        hideWrapper?.props.onLayout({ nativeEvent: { layout: { width: 58 } } });
+      });
+      // Combined chip widths include Hide (58) + 4 chips so trailing chips fit cleanly.
+      expect(visibleChipRowWidth([58, 90, 100, 80, 120], 480, layout.chipPeek, spacing.sm)).toBe(480);
+    } finally {
+      await view.unmount();
+      await flushMicrotasks();
+    }
   });
 });

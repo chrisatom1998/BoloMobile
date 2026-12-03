@@ -3,23 +3,29 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { setStatusBarStyle } from 'expo-status-bar';
 import { ChevronLeft, Cloud, EyeOff, MessageCircle, Mic, Pause, Play, Square, Trash2, Type as TypeIcon, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ActivityIndicator, Linking, Platform, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AiConsentGate } from '@/components/ai-consent-gate';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
-import { useRealtimeConversation, type LiveTranscriptRow } from '@/hooks/use-realtime-conversation';
+import { isRealtimeCommandCanceledError, useRealtimeConversation, type LiveTranscriptRow } from '@/hooks/use-realtime-conversation';
+import { LIVE_MIC_PERMISSION_MESSAGE } from '@/lib/live-permission';
 import { buildReplyContext, formatListeningTime, pairTranslationLines, REPLY_HELP_QUESTION, type TranslationLine } from '@/lib/live-translate';
 import { endRealtimeVoiceSession } from '@/lib/voice';
 import { LIVE_TRANSLATE_MODE, liveVoiceConfigError, sendMobileChat } from '@/services/bolo-api';
 import { useAppState } from '@/state/app-state';
 import type { StructuredPhrase } from '@/state/app-state-types';
-import { buttons, hindiType, makeStyles, maxContentWidth, radius, spacing, type, useTheme } from '@/theme';
+import { buttons, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type, useTheme } from '@/theme';
 
 const KEEP_AWAKE_TAG = 'bolo-live-translate';
 /** How close to the bottom still counts as "following" the newest line. */
 const FOLLOW_SLACK = 96;
 const liveTranslateSession = () => ({ mode: LIVE_TRANSLATE_MODE });
+
+function isCanceledCommand(cause: unknown): boolean {
+  if (typeof isRealtimeCommandCanceledError === 'function') return isRealtimeCommandCanceledError(cause);
+  return cause instanceof Error && cause.name === 'RealtimeCommandCanceledError';
+}
 
 export const LIVE_TRANSLATE_NOTES = [
   { icon: Mic, text: 'Your microphone stays on until you tap Stop. Leaving Bolo or locking the phone also stops it.' },
@@ -52,7 +58,9 @@ export default function LiveTranslateScreen() {
   /** Ids of transcript rows removed by Clear while the session kept listening. */
   const clearedRef = useRef(new Set<string>());
   const scrollRef = useRef<ScrollView>(null);
+  const bigTextScrollRef = useRef<ScrollView>(null);
   const followingRef = useRef(true);
+  const bigTextFollowingRef = useRef(true);
   const replyRequestsRef = useRef(new Map<string, AbortController>());
 
   const current = useMemo(() => pairTranslationLines(rows), [rows]);
@@ -119,19 +127,28 @@ export default function LiveTranslateScreen() {
   const start = useCallback(() => {
     setError(null);
     followingRef.current = true;
+    bigTextFollowingRef.current = true;
     // A call with Asha owns the microphone. End it before this session listens.
     endRealtimeVoiceSession();
     startTurn().catch((cause: unknown) => {
+      if (isCanceledCommand(cause)) return;
       setError(cause instanceof Error && cause.message ? cause.message : 'Live Translate could not start. Please try again.');
     });
   }, [startTurn]);
   const resume = useCallback(() => {
     setError(null);
     startTurn().catch((cause: unknown) => {
+      if (isCanceledCommand(cause)) return;
       setError(cause instanceof Error && cause.message ? cause.message : 'Live Translate could not resume. Stop and start again.');
     });
   }, [startTurn]);
-  const pause = useCallback(() => { finishTurn().catch(() => undefined); }, [finishTurn]);
+  const pause = useCallback(() => {
+    setError(null);
+    finishTurn().catch((cause: unknown) => {
+      if (isCanceledCommand(cause)) return;
+      setError(cause instanceof Error && cause.message ? cause.message : 'Live Translate could not pause. Please try again.');
+    });
+  }, [finishTurn]);
   const stop = useCallback(() => disconnect('user_ended'), [disconnect]);
 
   const clear = useCallback(() => {
@@ -166,6 +183,13 @@ export default function LiveTranslateScreen() {
   }, []);
   const followNewest = useCallback(() => {
     if (followingRef.current) scrollRef.current?.scrollToEnd({ animated: true });
+  }, []);
+  const onBigTextScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    bigTextFollowingRef.current = contentSize.height - contentOffset.y - layoutMeasurement.height < FOLLOW_SLACK;
+  }, []);
+  const followBigText = useCallback(() => {
+    if (bigTextFollowingRef.current) bigTextScrollRef.current?.scrollToEnd({ animated: true });
   }, []);
 
   const statusLabel = connecting ? 'Connecting' : listening
@@ -241,19 +265,29 @@ export default function LiveTranslateScreen() {
   const translated = lines.filter((line) => line.english);
   const newest = lines[lines.length - 1];
   const subtitles = (
-    <View style={styles.subtitles} testID="translate-big-text">
+    <ScrollView
+      contentContainerStyle={styles.subtitles}
+      onContentSizeChange={followBigText}
+      onScroll={onBigTextScroll}
+      ref={bigTextScrollRef}
+      scrollEventThrottle={64}
+      style={styles.fill}
+      testID="translate-big-text"
+    >
       {translated.filter((line) => line.id !== newest?.id).slice(-2).map((line) => (
         <Text key={line.id} numberOfLines={3} style={styles.subtitleOld}>{line.english}</Text>
       ))}
       {newest ? (
         <>
-          <Text accessibilityLiveRegion="polite" style={styles.subtitleNew}>{newest.english || 'Translating…'}</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.subtitleNew}>
+            {newest.english || (connected ? 'Translating…' : 'Not translated')}
+          </Text>
           {newest.hindi ? <Text style={styles.subtitleHindi}>{newest.hindi}</Text> : null}
         </>
       ) : (
         <Text style={styles.waiting}>{listening ? 'Listening for Hindi…' : connecting ? 'Connecting…' : 'Nothing translated yet.'}</Text>
       )}
-    </View>
+    </ScrollView>
   );
 
   return (
@@ -291,7 +325,23 @@ export default function LiveTranslateScreen() {
         </View>
       ) : null}
 
-      {error ? <View style={styles.errorCard}><Text accessibilityRole="alert" style={styles.errorCardText} testID="translate-error">{error}</Text></View> : null}
+      {error ? (
+        <View style={styles.errorCard}>
+          <Text accessibilityRole="alert" style={styles.errorCardText} testID="translate-error">{error}</Text>
+          {error === LIVE_MIC_PERMISSION_MESSAGE && Platform.OS !== 'web' ? (
+            <Pressable
+              accessibilityLabel="Open Settings to allow microphone access"
+              accessibilityRole="link"
+              hitSlop={8}
+              onPress={() => void Linking.openSettings().catch(() => {})}
+              style={styles.errorAction}
+              testID="translate-open-settings"
+            >
+              <Text style={styles.errorActionText}>Open Settings</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
 
       {showIntro ? (
         <ScrollView contentContainerStyle={styles.intro} style={styles.fill}>
@@ -355,8 +405,10 @@ const useStyles = makeStyles((c) => ({
   clearButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm },
   clearText: { ...type.caption, fontWeight: '600', color: c.gold },
   error: { ...type.caption, color: c.dangerSoft, paddingHorizontal: spacing.gutter, paddingVertical: spacing.sm },
-  errorCard: { marginHorizontal: spacing.gutter, marginVertical: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.dangerSoft, borderWidth: 1, borderColor: c.dangerLine },
+  errorCard: { marginHorizontal: spacing.gutter, marginVertical: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.dangerSoft, borderWidth: 1, borderColor: c.dangerLine },
   errorCardText: { ...type.body, color: c.danger },
+  errorAction: { alignSelf: 'flex-start', minHeight: layout.touchTarget, justifyContent: 'center' },
+  errorActionText: { ...type.label, color: c.brandText, textDecorationLine: 'underline', fontWeight: '700' },
   feed: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', gap: spacing.md, paddingHorizontal: spacing.gutter, paddingTop: spacing.sm, paddingBottom: spacing.xl },
   card: { backgroundColor: c.paper, borderRadius: radius.lg, borderCurve: 'continuous', paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs, borderWidth: 2, borderColor: c.paper },
   cardPending: { borderColor: c.gold, borderStyle: 'dashed' },
@@ -376,7 +428,7 @@ const useStyles = makeStyles((c) => ({
   replyMeta: { ...type.caption, color: c.muted },
   replyText: { ...type.body, color: c.ink },
   waiting: { ...type.body, color: c.heroSubtle, textAlign: 'center', paddingVertical: spacing.xxl },
-  subtitles: { flex: 1, justifyContent: 'flex-end', gap: spacing.lg, paddingHorizontal: spacing.xl, paddingBottom: spacing.xl },
+  subtitles: { flexGrow: 1, width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', justifyContent: 'flex-end', gap: spacing.lg, paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xl },
   subtitleOld: { ...type.headline, fontWeight: '400', color: c.heroSubtle, opacity: 0.6 },
   subtitleNew: { ...type.display, color: c.white },
   subtitleHindi: { ...hindiType(20), color: c.gold },
