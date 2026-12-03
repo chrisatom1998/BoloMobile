@@ -88,8 +88,10 @@ export function PronunciationRecorder({ compact = false, lessonTitle, onActivity
           variant={compact ? 'secondary' : 'primary'}
           onActivityChange={onActivityChange}
           onRecordingReady={async ({ audioBase64, mimeType }) => {
+            requestRef.current?.abort();
             const controller = new AbortController();
             requestRef.current = controller;
+            let speechStarted = false;
             try {
               const result = await checkPronunciation({ audioBase64, clientId, mimeType, target, lessonTitle }, controller.signal);
               if (!mountedRef.current || controller.signal.aborted) return;
@@ -103,10 +105,17 @@ export function PronunciationRecorder({ compact = false, lessonTitle, onActivity
               // Android reads the feedback via its live region; iOS needs an explicit announcement.
               if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(result.feedback);
               // Feedback is ready as soon as the card appears. Playback should
-              // not keep the recorder labelled "Asha is thinking…".
-              void speakText(result.feedback, controller.signal).catch(() => undefined);
+              // not keep the recorder labelled "Asha is thinking…", but the
+              // AbortController stays live until playback settles so unmount cancels it.
+              const speech = speakText(result.feedback, controller.signal);
+              speechStarted = true;
+              void speech
+                .catch(() => undefined)
+                .finally(() => {
+                  if (requestRef.current === controller) requestRef.current = null;
+                });
             } finally {
-              if (requestRef.current === controller) requestRef.current = null;
+              if (!speechStarted && requestRef.current === controller) requestRef.current = null;
             }
           }}
         />

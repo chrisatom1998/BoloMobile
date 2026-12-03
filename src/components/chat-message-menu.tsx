@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { Modal, Platform, Text, View } from 'react-native';
+import { Modal, Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useSheetDismiss } from '@/components/sheet-exit';
@@ -48,7 +48,13 @@ export function ChatMessageMenu({
 }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const pendingActionRef = useRef<(() => void) | null>(null);
+  // Keep at least 15% of the viewport (and the top safe area) visible above the
+  // sheet so long candidate lists or large accessibility text scroll instead of clipping.
+  const sheetMaxHeight = windowHeight > 0
+    ? Math.min(Math.round(windowHeight * 0.85), Math.max(0, windowHeight - insets.top - spacing.lg))
+    : undefined;
 
   useEffect(() => {
     if (visible) pendingActionRef.current = null;
@@ -82,31 +88,46 @@ export function ChatMessageMenu({
       <View accessibilityViewIsModal style={styles.backdrop} testID={testID}>
         <Pressable accessibilityLabel="Close menu" accessibilityRole="button" onPress={dismissWithoutAction} style={styles.scrim} />
         <View
-          style={[styles.sheet, { paddingBottom: Math.max(spacing.md, insets.bottom + spacing.sm) }, Platform.OS === 'web' && styles.sheetWeb]}
+          style={[
+            styles.sheet,
+            sheetMaxHeight !== undefined && { maxHeight: sheetMaxHeight },
+            { paddingBottom: Math.max(spacing.md, insets.bottom + spacing.sm) },
+            Platform.OS === 'web' && styles.sheetWeb,
+          ]}
+          testID={`${testID}-sheet`}
         >
           <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>{title}</Text>
-          {items.map((item) => (
-            <Pressable
-              accessibilityHint={item.accessibilityHint}
-              accessibilityLabel={item.accessibilityLabel ?? item.label}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: Boolean(item.disabled) }}
-              disabled={item.disabled}
-              key={item.key}
-              onPress={() => {
-                if (item.disabled || !visible || pendingActionRef.current) return;
-                pendingActionRef.current = item.onPress;
-                onClose();
-              }}
-              style={[styles.item, item.disabled && styles.itemDisabled]}
-              testID={`${testID}-${item.key}`}
-            >
-              <Text style={[styles.itemLabel, item.destructive && styles.itemDestructive]}>{item.label}</Text>
-              {item.detail ? (
-                <Text accessibilityLanguage={item.detailLanguage} numberOfLines={2} style={styles.itemDetail}>{item.detail}</Text>
-              ) : null}
-            </Pressable>
-          ))}
+          <ScrollView
+            alwaysBounceVertical={false}
+            bounces={false}
+            contentContainerStyle={styles.listContent}
+            keyboardShouldPersistTaps="handled"
+            style={styles.list}
+            testID={`${testID}-scroll`}
+          >
+            {items.map((item) => (
+              <Pressable
+                accessibilityHint={item.accessibilityHint}
+                accessibilityLabel={item.accessibilityLabel ?? item.label}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: Boolean(item.disabled) }}
+                disabled={item.disabled}
+                key={item.key}
+                onPress={() => {
+                  if (item.disabled || !visible || pendingActionRef.current) return;
+                  pendingActionRef.current = item.onPress;
+                  onClose();
+                }}
+                style={[styles.item, item.disabled && styles.itemDisabled]}
+                testID={`${testID}-${item.key}`}
+              >
+                <Text style={[styles.itemLabel, item.destructive && styles.itemDestructive]}>{item.label}</Text>
+                {item.detail ? (
+                  <Text accessibilityLanguage={item.detailLanguage} numberOfLines={2} style={styles.itemDetail}>{item.detail}</Text>
+                ) : null}
+              </Pressable>
+            ))}
+          </ScrollView>
           <Pressable accessibilityRole="button" onPress={dismissWithoutAction} style={[styles.item, styles.cancel]} testID={`${testID}-cancel`}>
             <Text style={styles.cancelLabel}>Cancel</Text>
           </Pressable>
@@ -124,12 +145,16 @@ const useStyles = makeStyles((c) => ({
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     borderCurve: 'continuous',
+    /** Cap the sheet at 85% height as a fallback before window dimensions apply so tall lists scroll. */
+    maxHeight: '85%',
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.lg,
     gap: spacing.xs,
   },
   sheetWeb: { alignSelf: 'center', width: '100%', maxWidth: 480 },
-  title: { ...type.caption, color: c.muted, marginBottom: spacing.sm, fontWeight: '700' },
+  title: { ...type.caption, color: c.muted, marginBottom: spacing.sm, fontWeight: '700', flexShrink: 0 },
+  list: { flexGrow: 0, flexShrink: 1 },
+  listContent: { gap: spacing.xs },
   item: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.background, gap: 2 },
   itemDisabled: { opacity: 0.45 },
   itemLabel: { ...type.label, color: c.ink },

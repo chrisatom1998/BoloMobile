@@ -34,12 +34,7 @@ function nearbyScriptLanguage(languages: readonly ('en' | 'hi' | undefined)[], s
   return undefined;
 }
 
-/**
- * Keeps an English coaching explanation in its normal voice while sending each
- * embedded Hindi phrase to the Hindi voice path. Latin identifiers inside a
- * Hindi phrase (for example, "12A") stay with the surrounding Hindi words.
- */
-export function splitSpeechByLanguage(text: string, requestedLanguage?: AshaResponseLanguage): SpeechChunk[] {
+function splitNonLessonSpeechByLanguage(text: string, requestedLanguage?: AshaResponseLanguage): SpeechChunk[] {
   const tokens = text.match(SPEECH_TOKENS) ?? [];
   const defaultLanguage = requestedLanguage === 'hi' ? 'hi' : 'en';
   const languages = tokens.map(tokenLanguage);
@@ -79,6 +74,17 @@ export function splitSpeechByLanguage(text: string, requestedLanguage?: AshaResp
     if (!spokenText) return [];
     return [{ text: spokenText, language: DEVANAGARI.test(spokenText) || segment.language === 'hi' ? 'hi' : undefined }];
   }));
+}
+
+/**
+ * Keeps an English coaching explanation in its normal voice while sending each
+ * embedded Hindi phrase to the Hindi voice path. Latin identifiers inside a
+ * Hindi phrase (for example, "12A") stay with the surrounding Hindi words.
+ */
+export function splitSpeechByLanguage(text: string, requestedLanguage?: AshaResponseLanguage): SpeechChunk[] {
+  const lessonText = canonicalLessonAudioText(text);
+  if (lessonText) return [{ text: lessonText, language: 'hi' }];
+  return splitNonLessonSpeechByLanguage(text, requestedLanguage);
 }
 
 function audioCacheKey(text: string, language?: AshaResponseLanguage) {
@@ -240,7 +246,10 @@ export async function speakText(
   const effectiveAudioMode = audioMode === 'playback' && isRealtimeVoiceSessionActive()
     ? 'realtimePlayback'
     : audioMode;
-  const chunks = splitSpeechByLanguage(text, requestedLanguage);
+  const lessonText = canonicalLessonAudioText(text);
+  const chunks: SpeechChunk[] = lessonText
+    ? [{ text: lessonText, language: 'hi' }]
+    : splitNonLessonSpeechByLanguage(text, requestedLanguage);
   void stopSpeaking();
   if (!chunks.length || signal?.aborted) return false;
 
