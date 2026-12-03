@@ -1,6 +1,8 @@
 import { act, render } from '@testing-library/react-native';
-import { Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, Platform, StyleSheet } from 'react-native';
 import * as mockReact from 'react';
+
+import { layout, spacing } from '../src/theme';
 
 jest.mock('expo-router', () => ({
   useFocusEffect: (effect: () => void | (() => void)) => mockReact.useEffect(effect, [effect]),
@@ -61,6 +63,17 @@ describe('saved phrase accessibility', () => {
     }
     finally {
       await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
+  it('insets Phrases below the fixed top tab bar on web', async () => {
+    const platformSpy = jest.replaceProperty(Platform, 'OS', 'web');
+    try {
+      const view = await render(<PhrasesScreen />);
+      const style = StyleSheet.flatten(view.getByTestId('saved-phrase-list').props.contentContainerStyle);
+      expect(style.paddingTop).toBe(spacing.lg + layout.webTabBarInset);
+    } finally {
+      platformSpy.restore();
     }
   });
 });

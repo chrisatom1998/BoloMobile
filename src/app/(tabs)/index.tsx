@@ -4,6 +4,7 @@ import { PressableFeedback } from 'heroui-native/pressable-feedback';
 import { ArrowRight, Check, ChevronDown, ChevronUp, Flame, Mic, Play, Settings } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Platform, StatusBar, Text, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 
 import { JournalDisplay } from '@/components/journal-chrome';
@@ -35,6 +36,8 @@ const reviewPreviewLimit = 3;
 /** The lesson step's estimate in the steps list; the first-run row reads it as "about 4 min". */
 const lessonMinutes = '4 min';
 const lessonEstimate = `about ${lessonMinutes}`;
+/** Native bottom tab bar height (iOS UITabBar / Liquid Glass & Android bottom bar) above the system safe-area inset. */
+const nativeTabBarClearance = 64;
 
 function plural(count: number, word: string) {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -50,12 +53,18 @@ export default function HomeScreen() {
   const { colors } = useTheme();
   const sharedStyles = useSharedStyles();
   const styles = useStyles();
+  const insets = useSafeAreaInsets();
   // On web the tab bar is a fixed pill at the top of the page, so Today's date line and greeting start below it.
   const contentTopPadding = Platform.OS === 'android'
     ? Math.max(spacing.lg, (StatusBar.currentHeight ?? 0) + spacing.md)
     : Platform.OS === 'web'
       ? spacing.lg + layout.webTabBarInset
       : spacing.lg;
+  // FlatList keeps `contentInsetAdjustmentBehavior="never"` so Today controls its top offset;
+  // on iOS and Android we add bottom tab-bar + safe-area clearance so scrolled bottom controls stay reachable.
+  const contentBottomPadding = Platform.OS === 'web'
+    ? spacing.xxl
+    : insets.bottom + nativeTabBarClearance + spacing.xxl;
   const largeTextLayout = useLargeTextLayout();
   const { width: windowWidth } = useWindowDimensions();
   const stackedTopbarLayout = largeTextLayout || windowWidth <= 380;
@@ -255,11 +264,12 @@ export default function HomeScreen() {
   // Hidden from VoiceOver inside the row: the row's own label already reads the minutes. No ring on first run: there is no progress to show yet.
   const goalDial = firstRun ? null : (
     <View
-      accessible={false}
+      accessible={Platform.OS === 'web' ? undefined : false}
       accessibilityElementsHidden
       accessibilityLabel={`${goalPercent} percent of daily goal complete`}
       accessibilityRole="progressbar"
       accessibilityValue={{ min: 0, max: 100, now: goalPercent }}
+      aria-hidden={Platform.OS === 'web' ? true : undefined}
       importantForAccessibility="no-hide-descendants"
       style={styles.goalDial}
       testID="today-goal-dial"
@@ -299,7 +309,7 @@ export default function HomeScreen() {
   );
   // Decorative: the row's label already names the action, so VoiceOver skips this. Icon only, so the text column keeps its width at 393pt. The 44pt wrapper gives the glyph a full-size footprint inside the row's single tap target.
   const nextAffordance = (
-    <View accessible={false} importantForAccessibility="no" style={styles.nextAffordance} testID="today-next-start">
+    <View accessible={Platform.OS === 'web' ? undefined : false} aria-hidden={Platform.OS === 'web' ? true : undefined} importantForAccessibility="no" style={styles.nextAffordance} testID="today-next-start">
       <View style={styles.playCircle} testID="today-next-start-circle">
         <Play color={colors.brand} fill={colors.brand} size={layout.playIconSize} strokeWidth={2} />
       </View>
@@ -413,7 +423,17 @@ export default function HomeScreen() {
 
               {currentStep === 'asha' ? (
                 <View style={styles.ashaInvite}>
-                  <Image accessible={false} cachePolicy="memory-disk" contentFit="cover" source={ashaPortrait} style={styles.ashaInvitePortrait} testID="today-asha-invite-portrait" transition={0} />
+                  <Image
+                    accessible={Platform.OS === 'web' ? undefined : false}
+                    aria-hidden={Platform.OS === 'web' ? true : undefined}
+                    cachePolicy="memory-disk"
+                    contentFit="cover"
+                    importantForAccessibility="no"
+                    source={ashaPortrait}
+                    style={styles.ashaInvitePortrait}
+                    testID="today-asha-invite-portrait"
+                    transition={0}
+                  />
                   <Text style={styles.ashaInviteText}>“Ready? Greet me like a neighbor and tell me your name.”</Text>
                 </View>
               ) : null}
@@ -492,7 +512,7 @@ export default function HomeScreen() {
       <FlatList
         ref={listRef}
         contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={[styles.list, { paddingTop: contentTopPadding }]}
+        contentContainerStyle={[styles.list, { paddingTop: contentTopPadding, paddingBottom: contentBottomPadding }]}
         data={[]}
         renderItem={() => null}
         ListHeaderComponent={header}

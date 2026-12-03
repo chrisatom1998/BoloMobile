@@ -20,7 +20,7 @@ import { hasOfflineSpeech, stopSpeaking } from '@/lib/speech';
 import { defaultLearnerProfile } from '@/lib/storage';
 import { useAppState } from '@/state/app-state';
 import type { SavedPhrase } from '@/state/app-state-types';
-import { displayFont, hindiType, makeStyles, maxContentWidth, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
+import { displayFont, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
 type Filter = 'All' | SceneCategory;
@@ -185,6 +185,7 @@ export default function PhrasesScreen() {
         contentContainerStyle={[
           styles.content,
           Platform.OS === 'android' && { paddingTop: insets.top + 18, paddingBottom: insets.bottom + spacing.xxl },
+          Platform.OS === 'web' && { paddingTop: spacing.lg + layout.webTabBarInset },
         ]}
         data={visible}
         keyboardDismissMode="on-drag"

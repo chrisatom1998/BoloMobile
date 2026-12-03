@@ -9,11 +9,13 @@ import { JournalDisplay } from '@/components/journal-chrome';
 import { getScene } from '@/data/scenes';
 import { lessonPlans } from '@/data/lesson-plans';
 import { selectNextLesson } from '@/lib/lesson-path';
+import { useCalendarDay } from '@/hooks/use-calendar-day';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { showAppAlert } from '@/lib/app-alert';
 import { completedLessonCount, learningAccuracy, milestoneProgress, weeklyPractice } from '@/lib/learning';
+import { dateKey } from '@/lib/storage';
 import { useAppStateValue } from '@/state/app-state';
-import { createButtonStyles, displayFont, hindiType, makeStyles, radius, spacing, type, useSharedStyles, useTheme, type NamedStyles, type ThemeColors } from '@/theme';
+import { createButtonStyles, displayFont, hindiType, layout, makeStyles, radius, spacing, type, useSharedStyles, useTheme, type NamedStyles, type ThemeColors } from '@/theme';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
 export default function ProgressScreen() {
@@ -24,10 +26,13 @@ export default function ProgressScreen() {
   const largeTextLayout = useLargeTextLayout();
   const insets = useSafeAreaInsets();
   const { learnerProfile, phrases, practiceHistory, reviewStreak, sceneProgress, streak } = useAppStateValue();
+  // `calendarDay` rolls the 7-day chart and weekly totals forward after midnight while this tab stays mounted.
+  const calendarDay = useCalendarDay();
   const { week, maxMinutes } = useMemo(() => {
-    const days = weeklyPractice(practiceHistory);
+    const days = weeklyPractice(practiceHistory, dateKey());
     return { week: days, maxMinutes: Math.max(1, ...days.map((day) => Math.floor(day.seconds / 60))) };
-  }, [practiceHistory]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay invalidates the clock-based 7-day window.
+  }, [calendarDay, practiceHistory]);
   const { accuracy, answeredTurns, completedScenes, milestones } = useMemo(() => ({
     accuracy: learningAccuracy(sceneProgress),
     answeredTurns: Object.values(sceneProgress).reduce((total, item) => total + item.totalAnswers, 0),
@@ -97,7 +102,16 @@ export default function ProgressScreen() {
 
   return (
     <>
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, Platform.OS === 'android' && { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xxl }]} style={sharedStyles.screen}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[
+          styles.content,
+          Platform.OS === 'android' && { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xxl },
+          Platform.OS === 'web' && { paddingTop: spacing.lg + layout.webTabBarInset },
+        ]}
+        style={sharedStyles.screen}
+        testID="progress-scroll"
+      >
         <View style={[styles.pageHeading, largeTextLayout && styles.pageHeadingLarge]} testID="progress-page-heading">
           <View style={[styles.pageHeadingCopy, largeTextLayout && styles.pageHeadingCopyLarge]}>
             <JournalDisplay style={styles.pageTitle}>Progress</JournalDisplay>
@@ -110,7 +124,7 @@ export default function ProgressScreen() {
 
         {hasLearningActivity ? <>
         <View style={styles.weekCard}>
-          <Text accessibilityElementsHidden accessible={false} aria-hidden importantForAccessibility="no-hide-descendants" numberOfLines={1} style={styles.weekWatermark}>बोलो</Text>
+          <Text accessibilityElementsHidden accessible={Platform.OS === 'web' ? undefined : false} aria-hidden importantForAccessibility="no-hide-descendants" numberOfLines={1} style={styles.weekWatermark}>बोलो</Text>
           <View style={styles.weekHeading}>
             <View style={styles.weekHeadingCopy}>
               <Text style={styles.weekEyebrow}>Last 7 days</Text>

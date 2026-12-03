@@ -12,8 +12,10 @@ jest.mock('expo-router', () => ({
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
+let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 59 };
+
 jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ bottom: 0, left: 0, right: 0, top: 59 }),
+  useSafeAreaInsets: () => mockSafeAreaInsets,
 }));
 
 jest.mock('@/state/app-state', () => ({
@@ -244,11 +246,48 @@ describe('home accessibility', () => {
     expect(StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.contentContainerStyle).paddingTop).toBe(spacing.lg);
   });
 
-  it('insets Today below the fixed top tab bar on web', async () => {
+  it('insets Today below the fixed top tab bar on web and omits native-only accessible={false} props', async () => {
     // Expo web draws the tab bar as a fixed pill over the top of the page, so the date line and greeting start below it.
-    jest.replaceProperty(Platform, 'OS', 'web');
-    const view = await render(<HomeScreen />);
-    expect(StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.contentContainerStyle).paddingTop).toBe(spacing.lg + layout.webTabBarInset);
+    const platformSpy = jest.replaceProperty(Platform, 'OS', 'web');
+    try {
+      const view = await render(<HomeScreen />);
+      const listStyle = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.contentContainerStyle);
+      expect(listStyle.paddingTop).toBe(spacing.lg + layout.webTabBarInset);
+      expect(listStyle.paddingBottom).toBe(spacing.xxl);
+
+      // On web, decorative expo-image and container views omit `accessible={false}` to prevent React DOM warnings.
+      const portraitButton = view.getByTestId('today-asha-portrait');
+      const portraitImage = portraitButton.children[0] as { props: Record<string, unknown> };
+      expect(portraitImage.props.accessible).toBeUndefined();
+      expect(portraitImage.props['aria-hidden']).toBe(true);
+      const dial = view.getByTestId('today-goal-dial', { includeHiddenElements: true });
+      expect(dial.props.accessible).toBeUndefined();
+      const startAffordance = view.getByTestId('today-next-start', { includeHiddenElements: true });
+      expect(startAffordance.props.accessible).toBeUndefined();
+    } finally {
+      platformSpy.restore();
+    }
+  });
+
+  it('adds bottom tab-bar and safe-area clearance on iOS and Android so bottom controls stay reachable', async () => {
+    mockSafeAreaInsets = { bottom: 34, left: 0, right: 0, top: 59 };
+    try {
+      const iosView = await render(<HomeScreen />);
+      const iosStyle = StyleSheet.flatten(iosView.getByTestId('today-guided-plan-list').props.contentContainerStyle);
+      expect(iosStyle.paddingBottom).toBeGreaterThanOrEqual(34 + 64 + spacing.xxl);
+
+      const androidSpy = jest.replaceProperty(Platform, 'OS', 'android');
+      mockSafeAreaInsets = { bottom: 48, left: 0, right: 0, top: 24 };
+      try {
+        const androidView = await render(<HomeScreen />);
+        const androidStyle = StyleSheet.flatten(androidView.getByTestId('today-guided-plan-list').props.contentContainerStyle);
+        expect(androidStyle.paddingBottom).toBeGreaterThanOrEqual(48 + 64 + spacing.xxl);
+      } finally {
+        androidSpy.restore();
+      }
+    } finally {
+      mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 59 };
+    }
   });
 
   it('stacks the greeting row and shrinks the portrait on narrow default-text phones', async () => {

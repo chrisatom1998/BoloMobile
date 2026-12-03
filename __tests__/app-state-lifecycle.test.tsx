@@ -166,11 +166,14 @@ describe('AppStateProvider day rollover', () => {
     await waitFor(() => expect(view.getByTestId('status').props.children).toBe('Ready'));
     expect(readSnapshot(view).practice).toEqual({ date: '2026-07-20', chaiDone: true, liveDone: true, seconds: 420 });
 
+    const historyBefore = latestState.practiceHistory;
     jest.setSystemTime(new Date(2026, 6, 21, 0, 0, 5));
     await act(async () => { jest.advanceTimersByTime(30_000); });
 
     await waitFor(() => expect(readSnapshot(view).practice)
       .toEqual({ date: '2026-07-21', chaiDone: false, liveDone: false, seconds: 0 }));
+    expect(latestState.practiceHistory).not.toBe(historyBefore);
+    expect(latestState.practiceHistory).toEqual(historyBefore);
     await waitFor(() => expect(JSON.parse(asyncStorage.__store.get(storageKeys.practice) ?? 'null').date).toBe('2026-07-21'));
 
     await view.unmount();

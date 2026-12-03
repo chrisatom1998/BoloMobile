@@ -1,5 +1,6 @@
 import { render } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
+import { Platform } from 'react-native';
 
 jest.mock('expo-router/unstable-native-tabs', () => {
   const React = jest.requireActual('react');
@@ -46,5 +47,38 @@ describe('primary tab navigation', () => {
 
     expect(view.queryByTestId('tab-badge')).toBeNull();
     mockDuePhrases = [{ en: 'Hello', hi: 'नमस्ते', latin: 'namaste' }];
+  });
+
+  it('injects and cleans up compact web tab bar CSS so the 4th tab label never clips on narrow viewports', async () => {
+    const platformSpy = jest.replaceProperty(Platform, 'OS', 'web');
+    const styleEl = { id: '', textContent: '', remove: jest.fn() };
+    const appendChild = jest.fn();
+    const getElementById = jest.fn(() => null);
+    const createElement = jest.fn(() => styleEl);
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { head: { appendChild }, getElementById, createElement },
+    });
+
+    try {
+      const view = await render(<PrimaryTabsLayout />);
+      expect(createElement).toHaveBeenCalledWith('style');
+      expect(styleEl.id).toBe('bolo-web-native-tabs-style');
+      expect(styleEl.textContent).toContain('max-width: calc(100vw - 16px)');
+      expect(styleEl.textContent).toContain('padding: 0 14px');
+      expect(styleEl.textContent).toContain('font-size: 13px');
+      expect(appendChild).toHaveBeenCalledWith(styleEl);
+
+      await view.unmount();
+      expect(styleEl.remove).toHaveBeenCalledTimes(1);
+    } finally {
+      platformSpy.restore();
+      if (originalDocument === undefined) {
+        delete (globalThis as { document?: unknown }).document;
+      } else {
+        Object.defineProperty(globalThis, 'document', { configurable: true, value: originalDocument });
+      }
+    }
   });
 });
