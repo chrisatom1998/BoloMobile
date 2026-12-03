@@ -1,6 +1,7 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Linking, Platform } from 'react-native';
 
+const mockCancelPracticeReminder = jest.fn();
 const mockSchedulePracticeReminder = jest.fn();
 const mockShowAppAlert = jest.fn();
 
@@ -17,6 +18,7 @@ jest.mock('@/lib/practice-reminder', () => {
   }
   const { Platform: RNPlatform } = jest.requireActual('react-native') as typeof import('react-native');
   return {
+    cancelPracticeReminder: (...args: unknown[]) => mockCancelPracticeReminder(...args),
     NotificationPermissionError,
     schedulePracticeReminder: (...args: unknown[]) => mockSchedulePracticeReminder(...args),
     supportsPracticeReminders: () => RNPlatform.OS !== 'web',
@@ -50,6 +52,7 @@ describe('LessonReminderOffer', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockCancelPracticeReminder.mockResolvedValue({ ...baseReminder, enabled: false, notificationId: null });
     Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
   });
 
@@ -109,6 +112,37 @@ describe('LessonReminderOffer', () => {
       rejecting.reject(new Error('native error'));
       await Promise.resolve();
     });
+    expect(mockShowAppAlert).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  it('cancels an orphaned scheduled reminder if unmounted while scheduling is in flight', async () => {
+    const onAnswered = jest.fn();
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const pending = deferred<ReminderSettings>();
+    const scheduled: ReminderSettings = {
+      ...baseReminder,
+      enabled: true,
+      notificationId: 'rem-orphan',
+      offerAnswered: true,
+    };
+    mockSchedulePracticeReminder.mockReturnValueOnce(pending.promise);
+    mockCancelPracticeReminder.mockRejectedValueOnce(new Error('cancel failed'));
+
+    const view = await render(<LessonReminderOffer onAnswered={onAnswered} reminder={baseReminder} />);
+    await fireEvent.press(view.getByTestId('lesson-reminder-yes'));
+    await view.unmount();
+
+    await act(async () => {
+      pending.resolve(scheduled);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockCancelPracticeReminder).toHaveBeenCalledTimes(1);
+    expect(mockCancelPracticeReminder).toHaveBeenCalledWith(scheduled);
+    expect(onAnswered).not.toHaveBeenCalled();
     expect(mockShowAppAlert).not.toHaveBeenCalled();
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();

@@ -3,7 +3,7 @@ import { Linking, Platform, Text, View } from 'react-native';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { showAppAlert } from '@/lib/app-alert';
-import { NotificationPermissionError, schedulePracticeReminder, supportsPracticeReminders } from '@/lib/practice-reminder';
+import { cancelPracticeReminder, NotificationPermissionError, schedulePracticeReminder, supportsPracticeReminders } from '@/lib/practice-reminder';
 import type { ReminderSettings } from '@/state/app-state-types';
 import { makeStyles, radius, spacing, type, buttons } from '@/theme';
 
@@ -46,7 +46,12 @@ export function LessonReminderOffer({ onAnswered, reminder }: LessonReminderOffe
     setSaving(true);
     try {
       const next = await schedulePracticeReminder({ ...reminder, offerAnswered: true }, hour, minute);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) {
+        if (next.notificationId && next.notificationId !== reminder.notificationId) {
+          void cancelPracticeReminder(next).catch(() => undefined);
+        }
+        return;
+      }
       onAnswered(next);
     } catch (error) {
       if (!mountedRef.current) return;
