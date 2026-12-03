@@ -1,7 +1,8 @@
 import { Stack, useRouter } from 'expo-router';
 import { Check, RotateCcw, Volume2 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PronunciationRecorder } from '@/components/pronunciation-recorder';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
@@ -33,6 +34,7 @@ export default function ReviewScreen() {
   const { colors } = useTheme();
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
+  const insets = useSafeAreaInsets();
   const { aiConsent, duePhrases, learnerProfile, phraseReviews, phrases, reviewPhrase } = useAppState();
   const { audioError, clearAudioError, speak } = useSpeakText();
   const gradedPhraseRef = useRef<string | null>(null);
@@ -142,7 +144,11 @@ export default function ReviewScreen() {
 
   if (session.length === 0) {
     return (
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.center}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[styles.center, Platform.OS === 'android' && { paddingBottom: spacing.xl + insets.bottom }]}
+        testID="review-empty-scroll"
+      >
         <Text accessibilityRole="header" style={styles.title}>Save a phrase to start reviewing</Text>
         <Text style={styles.body}>Tap the bookmark on an answer during a lesson, and it becomes a quick recall card here.</Text>
         <Pressable accessibilityRole="button" onPress={() => router.replace('/')} style={sharedStyles.primaryButton}><Text style={sharedStyles.primaryButtonText}>Back to Today</Text></Pressable>
@@ -152,7 +158,11 @@ export default function ReviewScreen() {
 
   if (!phrase) {
     return (
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.center}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[styles.center, Platform.OS === 'android' && { paddingBottom: spacing.xl + insets.bottom }]}
+        testID="review-complete-scroll"
+      >
         {/* The body button is the way out here; a second "Done" in the header only doubled it. */}
         <Stack.Screen options={{ headerRight: () => null }} />
         <View style={styles.doneMark}><Check color={colors.white} size={34} /></View>
@@ -170,7 +180,11 @@ export default function ReviewScreen() {
   const listenEnabled = canListen && !recorderBusy;
 
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.screen} testID="review-scroll">
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={[styles.screen, Platform.OS === 'android' && { paddingBottom: spacing.xxl + insets.bottom }]}
+      testID="review-scroll"
+    >
       <View style={styles.header}><Text style={styles.progress}>Phrase {index + 1} of {session.length}</Text><Text style={styles.mastery}>Mastery {mastery}/5</Text></View>
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.track}><View style={[styles.trackFill, { width: `${(index + 1) / session.length * 100}%` }]} /></View>
       <View style={styles.card}>
@@ -193,6 +207,11 @@ export default function ReviewScreen() {
         ) : (
           <Pressable accessibilityRole="button" onPress={() => setRevealed(true)} style={styles.revealButton}><Text style={styles.revealText}>Reveal answer</Text></Pressable>
         )}
+        {!canListen && !aiConsent ? (
+          <Text style={styles.offlineNote} testID="review-offline-audio-note">
+            Turn on Asha coaching in Settings to hear phrases without offline audio.
+          </Text>
+        ) : null}
         {hintUsed && !listenFirst ? <Text style={styles.hintNote} testID="review-hint-note">Hint used, so this card counts as Again.</Text> : null}
         {audioError ? <Text accessibilityRole="alert" style={styles.error}>{audioError}</Text> : null}
       </View>
@@ -229,6 +248,7 @@ const useStyles = makeStyles((c) => ({
   audioButton: { minHeight: 46, borderRadius: radius.pill, backgroundColor: c.backgroundWarm, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md },
   audioText: { ...type.label, color: c.brandText },
   hintNote: { ...type.caption, color: c.muted },
+  offlineNote: { ...type.caption, color: c.muted, textAlign: 'center' },
   error: { ...type.caption, color: c.danger, textAlign: 'center' },
   disabled: { opacity: 0.4 },
   revealButton: buttons.primary,

@@ -1,9 +1,10 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import * as mockReact from 'react';
-import { Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, Platform, StyleSheet } from 'react-native';
 
 const mockRouter = { back: jest.fn(), push: jest.fn(), replace: jest.fn() };
 let mockOnboardingMode: string | undefined;
+let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
 const mockCompleteOnboarding = jest.fn(async (..._args: unknown[]) => true);
 const mockReviewPhrase = jest.fn();
 const mockDiagnosticsSnapshot = {
@@ -23,7 +24,7 @@ jest.mock('expo-router', () => ({
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ bottom: 0, left: 0, right: 0, top: 0 }),
+  useSafeAreaInsets: () => mockSafeAreaInsets,
 }));
 
 jest.mock('expo-audio', () => ({
@@ -82,6 +83,7 @@ const phrase = { hi: 'आप कैसे हैं?', latin: 'Aap kaise hain?',
 describe('previously uncovered audit screens', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
     mockOnboardingMode = undefined;
     mockAppState = {
       aiConsent: false,
@@ -114,8 +116,22 @@ describe('previously uncovered audit screens', () => {
     expect(view.getByText('0')).toBeTruthy();
   });
 
-  it('disables connected review audio when consent is absent and no bundled clip exists', async () => {
+  it('adds Android bottom safe-area inset to Diagnostics scroll view', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    mockSafeAreaInsets = { bottom: 48, left: 0, right: 0, top: 0 };
+    try {
+      const view = await render(<DiagnosticsScreen />);
+      await waitFor(() => expect(view.getByTestId('diagnostics-scroll')).toBeTruthy());
+      expect(StyleSheet.flatten(view.getByTestId('diagnostics-scroll').props.contentContainerStyle).paddingBottom).toBe(80);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
+  });
+
+  it('disables connected review audio and explains why when consent is absent and no bundled clip exists', async () => {
     const view = await render(<ReviewScreen />);
+    expect(view.getByTestId('review-offline-audio-note').props.children).toContain('Turn on Asha coaching');
     await fireEvent.press(view.getByRole('button', { name: 'Reveal answer' }));
 
     expect(view.getByRole('button', { name: `Hear ${phrase.hi}` }).props.accessibilityState).toEqual({ disabled: true });

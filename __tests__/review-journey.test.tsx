@@ -1,7 +1,12 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import { Platform, StyleSheet, Text } from 'react-native';
 
 const mockRouterReplace = jest.fn();
+let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
+
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => mockSafeAreaInsets,
+}));
 
 jest.mock('@/lib/ai-voice-player', () => ({ clearAiVoicePlaybackCache: jest.fn() }));
 jest.mock('@react-native-async-storage/async-storage', () => {
@@ -112,6 +117,7 @@ function renderReview() {
 describe('ReviewScreen spaced-repetition journey', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
     asyncStorage.__store.clear();
     speakTextMock.mockResolvedValue(true);
   });
@@ -533,4 +539,25 @@ it('keeps personalized name phrases playable offline in Quick Review via the bun
   await fireEvent.press(slow);
   expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।', undefined, 0.72);
   speech.hasOfflineSpeech.mockReturnValue(true);
+});
+
+it('adds Android bottom safe-area inset on Review scroll views', async () => {
+  jest.clearAllMocks();
+  asyncStorage.__store.clear();
+  const originalOS = Platform.OS;
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  mockSafeAreaInsets = { bottom: 48, left: 0, right: 0, top: 0 };
+  try {
+    const emptyView = await render(<AppStateProvider><ReviewScreen /></AppStateProvider>);
+    expect(StyleSheet.flatten(emptyView.getByTestId('review-empty-scroll').props.contentContainerStyle).paddingBottom).toBe(72);
+    await emptyView.unmount();
+
+    seedDuePhrases();
+    const activeView = await render(<AppStateProvider><ReviewScreen /></AppStateProvider>);
+    await waitFor(() => expect(activeView.getByTestId('review-scroll')).toBeTruthy());
+    expect(StyleSheet.flatten(activeView.getByTestId('review-scroll').props.contentContainerStyle).paddingBottom).toBe(80);
+  } finally {
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+  }
 });

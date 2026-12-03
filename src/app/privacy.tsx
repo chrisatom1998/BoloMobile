@@ -1,5 +1,6 @@
 import { ExternalLink } from 'lucide-react-native';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { showAppAlert } from '@/lib/app-alert';
@@ -10,6 +11,7 @@ import { makeStyles, radius, spacing, useSharedStyles, useTheme, type } from '@/
 export default function PrivacyScreen() {
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
+  const insets = useSafeAreaInsets();
   function openPage(page: PublicPage, title: string) {
     void openPublicPage(page).catch((error: unknown) => {
       showAppAlert(`Could not open ${title}`, error instanceof Error ? error.message : 'Check your connection and try again.');
@@ -17,7 +19,12 @@ export default function PrivacyScreen() {
   }
 
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} style={sharedStyles.screen}>
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={[styles.content, Platform.OS === 'android' && { paddingBottom: spacing.xxl + insets.bottom }]}
+      style={sharedStyles.screen}
+      testID="privacy-scroll"
+    >
       <Text style={sharedStyles.eyebrow}>Effective September 11, 2026</Text>
       <Text style={sharedStyles.heading}>Privacy & data use</Text>
       <Text style={sharedStyles.body}>AI data-use consent notice version {AI_CONSENT_VERSION}</Text>

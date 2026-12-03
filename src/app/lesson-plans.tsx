@@ -1,7 +1,8 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
 import { useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { JournalDisplay, JournalKicker } from '@/components/journal-chrome';
 import { bundledScenes, getScene } from '@/data/scenes';
@@ -21,6 +22,7 @@ export default function LessonPlansScreen() {
   const { planId } = useLocalSearchParams<{ planId?: string }>();
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
+  const insets = useSafeAreaInsets();
   const largeTextLayout = useLargeTextLayout();
   const { learnerProfile, sceneProgress } = useAppState();
   const selectedPlanId = Array.isArray(planId) ? planId[0] : planId;
@@ -34,7 +36,12 @@ export default function LessonPlansScreen() {
   }
 
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} style={sharedStyles.screen}>
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={[styles.content, Platform.OS === 'android' && { paddingBottom: spacing.xxl + insets.bottom }]}
+      style={sharedStyles.screen}
+      testID="lesson-plans-scroll"
+    >
       <Stack.Screen options={{ headerLargeTitle: false, title: 'Lesson plans' }} />
       <View style={[styles.heading, largeTextLayout && styles.headingLarge]} testID="lesson-plans-heading">
         <View style={[styles.headingCopy, largeTextLayout && styles.headingCopyLarge]}>
@@ -144,6 +151,7 @@ export default function LessonPlansScreen() {
 function PlanLessons({ plan, router, sceneProgress }: { plan: LessonPlan; router: ReturnType<typeof useRouter>; sceneProgress: Record<string, SceneProgress> }) {
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
+  const insets = useSafeAreaInsets();
   const largeTextLayout = useLargeTextLayout();
   const [titleVisible, setTitleVisible] = useState(false);
   const [canGoBack] = useState(() => router.canGoBack());
@@ -171,10 +179,11 @@ function PlanLessons({ plan, router, sceneProgress }: { plan: LessonPlan; router
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={styles.detailContent}
+      contentContainerStyle={[styles.detailContent, Platform.OS === 'android' && { paddingBottom: spacing.xxl + insets.bottom }]}
       onScroll={(event) => setTitleVisible(event.nativeEvent.contentOffset.y > DETAIL_TITLE_SCROLL_OFFSET)}
       scrollEventThrottle={32}
       style={sharedStyles.screen}
+      testID="lesson-plan-detail-scroll"
     >
       {/* The nav title stays empty until the large in-page title scrolls away, so the name is not shown twice. */}
       <Stack.Screen options={{ headerLargeTitle: false, title: titleVisible ? plan.title : '' }} />

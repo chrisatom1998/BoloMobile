@@ -1,11 +1,12 @@
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { Platform } from 'react-native';
 
-const mockRouter = { back: jest.fn(), push: jest.fn(), replace: jest.fn() };
+const mockRouter = { back: jest.fn(), canGoBack: jest.fn(() => true), push: jest.fn(), replace: jest.fn() };
 const mockCompleteOnboarding = jest.fn(async (..._args: unknown[]) => true);
 const mockObserve = jest.fn();
 let mockOnboardingMode: string | undefined = 'recalibrate';
 let mockAppState: Record<string, unknown>;
+let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
 
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ mode: mockOnboardingMode }),
@@ -13,7 +14,7 @@ jest.mock('expo-router', () => ({
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ bottom: 0, left: 0, right: 0, top: 0 }),
+  useSafeAreaInsets: () => mockSafeAreaInsets,
 }));
 
 jest.mock('@/lib/offline-voice-player', () => ({
@@ -46,6 +47,8 @@ function deferred<T>() {
 describe('OnboardingScreen finish', () => {
   beforeEach(() => {
     mockOnboardingMode = 'recalibrate';
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
+    mockRouter.canGoBack.mockReturnValue(true);
     mockAppState = {
       completeOnboarding: mockCompleteOnboarding,
       goal: 10,
@@ -163,5 +166,42 @@ describe('OnboardingScreen finish', () => {
     } finally {
       Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
     }
+  });
+
+  it('pins StatusBarScrim outside the onboarding ScrollView so it does not scroll away', async () => {
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 44 };
+    const view = await render(<OnboardingScreen />);
+
+    expect(view.getByTestId('status-bar-scrim')).toBeTruthy();
+    expect(within(view.getByTestId('onboarding-scroll')).queryByTestId('status-bar-scrim')).toBeNull();
+  });
+
+  it('falls back to Today when recalibrate Cancel has no navigation history', async () => {
+    mockRouter.canGoBack.mockReturnValue(false);
+    const view = await render(<OnboardingScreen />);
+
+    await fireEvent.press(view.getByRole('button', { name: 'Cancel recalibration' }));
+    expect(mockRouter.back).not.toHaveBeenCalled();
+    expect(mockRouter.replace).toHaveBeenCalledWith('/');
+  });
+
+  it('offers a Back button on Step 3 to return to Step 2 and revise choices', async () => {
+    mockOnboardingMode = undefined;
+    mockAppState = {
+      ...mockAppState,
+      learnerProfile: { ...(mockAppState.learnerProfile as Record<string, unknown>), completed: false },
+    };
+    const view = await render(<OnboardingScreen />);
+
+    await fireEvent.press(view.getByTestId('onboarding-reply-namaste'));
+    await fireEvent.press(view.getByTestId('onboarding-continue'));
+    await fireEvent.press(view.getByRole('radio', { name: 'Beginner, I know greetings and a few phrases.' }));
+    await fireEvent.press(view.getByTestId('onboarding-continue'));
+
+    expect(view.getByRole('header', { name: 'Meet Asha' })).toBeTruthy();
+    await fireEvent.press(view.getByTestId('onboarding-back'));
+
+    expect(view.getByRole('header', { name: 'Where are you starting?' })).toBeTruthy();
+    expect(view.getByRole('radio', { name: 'Beginner, I know greetings and a few phrases.' }).props.accessibilityState).toEqual({ checked: true });
   });
 });

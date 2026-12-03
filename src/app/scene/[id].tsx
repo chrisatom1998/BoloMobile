@@ -13,6 +13,7 @@ import { isWordOrderPracticeable } from '@/components/practice-mode';
 import { RecallRevealPractice } from '@/components/recall-reveal-practice';
 import { SayAloudPractice } from '@/components/say-aloud-practice';
 import { SceneSpeakSheet } from '@/components/scene-speak-sheet';
+import { StatusBarScrim } from '@/components/status-bar-scrim';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { WordOrderPractice } from '@/components/word-order-practice';
 import { WordDefinitionSheet } from '@/components/word-definition-sheet';
@@ -152,6 +153,7 @@ function SceneScreen() {
   const pickedRef = useRef<number | null>(null);
   const advancedTurnRef = useRef<string | null>(null);
   const autoPlayedBeatRef = useRef<string | null>(null);
+  const sceneScrollRef = useRef<ScrollView>(null);
 
   const sceneExists = Boolean(sourceScene);
   useEffect(() => {
@@ -173,8 +175,9 @@ function SceneScreen() {
   const currentBeat = scene?.beats[beatIndex];
   const currentTarget = currentBeat?.choices.find((choice) => choice.correct);
   const npcLine = currentBeat?.npc;
+  const hearFirst = currentBeat?.hearFirst === true;
   const situationPromptSpeech = currentBeat
-    ? aiConsent
+    ? aiConsent && !hearFirst
       ? `${currentBeat.npc}\n${currentBeat.translation}`
       : currentBeat.npc
     : undefined;
@@ -198,7 +201,6 @@ function SceneScreen() {
   // Auto-play is ambient audio, so failures stay silent: the learner can retry with the Hear Asha button.
   // English-first lessons skip it: their above-level Hindi narration plays only when the learner taps Listen.
   // A hear-first turn is the exception: Asha's line there is the short phrase being taught.
-  const hearFirst = currentBeat?.hearFirst === true;
   useEffect(() => {
     if (englishFirstSetup && !hearFirst) return;
     if (!autoPlayKey || npcLine === undefined || situationPromptSpeech === undefined) return;
@@ -209,7 +211,7 @@ function SceneScreen() {
     // Marked only once playback actually starts, so a beat skipped for missing
     // consent or pronunciation activity still speaks when the effect re-runs.
     autoPlayedBeatRef.current = autoPlayKey;
-    void speakText(hearFirst ? npcLine : situationPromptSpeech).catch(() => {});
+    void speakText(situationPromptSpeech).catch(() => {});
   }, [aiConsent, autoPlayKey, englishFirstSetup, hearFirst, npcLine, pronunciationBusy, resolution, situationPromptSpeech]);
 
   if (!scene || !currentBeat || !currentTarget) {
@@ -438,6 +440,7 @@ function SceneScreen() {
     setAnswerShown(false);
     closeWordSheet();
     closeSpeakSheet();
+    sceneScrollRef.current?.scrollTo({ animated: false, y: 0 });
     setChoiceNonce((value) => value + 1);
   }
 
@@ -470,6 +473,7 @@ function SceneScreen() {
     completedRef.current = false;
     checkpointScene?.(activeScene.id, 0, attemptRef.current);
     advancedTurnRef.current = null;
+    sceneScrollRef.current?.scrollTo({ animated: false, y: 0 });
     setDone(false);
     setChoiceNonce((value) => value + 1);
   }
@@ -574,13 +578,42 @@ function SceneScreen() {
   }
 
   if (nameStepOpen || needsName) {
+    const editingName = nameStepOpen && !needsName;
     const draft = nameDraft.trim();
     const saveName = () => {
       if (!draft) return;
       hapticSelect();
+      const previousName = practiceName.trim();
+      if (previousName && previousName !== draft && sourceScene) {
+        const personalizeFor = (name: string) => (text: string) => text.replace(/\.\.\.|…/gu, name);
+        const oldPersonalize = personalizeFor(previousName);
+        const newPersonalize = personalizeFor(draft);
+        const renamedPhrases = new Map<string, string>();
+        for (const sourceBeat of sourceScene.beats) {
+          for (const choice of sourceBeat.choices) {
+            if (/मेरा नाम (?:\.\.\.|…)/u.test(choice.hi)) {
+              renamedPhrases.set(oldPersonalize(choice.hi), newPersonalize(choice.hi));
+            }
+          }
+        }
+        if (renamedPhrases.size > 0 && attemptRef.current.weakPhrases.some((phrase) => renamedPhrases.has(phrase))) {
+          const updatedWeakPhrases = [...new Set(attemptRef.current.weakPhrases.map((phrase) => renamedPhrases.get(phrase) ?? phrase))];
+          attemptRef.current = { ...attemptRef.current, weakPhrases: updatedWeakPhrases };
+          setWeakPhrases(updatedWeakPhrases);
+          checkpointScene?.(activeScene.id, progressBeatRef.current, { ...attemptRef.current, seconds: elapsedBeforeResumeRef.current + elapsedSeconds() });
+        }
+      }
       setPracticeName(draft);
       updateLearnerProfile?.({ displayName: draft });
       setNameStepOpen(false);
+    };
+    const closeNameStep = () => {
+      if (editingName) {
+        setNameDraft(practiceName);
+        setNameStepOpen(false);
+        return;
+      }
+      closeLesson();
     };
     return (
       // Pad the step above the keyboard on both iOS and Android (under Android edge-to-edge,
@@ -600,7 +633,7 @@ function SceneScreen() {
           style={styles.nameStepScroll}
           testID="scene-name-step"
         >
-          <Pressable accessibilityLabel="Close lesson" accessibilityRole="button" onPress={closeLesson} style={styles.closeButton} testID="scene-close">
+          <Pressable accessibilityLabel={editingName ? 'Close name change' : 'Close lesson'} accessibilityRole="button" onPress={closeNameStep} style={styles.closeButton} testID="scene-close">
             <X color={colors.ink} size={18} strokeWidth={2.2} />
           </Pressable>
           <View style={styles.nameStepBody}>
@@ -650,6 +683,7 @@ function SceneScreen() {
             <ChevronRight color={colors.white} size={18} />
           </Pressable>
         </View>
+        <StatusBarScrim />
       </KeyboardAvoidingView>
     );
   }
@@ -661,7 +695,9 @@ function SceneScreen() {
     : pronunciationBusy
       ? 'Finish pronunciation practice before playing another voice.'
       : aiConsent
-        ? 'Plays the Hindi situation, then its English translation.'
+        ? hearFirst
+          ? 'Plays Asha’s Hindi phrase.'
+          : 'Plays the Hindi situation, then its English translation.'
         : 'Plays bundled Hindi lesson audio offline.';
 
   const tryAgainOffered = resolution === 'incorrect' && (effectiveMode === 'choice' || effectiveMode === 'wordOrder') && !answerShown;
@@ -727,7 +763,8 @@ function SceneScreen() {
       </View>
 
       {answerVisible ? (
-        <View style={styles.toolStrip} testID="scene-tool-strip">
+        <>
+          <View style={styles.toolStrip} testID="scene-tool-strip">
           <Pressable
             accessibilityLabel="Hear the answer"
             accessibilityRole="button"
@@ -781,7 +818,13 @@ function SceneScreen() {
               <Text style={styles.toolPillText}>Speak</Text>
             </Pressable>
           ) : null}
-        </View>
+          </View>
+          {!aiConsent ? (
+            <Text style={styles.offlineToolHint} testID="scene-words-hint">
+              Turn on Asha coaching above or in Settings to unpack individual words.
+            </Text>
+          ) : null}
+        </>
       ) : null}
       </ScrollView>
 
@@ -820,6 +863,7 @@ function SceneScreen() {
       testID="scene-screen"
     >
     <ScrollView
+      ref={sceneScrollRef}
       contentInsetAdjustmentBehavior="never"
       contentContainerStyle={[
         styles.content,
@@ -900,7 +944,7 @@ function SceneScreen() {
                 <Text accessibilityRole="header" numberOfLines={largeTextLayout ? undefined : 1} style={styles.lessonSubtitle}>{activeScene.title}</Text>
               </View>
             </View>
-            <View style={styles.speakerButtons}>
+            <View style={styles.speakerButtons} testID="scene-speaker-buttons">
               <Pressable
                 accessibilityHint={ashaListenHint}
                 accessibilityLabel="Hear Asha"
@@ -1127,6 +1171,7 @@ function SceneScreen() {
       ) : null}
     </ScrollView>
     {feedbackSheet}
+    <StatusBarScrim />
     </View>
   );
 }
@@ -1189,12 +1234,12 @@ const useStyles = makeStyles((c) => ({
     padding: spacing.lg,
     gap: spacing.md,
   },
-  ashaCardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  ashaCardHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   ashaCardHeaderLarge: { flexDirection: 'column', alignItems: 'stretch', gap: spacing.md },
   ashaIdentity: { minWidth: 0, flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   ashaIdentityCopy: { minWidth: 0, flex: 1, gap: 2 },
   asha: { width: 36, height: 36, borderRadius: radius.pill, borderColor: c.gold, borderWidth: 2, backgroundColor: c.brandSoft },
-  speakerName: { ...type.caption, color: c.ink, fontWeight: '600' },
+  speakerName: { ...type.caption, color: c.ink, fontWeight: '600', flexShrink: 1 },
   lessonSubtitle: { ...type.caption, color: c.muted },
   ashaCardBody: { gap: spacing.xs },
   npc: { ...type.headline, color: c.ink, fontWeight: '600' },
@@ -1204,10 +1249,10 @@ const useStyles = makeStyles((c) => ({
   setupEnglish: { ...type.label, color: c.ink },
   setupHindi: { ...type.caption, color: c.muted },
   setupHindiScript: { ...hindiType(17), color: c.muted },
-  speakerButtons: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  speaker: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.brandSoft, paddingHorizontal: spacing.md },
+  speakerButtons: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs, flexShrink: 1 },
+  speaker: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.brandSoft, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, flexShrink: 1 },
   speakerQuiet: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: c.brand },
-  speakerText: { ...type.caption, color: c.brandText, fontWeight: '600' },
+  speakerText: { ...type.caption, color: c.brandText, fontWeight: '600', flexShrink: 1 },
   speakerSlow: { minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.background, borderWidth: 1, borderColor: c.line, paddingHorizontal: spacing.sm },
   speakerSlowText: { ...type.caption, color: c.muted, fontWeight: '600', fontVariant: ['lining-nums', 'tabular-nums'] },
   // Compact single-row Asha recap shown once the turn is answered so the choice and feedback sheet stay above the fold.
@@ -1283,6 +1328,7 @@ const useStyles = makeStyles((c) => ({
   saveButton: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: c.background, borderColor: c.lineStrong, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   saveButtonActive: { backgroundColor: c.brand, borderColor: c.brand },
   toolStrip: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
+  offlineToolHint: { ...type.caption, color: c.muted, marginTop: spacing.xs },
   toolPillPrimary: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.brandSoft, paddingHorizontal: spacing.md },
   toolPillPrimaryText: { ...type.caption, color: c.brandText, fontWeight: '600' },
   toolPillQuiet: { minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.background, borderWidth: 1, borderColor: c.line, paddingHorizontal: spacing.md },

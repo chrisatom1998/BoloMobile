@@ -1,5 +1,11 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
+
+let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
+
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => mockSafeAreaInsets,
+}));
 
 jest.mock('lucide-react-native', () => ({
   ExternalLink: () => null,
@@ -24,6 +30,7 @@ const showAppAlertMock = showAppAlert as jest.MockedFunction<typeof showAppAlert
 describe('privacy rendered UI', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
     openPublicPageMock.mockResolvedValue();
   });
 
@@ -74,6 +81,18 @@ describe('privacy rendered UI', () => {
 
     expect(view.getByText(/If Bolo cannot reach its server, local data is still cleared and the identifier is replaced/u)).toBeTruthy();
     expect(view.queryByText(/Bolo keeps the current identifier if deletion fails/u)).toBeNull();
+  });
+
+  it('adds Android bottom safe-area inset to the Privacy scroll view', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    mockSafeAreaInsets = { bottom: 48, left: 0, right: 0, top: 0 };
+    try {
+      const view = await render(<PrivacyScreen />);
+      expect(StyleSheet.flatten(view.getByTestId('privacy-scroll').props.contentContainerStyle).paddingBottom).toBe(80);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
   });
 
 });

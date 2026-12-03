@@ -162,95 +162,129 @@ export default function OnboardingScreen() {
     setStepIndex((current) => current + 1);
   }
 
+  function goBackStep() {
+    if (saving || stepIndex <= 0) return;
+    setSaveFailed(false);
+    setStepIndex((current) => Math.max(0, current - 1));
+  }
+
+  function cancelRecalibration() {
+    if (saving) return;
+    if (typeof router.canGoBack === 'function' && !router.canGoBack()) {
+      router.replace('/');
+      return;
+    }
+    router.back();
+  }
+
   const stepNumber = stepIndex + 1;
   const onLastStep = stepIndex >= steps.length - 1;
   const continueDisabled = (step === 'listen' && !heardNamaste) || saving;
   const continueLabel = onLastStep ? (recalibrating ? 'Save my practice plan' : 'Start practicing') : 'Continue';
 
   return (
-    <ScrollView contentContainerStyle={[styles.screen, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg }]} style={sharedStyles.screen}>
-      <View style={styles.column}>
-        <View style={styles.header}>
-          <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.brandMark}>ब</Text>
-          <Text style={styles.stepLabel}>{recalibrating ? 'Tune your plan' : `Step ${stepNumber} of ${steps.length}`}</Text>
-          {recalibrating ? (
-            <Pressable accessibilityLabel="Cancel recalibration" accessibilityRole="button" accessibilityState={{ disabled: saving }} disabled={saving} onPress={() => router.back()} style={styles.cancelButton}>
-              <Text style={styles.cancelText}>Cancel</Text>
-            </Pressable>
-          ) : <View style={styles.cancelSpacer} />}
-        </View>
-
-        <View style={styles.body}>
-          {step === 'listen' ? (
-            <View style={styles.stack}>
-              <Text accessibilityRole="header" style={styles.heading}>Hear this</Text>
-              <Text accessibilityLanguage="hi-IN" style={styles.hindi}>नमस्ते</Text>
-              <Text style={styles.latin}>Namaste</Text>
-              <Text style={sharedStyles.body}>Saved in the app. No connection and no microphone.</Text>
-              <Pressable accessibilityLabel="Hear नमस्ते again" accessibilityRole="button" onPress={() => setReplayToken((current) => current + 1)} style={styles.hearButton} testID="onboarding-hear-again">
-                <Text style={styles.hearText}>Hear it again</Text>
+    <View style={sharedStyles.screen}>
+      <ScrollView
+        contentContainerStyle={[styles.screen, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg }]}
+        style={sharedStyles.screen}
+        testID="onboarding-scroll"
+      >
+        <View style={styles.column}>
+          <View style={styles.header}>
+            <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.brandMark}>ब</Text>
+            <Text style={styles.stepLabel}>{recalibrating ? 'Tune your plan' : `Step ${stepNumber} of ${steps.length}`}</Text>
+            {recalibrating ? (
+              <Pressable accessibilityLabel="Cancel recalibration" accessibilityRole="button" accessibilityState={{ disabled: saving }} disabled={saving} onPress={cancelRecalibration} style={styles.cancelButton}>
+                <Text style={styles.cancelText}>Cancel</Text>
               </Pressable>
-              <Text style={styles.prompt}>Which reply fits?</Text>
-              <ChoiceRow
-                choices={replies.map((item) => ({ detail: `${item.latin}, ${item.en}`, hindi: true, label: item.hi, value: item.id }))}
-                label="Reply to नमस्ते"
-                onChange={setReply}
-                testIDFor={(choice) => choice.value === 'namaste' ? 'onboarding-reply-namaste' : undefined}
-                value={reply}
-              />
-              {reply && !heardNamaste ? <Text accessibilityLiveRegion="polite" style={styles.miss}>Listen again — नमस्ते is hello.</Text> : null}
-            </View>
-          ) : null}
+            ) : <View style={styles.cancelSpacer} />}
+          </View>
 
-          {step === 'level' ? (
-            <View style={styles.stack}>
-              <Text accessibilityRole="header" style={styles.heading}>Where are you starting?</Text>
-              <Text style={sharedStyles.body}>This tunes the first lessons. You can change it later.</Text>
-              <ChoiceRow choices={levels} label="Hindi level" onChange={setLevel} value={level} />
-              <Text accessibilityRole="header" style={styles.subheading}>How should Hindi appear?</Text>
-              <ChoiceRow choices={scripts} label="Hindi script preference" onChange={setScriptPreference} value={scriptPreference} />
-            </View>
-          ) : null}
-
-          {step === 'goal' ? (
-            <View style={styles.stack}>
-              <View style={styles.ashaRow}>
-                <Image
-                  {...(Platform.OS === 'web'
-                    ? { 'aria-hidden': true }
-                    : { accessible: false, accessibilityElementsHidden: true, importantForAccessibility: 'no' })}
-                  cachePolicy="memory-disk"
-                  contentFit="cover"
-                  source={ashaPortrait}
-                  style={styles.asha}
-                  testID="onboarding-asha-portrait"
-                  transition={0}
+          <View style={styles.body}>
+            {step === 'listen' ? (
+              <View style={styles.stack}>
+                <Text accessibilityRole="header" style={styles.heading}>Hear this</Text>
+                <Text accessibilityLanguage="hi-IN" style={styles.hindi}>नमस्ते</Text>
+                <Text style={styles.latin}>Namaste</Text>
+                <Text style={sharedStyles.body}>Saved in the app. No connection and no microphone.</Text>
+                <Pressable accessibilityLabel="Hear नमस्ते again" accessibilityRole="button" onPress={() => setReplayToken((current) => current + 1)} style={styles.hearButton} testID="onboarding-hear-again">
+                  <Text style={styles.hearText}>Hear it again</Text>
+                </Pressable>
+                <Text style={styles.prompt}>Which reply fits?</Text>
+                <ChoiceRow
+                  choices={replies.map((item) => ({ detail: `${item.latin}, ${item.en}`, hindi: true, label: item.hi, value: item.id }))}
+                  label="Reply to नमस्ते"
+                  onChange={setReply}
+                  testIDFor={(choice) => choice.value === 'namaste' ? 'onboarding-reply-namaste' : undefined}
+                  value={reply}
                 />
-                <View style={styles.ashaCopy}>
-                  <Text accessibilityRole="header" style={styles.heading}>Meet Asha</Text>
-                  <Text style={sharedStyles.body}>Asha is your voice tutor. When you are ready, she practices these lines out loud with you.</Text>
-                </View>
+                {reply && !heardNamaste ? <Text accessibilityLiveRegion="polite" style={styles.miss}>Listen again — नमस्ते is hello.</Text> : null}
               </View>
-              <Text accessibilityRole="header" style={styles.subheading}>What matters most?</Text>
-              <ChoiceRow choices={goals} label="Learning goal" onChange={setPrimaryGoal} value={primaryGoal} />
-            </View>
+            ) : null}
+
+            {step === 'level' ? (
+              <View style={styles.stack}>
+                <Text accessibilityRole="header" style={styles.heading}>Where are you starting?</Text>
+                <Text style={sharedStyles.body}>This tunes the first lessons. You can change it later.</Text>
+                <ChoiceRow choices={levels} label="Hindi level" onChange={setLevel} value={level} />
+                <Text accessibilityRole="header" style={styles.subheading}>How should Hindi appear?</Text>
+                <ChoiceRow choices={scripts} label="Hindi script preference" onChange={setScriptPreference} value={scriptPreference} />
+              </View>
+            ) : null}
+
+            {step === 'goal' ? (
+              <View style={styles.stack}>
+                <View style={styles.ashaRow}>
+                  <Image
+                    {...(Platform.OS === 'web'
+                      ? { 'aria-hidden': true }
+                      : { accessible: false, accessibilityElementsHidden: true, importantForAccessibility: 'no' })}
+                    cachePolicy="memory-disk"
+                    contentFit="cover"
+                    source={ashaPortrait}
+                    style={styles.asha}
+                    testID="onboarding-asha-portrait"
+                    transition={0}
+                  />
+                  <View style={styles.ashaCopy}>
+                    <Text accessibilityRole="header" style={styles.heading}>Meet Asha</Text>
+                    <Text style={sharedStyles.body}>Asha is your voice tutor. When you are ready, she practices these lines out loud with you.</Text>
+                  </View>
+                </View>
+                <Text accessibilityRole="header" style={styles.subheading}>What matters most?</Text>
+                <ChoiceRow choices={goals} label="Learning goal" onChange={setPrimaryGoal} value={primaryGoal} />
+              </View>
+            ) : null}
+          </View>
+
+          {saveFailed ? <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.saveError} testID="onboarding-save-error">{"Couldn't save your setup. Try again."}</Text> : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: continueDisabled }}
+            disabled={continueDisabled}
+            onPress={continueForward}
+            style={[styles.continueButton, continueDisabled && styles.continueDisabled]}
+            testID={onLastStep ? 'onboarding-start' : 'onboarding-continue'}
+          >
+            <Text style={styles.continueText}>{continueLabel}</Text>
+          </Pressable>
+          {step === 'goal' && stepIndex > 0 ? (
+            <Pressable
+              accessibilityLabel="Back to previous step"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: saving }}
+              disabled={saving}
+              onPress={goBackStep}
+              style={styles.backButton}
+              testID="onboarding-back"
+            >
+              <Text style={styles.backText}>Back</Text>
+            </Pressable>
           ) : null}
         </View>
-
-        {saveFailed ? <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.saveError} testID="onboarding-save-error">{"Couldn't save your setup. Try again."}</Text> : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: continueDisabled }}
-          disabled={continueDisabled}
-          onPress={continueForward}
-          style={[styles.continueButton, continueDisabled && styles.continueDisabled]}
-          testID={onLastStep ? 'onboarding-start' : 'onboarding-continue'}
-        >
-          <Text style={styles.continueText}>{continueLabel}</Text>
-        </Pressable>
-      </View>
+      </ScrollView>
       <StatusBarScrim />
-    </ScrollView>
+    </View>
   );
 }
 
@@ -309,4 +343,6 @@ const useStyles = makeStyles((c) => ({
   continueButton: buttons.primary,
   continueDisabled: { opacity: 0.45 },
   continueText: buttons.primaryText,
+  backButton: buttons.quiet,
+  backText: buttons.quietText,
 }));
