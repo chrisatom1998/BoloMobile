@@ -1,10 +1,14 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { Platform, StyleSheet } from 'react-native';
 
 import type { AshaSessionRecord } from '../src/lib/asha-session-log';
 import type { OutboxEntry } from '../src/lib/sync-outbox';
 import { getScene } from '../src/data/scenes';
+import { spacing } from '../src/theme';
 
 const mockRouterPush = jest.fn();
+const mockRouterDismissTo = jest.fn();
+let mockInsets = { top: 0, bottom: 0, left: 0, right: 0 };
 let mockSessions: AshaSessionRecord[] = [];
 let mockOutboxEntries: OutboxEntry[] = [];
 let mockFloatingStatus: 'disconnected' | 'connecting' | 'ready' = 'disconnected';
@@ -19,7 +23,10 @@ const mockDeliveredListeners = new Set<(entry: OutboxEntry) => void>();
 
 jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
-  useRouter: () => ({ push: mockRouterPush }),
+  useRouter: () => ({ dismissTo: mockRouterDismissTo, push: mockRouterPush }),
+}));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => mockInsets,
 }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('@/lib/app-alert', () => ({ showAppAlert: (...args: unknown[]) => mockShowAppAlert(...args) }));
@@ -86,6 +93,7 @@ function alertAction(title: string, label: string) {
 describe('Last session screen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockInsets = { top: 0, bottom: 0, left: 0, right: 0 };
     mockSessions = [];
     mockOutboxEntries = [];
     mockFloatingStatus = 'disconnected';
@@ -102,7 +110,8 @@ describe('Last session screen', () => {
     const start = view.getByLabelText('Start a voice conversation with Asha');
     expect(start.props.accessibilityRole).toBe('button');
     await fireEvent.press(start);
-    expect(mockRouterPush).toHaveBeenCalledWith('/live');
+    expect(mockRouterDismissTo).toHaveBeenCalledWith('/live');
+    expect(mockRouterPush).not.toHaveBeenCalled();
     expect(view.queryByTestId('last-session-transcript')).toBeNull();
     expect(view.queryByLabelText('Clear Asha chat history')).toBeNull();
   });
@@ -250,5 +259,21 @@ describe('Last session screen', () => {
     mockSessions = [];
     await act(async () => { view.rerender(<LastSessionScreen />); });
     expect(view.getByTestId('last-session-empty')).toBeTruthy();
+  });
+
+  it('adds bottom safe-area inset padding on Android so bottom actions clear the nav bar', async () => {
+    const originalPlatform = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    mockInsets = { top: 0, bottom: 48, left: 0, right: 0 };
+    try {
+      const emptyView = await render(<LastSessionScreen />);
+      expect(StyleSheet.flatten(emptyView.getByTestId('last-session-scroll').props.contentContainerStyle).paddingBottom).toBe(spacing.xxl + 48);
+
+      mockSessions = [session];
+      await act(async () => { emptyView.rerender(<LastSessionScreen />); });
+      expect(StyleSheet.flatten(emptyView.getByTestId('last-session-scroll').props.contentContainerStyle).paddingBottom).toBe(spacing.xxl + 48);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalPlatform });
+    }
   });
 });

@@ -1,7 +1,12 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import { Platform, StyleSheet, Text } from 'react-native';
 
 const mockRouterReplace = jest.fn();
+let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
+
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => mockSafeAreaInsets,
+}));
 
 jest.mock('@/lib/ai-voice-player', () => ({ clearAiVoicePlaybackCache: jest.fn() }));
 jest.mock('@react-native-async-storage/async-storage', () => {
@@ -112,6 +117,7 @@ function renderReview() {
 describe('ReviewScreen spaced-repetition journey', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
     asyncStorage.__store.clear();
     speakTextMock.mockResolvedValue(true);
   });
@@ -511,4 +517,47 @@ it('keeps unknown saved spelling on review and speaks its canonical Hindi', asyn
   expect(view.getByText(phrase.latin)).toBeTruthy();
   await fireEvent.press(view.getByLabelText(`Hear ${phrase.hi}`));
   expect(speakTextMock).toHaveBeenLastCalledWith(phrase.hi, undefined, 1);
+});
+
+it('keeps personalized name phrases playable offline in Quick Review via the bundled template clip', async () => {
+  jest.clearAllMocks();
+  asyncStorage.__store.clear();
+  const speech = jest.requireMock('../src/lib/speech') as { hasOfflineSpeech: jest.Mock };
+  speech.hasOfflineSpeech.mockImplementation((text: string) => text === 'मेरा नाम ... है।');
+  const phrase = { hi: 'मेरा नाम Priya Sharma है।', latin: 'Mera naam Priya Sharma hai.', en: 'My name is Priya Sharma' };
+  asyncStorage.__store.set(storageKeys.phrases, JSON.stringify([phrase]));
+  const view = await render(<AppStateProvider><ReviewScreen /></AppStateProvider>);
+  await waitFor(() => expect(view.getByText(phrase.en)).toBeTruthy());
+  await fireEvent.press(view.getByText('Reveal answer'));
+  const listen = view.getByLabelText(`Hear ${phrase.hi}`);
+  const slow = view.getByLabelText(`Hear ${phrase.hi} slowly`);
+  expect(listen.props.accessibilityState).toEqual({ disabled: false });
+  expect(slow.props.accessibilityState).toEqual({ disabled: false });
+
+  await fireEvent.press(listen);
+  expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।', undefined, 1);
+  await fireEvent.press(slow);
+  expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।', undefined, 0.72);
+  speech.hasOfflineSpeech.mockReturnValue(true);
+});
+
+it('adds Android bottom safe-area inset on Review scroll views', async () => {
+  jest.clearAllMocks();
+  asyncStorage.__store.clear();
+  const originalOS = Platform.OS;
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  mockSafeAreaInsets = { bottom: 48, left: 0, right: 0, top: 0 };
+  try {
+    const emptyView = await render(<AppStateProvider><ReviewScreen /></AppStateProvider>);
+    expect(StyleSheet.flatten(emptyView.getByTestId('review-empty-scroll').props.contentContainerStyle).paddingBottom).toBe(72);
+    await emptyView.unmount();
+
+    seedDuePhrases();
+    const activeView = await render(<AppStateProvider><ReviewScreen /></AppStateProvider>);
+    await waitFor(() => expect(activeView.getByTestId('review-scroll')).toBeTruthy());
+    expect(StyleSheet.flatten(activeView.getByTestId('review-scroll').props.contentContainerStyle).paddingBottom).toBe(80);
+  } finally {
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+  }
 });

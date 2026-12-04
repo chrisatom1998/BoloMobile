@@ -1,6 +1,11 @@
 import { fireEvent, render } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import { Platform, StyleSheet, Text } from 'react-native';
 
+const mockReplace = jest.fn();
+
+jest.mock('expo-router', () => ({
+  router: { replace: (...args: unknown[]) => mockReplace(...args) },
+}));
 jest.mock('@/lib/observability', () => ({ observe: jest.fn() }));
 jest.mock('expo-splash-screen', () => ({
   hideAsync: jest.fn(async () => undefined),
@@ -9,8 +14,9 @@ jest.mock('expo-splash-screen', () => ({
 
 import * as SplashScreen from 'expo-splash-screen';
 
-import { AppErrorBoundary } from '../src/components/app-error-boundary';
+import { AppErrorBoundary, RouteErrorBoundary } from '../src/components/app-error-boundary';
 import { observe } from '../src/lib/observability';
+import * as splashScreen from '../src/lib/splash-screen';
 
 const observeMock = observe as jest.MockedFunction<typeof observe>;
 const hideSplashMock = SplashScreen.hideAsync as jest.MockedFunction<typeof SplashScreen.hideAsync>;
@@ -65,5 +71,65 @@ describe('AppErrorBoundary', () => {
 
     expect(view.getByText('Recovered content')).toBeTruthy();
     expect(view.queryByText('Bolo needs a fresh start')).toBeNull();
+  });
+
+  it('wraps the fallback in a centered ScrollView so buttons stay reachable at large text', async () => {
+    const view = await render(
+      <AppErrorBoundary><Unstable failing={{ value: true }} /></AppErrorBoundary>,
+    );
+
+    const scroll = view.getByTestId('error-fallback-scroll');
+    expect(StyleSheet.flatten(scroll.props.contentContainerStyle)).toMatchObject({
+      flexGrow: 1,
+      justifyContent: 'center',
+    });
+  });
+});
+
+describe('RouteErrorBoundary', () => {
+  let consoleError: jest.SpyInstance;
+  let releaseSplashSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    releaseSplashSpy = jest.spyOn(splashScreen, 'releaseSplashScreen');
+  });
+
+  afterEach(() => {
+    consoleError.mockRestore();
+    releaseSplashSpy.mockRestore();
+  });
+
+  it('reports runtime_error, releases the splash screen, and navigates home + retries on Back to Today', async () => {
+    const callOrder: string[] = [];
+    mockReplace.mockImplementation(() => { callOrder.push('replace'); });
+    const retry = jest.fn(async () => { callOrder.push('retry'); });
+    const error = new Error('Tab exploded.');
+
+    const view = await render(<RouteErrorBoundary error={error} retry={retry} />);
+
+    expect(observeMock).toHaveBeenCalledWith('runtime_error');
+    expect(releaseSplashSpy).toHaveBeenCalledTimes(1);
+    expect(consoleError).toHaveBeenCalledWith(error);
+    expect(view.getByTestId('error-fallback-scroll')).toBeTruthy();
+
+    await fireEvent.press(view.getByRole('button', { name: 'Back to Today' }));
+
+    expect(mockReplace).toHaveBeenCalledWith('/');
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(callOrder).toEqual(['replace', 'retry']);
+  });
+
+  it('omits the native-only accessible={false} prop on web', async () => {
+    const platformSpy = jest.replaceProperty(Platform, 'OS', 'web');
+    try {
+      const view = await render(<RouteErrorBoundary error={new Error('Web boom')} retry={jest.fn(async () => undefined)} />);
+      const mark = view.getByText('ब', { includeHiddenElements: true }).parent;
+      expect(mark?.props.accessible).toBeUndefined();
+      expect(mark?.props['aria-hidden']).toBe(true);
+    } finally {
+      platformSpy.restore();
+    }
   });
 });

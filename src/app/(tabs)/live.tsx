@@ -1,7 +1,7 @@
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { setStatusBarStyle } from 'expo-status-bar';
 import { History } from 'lucide-react-native';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { AppState, Dimensions, FlatList, Keyboard, Platform, Text, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -47,6 +47,10 @@ import { layout, makeStyles, spacing, useTheme } from '@/theme';
 export { CLEAR_CHAT_CONFIRMATION, LIVE_OFFLINE_MESSAGE, visibleChipRowWidth };
 export { createLiveStyles };
 
+// Below this width (covering 375–393pt phones), adding the active-call Minimize button
+// alongside Asha + Voice|Chat + EN/HI + Settings can exceed inner width unless the topbar wraps.
+const HEADER_MINIMIZE_WRAP_BELOW = 408;
+
 export default function LiveScreen() {
   const router = useRouter();
   const { colors } = useTheme();
@@ -56,8 +60,9 @@ export default function LiveScreen() {
   const heroContentWidth = Math.max(288, Math.min(420, windowWidth - spacing.xxl));
   const compactVoiceLayout = windowHeight < 760;
   const largeTextLayout = useLargeTextLayout();
-  // A 393pt phone keeps one row. Stack only for large text or a phone under headerStackBelow.
+  // A 393pt phone keeps one row at rest. Stack only for large text or a phone under headerStackBelow.
   const reflowHeaderLayout = largeTextLayout || fontScale >= 1.2 || windowWidth < layout.headerStackBelow;
+  const wrapHeaderForMinimize = windowWidth < HEADER_MINIMIZE_WRAP_BELOW;
   const accessibilityCompact = fontScale >= layout.accessibilityFontScale;
   const { elapsedSeconds, reset: resetPracticeTimer, touch: touchPracticeTimer } = useForegroundTimer();
   const { addPracticeSeconds, aiConsent, appendChatMessages, replaceLiveChatSnapshot, chatHistory, clearChatHistory, clientId, learnerProfile, markLiveTurn, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews = {}, phrases = [], togglePhrase, updateLearnerProfile } = useAppState();
@@ -79,7 +84,23 @@ export default function LiveScreen() {
   const [clearingChat, setClearingChat] = useState(false);
   const [pendingUserMessage, setPendingUserMessage] = useState<ChatMessage | null>(null);
   const [consentSheetOpen, setConsentSheetOpen] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setErrorState] = useState('');
+  const errorSourceRef = useRef<'voice' | 'chat' | null>(null);
+  const setError = useCallback((next: SetStateAction<string>) => {
+    setErrorState((current) => {
+      const resolved = typeof next === 'function' ? next(current) : next;
+      if (!resolved) errorSourceRef.current = null;
+      return resolved;
+    });
+  }, []);
+  const setVoiceError = useCallback((message: string) => {
+    errorSourceRef.current = message ? 'voice' : null;
+    setErrorState(message);
+  }, []);
+  const setChatError = useCallback((message: string) => {
+    errorSourceRef.current = message ? 'chat' : null;
+    setErrorState(message);
+  }, []);
   const [microphonePhase, setMicrophonePhase] = useState<LiveMicrophonePhase>('idle');
   const [trackedConsent, setTrackedConsent] = useState(aiConsent);
   if (aiConsent !== trackedConsent) {
@@ -122,6 +143,7 @@ export default function LiveScreen() {
   const [wordDefinitionPhrase, setWordDefinitionPhrase] = useState<string | null>(null);
   const [wordSheetVisible, setWordSheetVisible] = useState(false);
   const [screenFocused, setScreenFocused] = useState(true);
+  const isFocusedRef = useRef(true);
   // How far a docked keyboard reaches up from the bottom of the screen; 0 when hidden or floating.
   const [keyboardOverlap, setKeyboardOverlap] = useState(0);
   const keyboardCoversTabBar = screenFocused && keyboardOverlap > 0 && keyboardOverlap >= insets.bottom;
@@ -131,6 +153,7 @@ export default function LiveScreen() {
   const practiced = useRef(false);
   const mountedRef = useRef(true);
   const requestRef = useRef<AbortController | null>(null);
+  const replySpeechRef = useRef<AbortController | null>(null);
   const chatResetRef = useRef<Promise<boolean> | null>(null);
   const chatActivityRef = useRef(0);
   const realtimeStatusRef = useRef<RealtimeVoiceStatus>(resumedStatus);
@@ -167,12 +190,23 @@ export default function LiveScreen() {
   const [composerMicActionBound, setComposerMicActionBound] = useState(false);
   const [chipClipWidth, setChipClipWidth] = useState(0);
   const [chipWidths, setChipWidths] = useState<number[]>([0, 0, 0, 0]);
+  const [hideSuggestionsChipWidth, setHideSuggestionsChipWidth] = useState(0);
   const [scrolledCompact, setScrolledCompact] = useState(false);
-  const [activeMode, setActiveMode] = useState<'voice' | 'chat'>('voice');
+  const [activeMode, setActiveModeState] = useState<'voice' | 'chat'>('voice');
+  const activeModeRef = useRef<'voice' | 'chat'>('voice');
+  const previousActiveModeRef = useRef<'voice' | 'chat'>('voice');
+  const pendingChatEntryAnimatedRef = useRef<boolean | null>(null);
+  const setActiveMode = useCallback((mode: 'voice' | 'chat') => {
+    // Switching from Voice into Chat clears voice-specific errors so they do not linger in Chat.
+    if (mode === 'chat' && errorSourceRef.current === 'voice') {
+      errorSourceRef.current = null;
+      setErrorState('');
+    }
+    setActiveModeState(mode);
+  }, []);
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   if (!accessibilityCompact && languageMenuOpen) setLanguageMenuOpen(false);
-  const chipViewportWidth = visibleChipRowWidth(chipWidths, chipClipWidth, layout.chipPeek, spacing.sm);
   const visibleMessages = useMemo(
     () => clearingChat ? [welcome] : pendingUserMessage ? [welcome, ...chatHistory, pendingUserMessage] : [welcome, ...chatHistory],
     [chatHistory, clearingChat, pendingUserMessage],
@@ -181,6 +215,9 @@ export default function LiveScreen() {
   const realtimeOwnsAudio = realtimeLocked;
   const replyPlaybackLocked = busy || clearingChat || realtimeOwnsAudio;
   const hasTranscriptMessages = !clearingChat && (chatHistory.length > 0 || pendingUserMessage !== null);
+  const collapseSuggestions = accessibilityCompact || hasTranscriptMessages;
+  const measuredChipWidths = collapseSuggestions ? [hideSuggestionsChipWidth, ...chipWidths] : chipWidths;
+  const chipViewportWidth = visibleChipRowWidth(measuredChipWidths, chipClipWidth, layout.chipPeek, spacing.sm);
   const headerCollapsed = hasTranscriptMessages || scrolledCompact || accessibilityCompact;
   // At large text the fixed header (stacked title, actions, two-row language switch) can fill most of
   // the space left above the keyboard. While typing there, keep only the title so the transcript and
@@ -237,7 +274,7 @@ export default function LiveScreen() {
       return;
     }
     composerRef.current?.focus();
-  }, [activeMode, aiConsent]);
+  }, [activeMode, aiConsent, setActiveMode]);
   useEffect(() => {
     if (activeMode !== 'chat' || !pendingComposerFocusRef.current) return;
     pendingComposerFocusRef.current = false;
@@ -255,24 +292,29 @@ export default function LiveScreen() {
   useLayoutEffect(() => {
     messageCountRef.current = messageCount;
     aiConsentRef.current = aiConsent;
-  }, [aiConsent, messageCount]);
+    activeModeRef.current = activeMode;
+  }, [activeMode, aiConsent, messageCount]);
   const scrollTailIntoView = useCallback((animated: boolean) => {
     nearBottomRef.current = true;
     listRef.current?.scrollToEnd({ animated });
   }, []);
-  // Resting content-size changes follow only when the reader is already near the bottom.
-  // Voice status and live captions grow the header and must not pull the portrait away.
+  // Content-size changes follow only when the reader is already near the bottom.
+  // VoiceHero lives in its own stage, so live captions growing in Chat mode can auto-scroll safely.
   // Refs keep a list callback from the first render aligned with the latest chat.
   const followTail = useCallback((animated: boolean) => {
     if (!aiConsentRef.current || messageCountRef.current === 0) return;
-    if (realtimeStatusRef.current !== 'disconnected') return;
     if (!nearBottomRef.current) return;
     listRef.current?.scrollToEnd({ animated });
   }, []);
   const scrollToChat = useCallback(() => {
+    nearBottomRef.current = true;
+    if (activeModeRef.current === 'chat') {
+      scrollTailIntoView(!reducedMotion);
+      return;
+    }
+    pendingChatEntryAnimatedRef.current = !reducedMotion;
     setActiveMode('chat');
-    scrollTailIntoView(!reducedMotion);
-  }, [reducedMotion, scrollTailIntoView]);
+  }, [reducedMotion, scrollTailIntoView, setActiveMode]);
 
   const bindComposerMicAction = useCallback((action: (() => void) | null) => {
     composerMicActionRef.current = action;
@@ -294,12 +336,16 @@ export default function LiveScreen() {
   }, []));
 
   useFocusEffect(useCallback(() => {
+    isFocusedRef.current = true;
     setScreenFocused(true);
     practiced.current = false;
     backgroundCheckpointedRef.current = false;
     resetPracticeTimer();
     return () => {
+      isFocusedRef.current = false;
       setScreenFocused(false);
+      replySpeechRef.current?.abort();
+      replySpeechRef.current = null;
       const floating = floatingAshaRef.current;
       // Minimizing sets a ref before the next paint, so this still sees it.
       if (floating.available && floating.voice && !isFloatingAshaMinimized()) floating.voice.disconnect();
@@ -333,8 +379,12 @@ export default function LiveScreen() {
       if (!mountedRef.current) return;
       const { height, screenY } = event.endCoordinates;
       const screenHeight = Dimensions.get('window').height;
-      // A floating keyboard does not reach the bottom edge, so it leaves the tab bar visible.
-      setKeyboardOverlap(screenY + height >= screenHeight - 1 ? Math.max(0, screenHeight - screenY) : 0);
+      // On Android, adjustResize may shrink window.height so screenY equals screenHeight while height > 0.
+      // On iOS, a floating keyboard does not reach the bottom edge, so it leaves the tab bar visible.
+      const overlap = Platform.OS === 'android'
+        ? Math.max(height, Math.max(0, screenHeight - screenY))
+        : (screenY + height >= screenHeight - 1 ? Math.max(0, screenHeight - screenY) : 0);
+      setKeyboardOverlap(overlap);
       if (screenFocused) scrollTailIntoView(!reducedMotion);
     });
     const hideSubscription = Keyboard.addListener(hideEvent, () => {
@@ -348,10 +398,13 @@ export default function LiveScreen() {
 
   // A new message follows the tail when the reader is already near it. A send
   // names its pending row so the same follow runs after that row commits, even
-  // if they had scrolled up. The first scrollToEnd can run before layout, so
-  // retry once on the next frame. A send animates only after that decision;
-  // mid-flight onScroll is ignored until the tail is reached, the scroll ends, or the reader drags.
+  // if they had scrolled up. Entering Chat mode also scrolls to the latest row
+  // once LiveChatList has mounted. The first scrollToEnd can run before layout,
+  // so retry once on the next frame.
   useEffect(() => {
+    const enteredChat = activeMode === 'chat' && previousActiveModeRef.current !== 'chat';
+    previousActiveModeRef.current = activeMode;
+    if (activeMode !== 'chat') return;
     const previousCount = followedMessageCountRef.current;
     const countChanged = messageCount !== previousCount;
     followedMessageCountRef.current = messageCount;
@@ -362,8 +415,14 @@ export default function LiveScreen() {
     const forcedSendLanded = forceId !== null && !showsForcedRow && messageCount > previousCount;
     if (forceId !== null && !showsForcedRow) forceFollowIdRef.current = null;
     const forceFollow = showsForcedRow || forcedSendLanded;
-    if (!aiConsent || messageCount === 0 || !countChanged || (!nearBottomRef.current && !forceFollow)) return;
-    const animate = forceFollow && !reducedMotion;
+    const entryAnimated = pendingChatEntryAnimatedRef.current;
+    pendingChatEntryAnimatedRef.current = null;
+    if (enteredChat) nearBottomRef.current = true;
+    if (!aiConsent || messageCount === 0) return;
+    if (!enteredChat && (!countChanged || (!nearBottomRef.current && !forceFollow))) return;
+    const animate = enteredChat
+      ? Boolean(entryAnimated) && !reducedMotion
+      : forceFollow && !reducedMotion;
     let settled = false;
     let firstFrame = 0;
     let secondFrame = 0;
@@ -375,8 +434,8 @@ export default function LiveScreen() {
           if (animate) armAnimatedFollow();
           listRef.current?.scrollToEnd({ animated: animate });
           settled = true;
-          if (!forceFollow) return;
-          forceFollowIdRef.current = null;
+          if (!forceFollow && !enteredChat) return;
+          if (forceFollow) forceFollowIdRef.current = null;
           nearBottomRef.current = true;
         });
       });
@@ -387,7 +446,7 @@ export default function LiveScreen() {
       cancelAnimationFrame(secondFrame);
       if (!settled) releaseAnimatedFollow();
     };
-  }, [aiConsent, armAnimatedFollow, messageCount, pendingUserMessage, reducedMotion, releaseAnimatedFollow]);
+  }, [activeMode, aiConsent, armAnimatedFollow, messageCount, pendingUserMessage, reducedMotion, releaseAnimatedFollow]);
 
   // Only the outbox's explicit delivery says a queued report was received; an entry
   // that disappears through Discard, consent withdrawal, or Delete Bolo data was not.
@@ -406,6 +465,8 @@ export default function LiveScreen() {
       mountedRef.current = false;
       requestRef.current?.abort();
       requestRef.current = null;
+      replySpeechRef.current?.abort();
+      replySpeechRef.current = null;
       reportControllers.forEach((controller) => controller.abort());
       reportControllers.clear();
       selectionClearTimers.forEach(clearTimeout);
@@ -465,7 +526,7 @@ export default function LiveScreen() {
     setError('');
     if (message.language === 'hi') void speak(message.text, undefined, 1, 'hi', 'playback', true);
     else void speak(message.text, undefined, 1, undefined, 'playback', true);
-  }, [aiConsent, replyPlaybackLocked, speak]);
+  }, [aiConsent, replyPlaybackLocked, setError, speak]);
 
   // A phrase card's Listen speaks that phrase's Devanagari alone, as Hindi, never the English framing around it.
   const playPhrase = useCallback(async (message: ChatMessage, phrase: StructuredPhrase) => {
@@ -478,10 +539,12 @@ export default function LiveScreen() {
     } finally {
       if (mountedRef.current) setPlayingPhrase((current) => current === key ? null : current);
     }
-  }, [aiConsent, replyPlaybackLocked, speak]);
+  }, [aiConsent, replyPlaybackLocked, setError, speak]);
 
   const changeResponseLanguage = useCallback((nextLanguage: AshaResponseLanguage) => {
     if (languageControlLocked || nextLanguage === responseLanguage) return;
+    replySpeechRef.current?.abort();
+    replySpeechRef.current = null;
     void stopSpeaking();
     setLiveUserTranscript('');
     setLiveAshaTranscript('');
@@ -489,7 +552,7 @@ export default function LiveScreen() {
     setError('');
     clearAudioError();
     updateLearnerProfile({ responseLanguage: nextLanguage });
-  }, [clearAudioError, languageControlLocked, responseLanguage, updateLearnerProfile]);
+  }, [clearAudioError, languageControlLocked, responseLanguage, setError, updateLearnerProfile]);
 
   const resetChat = useCallback((): Promise<boolean> => {
     if (chatResetRef.current) return chatResetRef.current;
@@ -497,6 +560,8 @@ export default function LiveScreen() {
     // response arrives after abort. No old turn may repopulate the new chat.
     requestRef.current?.abort();
     requestRef.current = null;
+    replySpeechRef.current?.abort();
+    replySpeechRef.current = null;
     setBusy(false);
     setPendingUserMessage(null);
     setClearingChat(true);
@@ -528,7 +593,7 @@ export default function LiveScreen() {
     });
     chatResetRef.current = pending;
     return pending;
-  }, [clearAudioError, clearChatHistory]);
+  }, [clearAudioError, clearChatHistory, setError]);
 
   const clearSavedChat = useCallback(async () => {
     // The confirmation can remain open while new work starts. Read refs here,
@@ -544,21 +609,30 @@ export default function LiveScreen() {
       deleteAllAshaChats().then(() => true, () => false),
     ]).then((results) => results.every(Boolean));
     if (mountedRef.current && chatActivityRef.current === activity && !cleared) {
-      setError('The chat could not be cleared. Please try again.');
+      setChatError('The chat could not be cleared. Please try again.');
     }
-  }, [resetChat]);
+  }, [resetChat, setChatError]);
 
   // Chat history is about to replace the chat on screen with a past one. Drop a typed
-  // request still in flight, or its reply would be appended to the reopened chat.
+  // request still in flight, or its reply would be appended to the reopened chat,
+  // and clear stale banners or live captions from the earlier session.
   useEffect(() => subscribeAshaChatSwitch(() => {
     chatActivityRef.current += 1;
     requestRef.current?.abort();
     requestRef.current = null;
+    replySpeechRef.current?.abort();
+    replySpeechRef.current = null;
     if (!mountedRef.current) return;
     setBusy(false);
     setPendingUserMessage(null);
+    setInterruptedReason(null);
+    setError('');
+    clearAudioError();
+    setLiveUserTranscript('');
+    setLiveAshaTranscript('');
+    setLatestCaptionSpeaker(null);
     setActiveMode('chat');
-  }), []);
+  }), [clearAudioError, setActiveMode, setError]);
 
   /** New chat: the chat on screen moves to Chat history and the screen starts empty. */
   const startNewChat = useCallback(async () => {
@@ -571,9 +645,9 @@ export default function LiveScreen() {
     void archiveAshaChat(messages);
     const cleared = await resetChat();
     if (mountedRef.current && chatActivityRef.current === activity && !cleared) {
-      setError('A new chat could not be started. Please try again.');
+      setChatError('A new chat could not be started. Please try again.');
     }
-  }, [resetChat]);
+  }, [resetChat, setChatError]);
 
   const rememberSelectedChatText = useCallback((messageId: string, selection: { sourceText: string; text: string }) => {
     const pendingClear = selectionClearTimersRef.current.get(messageId);
@@ -647,15 +721,23 @@ export default function LiveScreen() {
       }
       clearPendingUserMessage(userMessage.id);
       recordTurn({ transcript: userMessage.text, reply: result.reply, language: result.language, structured: result.structured });
-      if (realtimeStatusRef.current === 'disconnected') {
+      if (isFocusedRef.current && realtimeStatusRef.current === 'disconnected') {
+        const speechController = new AbortController();
+        replySpeechRef.current?.abort();
+        replySpeechRef.current = speechController;
+        const abortSpeech = () => speechController.abort();
+        controller.signal.addEventListener('abort', abortSpeech, { once: true });
         try {
-          if (result.language === 'hi') await speakText(result.reply, controller.signal, 1, 'hi', 'playback', true);
-          else await speakText(result.reply, controller.signal, 1, undefined, 'playback', true);
+          if (result.language === 'hi') await speakText(result.reply, speechController.signal, 1, 'hi', 'playback', true);
+          else await speakText(result.reply, speechController.signal, 1, undefined, 'playback', true);
         } catch (cause) {
-          if (mountedRef.current && !controller.signal.aborted) {
+          if (mountedRef.current && !controller.signal.aborted && !speechController.signal.aborted && isFocusedRef.current) {
             const reason = cause instanceof Error ? cause.message : 'Bolo could not play the AI voice.';
-            setError(`Asha replied, but the voice audio could not play. ${reason}`);
+            setChatError(`Asha replied, but the voice audio could not play. ${reason}`);
           }
+        } finally {
+          controller.signal.removeEventListener('abort', abortSpeech);
+          if (replySpeechRef.current === speechController) replySpeechRef.current = null;
         }
       }
       return true;
@@ -663,7 +745,7 @@ export default function LiveScreen() {
       if (forceFollowIdRef.current === userMessage.id) forceFollowIdRef.current = null;
       if (mountedRef.current) clearPendingUserMessage(userMessage.id);
       if (mountedRef.current && !controller.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : 'Asha could not answer right now.');
+        setChatError(cause instanceof Error ? cause.message : 'Asha could not answer right now.');
       }
       return false;
     } finally {
@@ -672,7 +754,7 @@ export default function LiveScreen() {
         if (mountedRef.current) setBusy(false);
       }
     }
-  }, [aiConsent, busy, chatHistory, clearPendingUserMessage, clientId, realtimeLocked, recordTurn, responseLanguage]);
+  }, [aiConsent, busy, chatHistory, clearPendingUserMessage, clientId, realtimeLocked, recordTurn, responseLanguage, setChatError, setError]);
 
   const updateRealtimeStatus = useCallback((status: RealtimeVoiceStatus) => {
     const previous = realtimeStatusRef.current;
@@ -686,7 +768,7 @@ export default function LiveScreen() {
     if (previous === 'connecting' && status !== 'connecting' && status !== 'disconnected') {
       observe('voice_connection_succeeded');
     }
-  }, []);
+  }, [setError]);
   const startNewConversation = useCallback(async (signal: AbortSignal) => {
     if (!mountedRef.current || signal.aborted) return;
     chatActivityRef.current += 1;
@@ -711,8 +793,8 @@ export default function LiveScreen() {
     // Only a transport failure or timeout before the call started proves there is no
     // connection. Configuration, rejected payloads, microphone, and peer errors keep their copy.
     const offline = connecting && (details?.kind === 'network' || details?.kind === 'timeout');
-    setError(offline ? LIVE_OFFLINE_MESSAGE : message);
-  }, []);
+    setVoiceError(offline ? LIVE_OFFLINE_MESSAGE : message);
+  }, [setVoiceError]);
   // Interrupted sessions keep their transcript on screen with a note that it is saved.
   const handleSessionEvent = useCallback((event: AshaSessionEvent) => {
     if (!mountedRef.current) return;
@@ -990,6 +1072,7 @@ export default function LiveScreen() {
       setChipWidths={setChipWidths}
       setConsentSheetOpen={setConsentSheetOpen}
       setError={setError}
+      setHideSuggestionsChipWidth={setHideSuggestionsChipWidth}
       setLanguageMenuOpen={setLanguageMenuOpen}
       setMicrophonePhase={setMicrophonePhase}
       setScrolledCompact={setScrolledCompact}
@@ -1012,6 +1095,7 @@ export default function LiveScreen() {
       voiceHeroTitle={voiceHeroTitle}
       wordDefinitionPhrase={wordDefinitionPhrase}
       wordSheetVisible={wordSheetVisible}
+      wrapHeaderForMinimize={wrapHeaderForMinimize}
     >
       <AiConsentGate actionLabel="Enable live practice" title="Before your first live conversation" onCloseSheet={() => setConsentSheetOpen(false)} presentation="sheet" reducedMotion={reducedMotion} sheetVisible={consentSheetOpen} />
     </LiveScreenView>

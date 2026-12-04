@@ -1,9 +1,11 @@
-import { fireEvent, render, within } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
+import * as mockReact from 'react';
+import { StyleSheet, View as MockView } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { createLiveStyles } from '../src/app/(tabs)/live';
 import { ChatMessageRow, phrasePlaybackKey } from '../src/components/chat-message-row';
+import { SHEET_EXIT_FALLBACK_MS } from '../src/components/sheet-exit';
 import type { ChatMessage, ScriptPreference } from '../src/state/app-state-types';
 import { hindiFont, lightColors } from '../src/theme';
 
@@ -11,7 +13,7 @@ jest.mock('lucide-react-native', () => ({
   AlertCircle: () => null,
   BookmarkPlus: () => null,
   Ellipsis: () => null,
-  Flag: () => null,
+  Flag: ({ color }: { color?: string }) => mockReact.createElement(MockView, { accessibilityHint: color, testID: 'chat-flag-icon' }),
   Lock: () => null,
   MessageCircle: () => null,
   Mic: () => null,
@@ -157,35 +159,59 @@ describe('ChatMessageRow legacy messages', () => {
     expect(onOpenPhrasePicker.mock.calls[0]).toHaveLength(1);
   });
 
-  it('moves Words, Listen and Report into an accessible more menu', async () => {
-    const { onOpenWordDefinition, onPlayReply, onReport, view } = await renderRow(legacyMessage, 'both');
-    expect(view.queryByLabelText(/Read reply aloud:/u)).toBeNull();
-    const more = view.getByLabelText('More actions: You can say: chaay mein cheeni kam daaliye.');
-    expect(more.props.accessibilityRole).toBe('button');
-    expect(StyleSheet.flatten(more.props.style)).toMatchObject({ minWidth: 44, minHeight: 44 });
-    await fireEvent.press(more);
-    const menu = view.getByTestId('chat-menu-asha-1');
-    expect(within(menu).getByRole('header')).toHaveTextContent('Asha’s reply: You can say: chaay mein cheeni kam daaliye.');
-    for (const label of ['Explore Hindi words:', 'Read reply aloud:', 'Report reply:']) {
-      const item = view.getByLabelText(new RegExp(`^${label}`, 'u'));
-      expect(item.props.accessibilityRole).toBe('button');
-      expect(StyleSheet.flatten(item.props.style).minHeight).toBeGreaterThanOrEqual(44);
+  it('moves Words, Listen and Report into an accessible more menu and waits for dismissal before running actions', async () => {
+    jest.useFakeTimers();
+    try {
+      const { onOpenWordDefinition, onPlayReply, onReport, view } = await renderRow(legacyMessage, 'both');
+      expect(view.queryByLabelText(/Read reply aloud:/u)).toBeNull();
+      const more = view.getByLabelText('More actions: You can say: chaay mein cheeni kam daaliye.');
+      expect(more.props.accessibilityRole).toBe('button');
+      expect(StyleSheet.flatten(more.props.style)).toMatchObject({ minWidth: 44, minHeight: 44 });
+      await fireEvent.press(more);
+      const menu = view.getByTestId('chat-menu-asha-1');
+      expect(within(menu).getByRole('header')).toHaveTextContent('Asha’s reply: You can say: chaay mein cheeni kam daaliye.');
+      for (const label of ['Explore Hindi words:', 'Read reply aloud:', 'Report reply:']) {
+        const item = view.getByLabelText(new RegExp(`^${label}`, 'u'));
+        expect(item.props.accessibilityRole).toBe('button');
+        expect(StyleSheet.flatten(item.props.style).minHeight).toBeGreaterThanOrEqual(44);
+      }
+      await fireEvent.press(view.getByLabelText(/^Read reply aloud:/u));
+      expect(onPlayReply).not.toHaveBeenCalled();
+      expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onPlayReply).toHaveBeenCalledTimes(1);
+      expect(onPlayReply).toHaveBeenCalledWith(legacyMessage);
+
+      await fireEvent.press(more);
+      await fireEvent.press(view.getByLabelText(/^Explore Hindi words:/u));
+      expect(onOpenWordDefinition).not.toHaveBeenCalled();
+      expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onOpenWordDefinition).toHaveBeenCalledWith('चाय में चीनी कम डालिए');
+
+      await fireEvent.press(more);
+      await fireEvent.press(view.getByLabelText(/^Report reply:/u));
+      expect(onReport).not.toHaveBeenCalled();
+      expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onReport).toHaveBeenCalledWith(legacyMessage);
+
+      await fireEvent.press(more);
+      await fireEvent.press(view.getByLabelText('Close menu'));
+      expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onReport).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
     }
-    await fireEvent.press(view.getByLabelText(/^Read reply aloud:/u));
-    expect(onPlayReply).toHaveBeenCalledWith(legacyMessage);
-    expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+  });
 
-    await fireEvent.press(more);
-    await fireEvent.press(view.getByLabelText(/^Explore Hindi words:/u));
-    expect(onOpenWordDefinition).toHaveBeenCalledWith('चाय में चीनी कम डालिए');
-
-    await fireEvent.press(more);
-    await fireEvent.press(view.getByLabelText(/^Report reply:/u));
-    expect(onReport).toHaveBeenCalledWith(legacyMessage);
-
-    await fireEvent.press(more);
-    await fireEvent.press(view.getByLabelText('Close menu'));
-    expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+  it('renders the failed queued report flag icon and label with high-contrast danger color', async () => {
+    const { view } = await renderRow(legacyMessage, 'both', {
+      queuedReport: { id: 'queued-1', state: 'failed', lastError: 'Rejected' },
+    });
+    expect(view.getByTestId('chat-flag-icon').props.accessibilityHint).toBe(lightColors.danger);
+    expect(StyleSheet.flatten(view.getByText('Couldn’t send').props.style).color).toBe(lightColors.danger);
   });
 
   it('reflects report state in the action row and disables the menu item', async () => {
@@ -271,9 +297,16 @@ describe('ChatMessageRow structured replies', () => {
     expect(onPlayPhrase).toHaveBeenCalledWith(structuredMessage, structuredMessage.structured!.phrases![0]);
     expect(onPlayReply).not.toHaveBeenCalled();
 
-    await fireEvent.press(view.getByLabelText(/^More actions:/u));
-    await fireEvent.press(view.getByLabelText(/^Read reply aloud:/u));
-    expect(onPlayReply).toHaveBeenCalledWith(structuredMessage);
+    jest.useFakeTimers();
+    try {
+      await fireEvent.press(view.getByLabelText(/^More actions:/u));
+      await fireEvent.press(view.getByLabelText(/^Read reply aloud:/u));
+      expect(onPlayReply).not.toHaveBeenCalled();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onPlayReply).toHaveBeenCalledWith(structuredMessage);
+    } finally {
+      jest.useRealTimers();
+    }
 
     const playing = await renderRow(structuredMessage, 'both', { playingPhrase: phrasePlaybackKey('asha-2', structuredMessage.structured!.phrases![0]!) });
     expect(playing.view.getByTestId('chat-phrase-asha-2-0-listen').props.accessibilityState).toMatchObject({ busy: true });
@@ -288,13 +321,21 @@ describe('ChatMessageRow structured replies', () => {
   });
 
   it('lets Save phrase choose between the taught phrase and the corrected form', async () => {
-    const { onOpenPhrasePicker, view } = await renderRow(structuredMessage, 'both');
-    await fireEvent.press(view.getByLabelText(/^Save phrase:/u));
-    expect(onOpenPhrasePicker).not.toHaveBeenCalled();
-    const menu = view.getByTestId('chat-menu-asha-2');
-    expect(within(menu).getByRole('header')).toHaveTextContent('Which phrase do you want to save?');
-    await fireEvent.press(view.getByLabelText('Save phrase: daaliye'));
-    expect(onOpenPhrasePicker).toHaveBeenCalledWith(structuredMessage, { devanagari: 'डालिए', romanized: 'daaliye', english: 'please put' });
+    jest.useFakeTimers();
+    try {
+      const { onOpenPhrasePicker, view } = await renderRow(structuredMessage, 'both');
+      await fireEvent.press(view.getByLabelText(/^Save phrase:/u));
+      expect(onOpenPhrasePicker).not.toHaveBeenCalled();
+      const menu = view.getByTestId('chat-menu-asha-2');
+      expect(within(menu).getByRole('header')).toHaveTextContent('Which phrase do you want to save?');
+      await fireEvent.press(view.getByLabelText('Save phrase: daaliye'));
+      expect(onOpenPhrasePicker).not.toHaveBeenCalled();
+      expect(view.queryByTestId('chat-menu-asha-2')).toBeNull();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onOpenPhrasePicker).toHaveBeenCalledWith(structuredMessage, { devanagari: 'डालिए', romanized: 'daaliye', english: 'please put' });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('saves the highlighted words instead of offering the structured phrases', async () => {
@@ -316,9 +357,16 @@ describe('ChatMessageRow structured replies', () => {
     const { onOpenPhrasePicker, onOpenWordDefinition, view } = await renderRow(single, 'latin');
     await fireEvent.press(view.getByLabelText(/^Save phrase:/u));
     expect(onOpenPhrasePicker).toHaveBeenCalledWith(single, structuredMessage.structured!.phrases![0]);
-    await fireEvent.press(view.getByLabelText(/^More actions:/u));
-    await fireEvent.press(view.getByLabelText(/^Explore Hindi words:/u));
-    // Words keeps the canonical Devanagari even for a latin-only learner.
-    expect(onOpenWordDefinition).toHaveBeenCalledWith('चाय में चीनी कम डालिए।');
+    jest.useFakeTimers();
+    try {
+      await fireEvent.press(view.getByLabelText(/^More actions:/u));
+      await fireEvent.press(view.getByLabelText(/^Explore Hindi words:/u));
+      expect(onOpenWordDefinition).not.toHaveBeenCalled();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      // Words keeps the canonical Devanagari even for a latin-only learner.
+      expect(onOpenWordDefinition).toHaveBeenCalledWith('चाय में चीनी कम डालिए।');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

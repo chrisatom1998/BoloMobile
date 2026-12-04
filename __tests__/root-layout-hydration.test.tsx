@@ -1,9 +1,10 @@
-import { render } from '@testing-library/react-native';
-import type { PropsWithChildren } from 'react';
+import { fireEvent, render } from '@testing-library/react-native';
+import type { PropsWithChildren, ReactElement } from 'react';
 
 import RootLayout from '@/app/_layout';
 
 let mockHydrated = false;
+const mockRouterReplace = jest.fn();
 
 jest.mock('@/state/app-state', () => ({
   AppStateProvider: ({ children }: PropsWithChildren) => children,
@@ -26,8 +27,13 @@ jest.mock('expo-router', () => {
     jest.fn(({ children }) => React.createElement(View, { testID: 'app-stack' }, children)),
     { Screen },
   );
-  return { Stack };
+  return {
+    Stack,
+    router: { replace: (...args: unknown[]) => mockRouterReplace(...args) },
+  };
 });
+
+import { Stack } from 'expo-router';
 
 describe('RootLayout hydration gate', () => {
   beforeEach(() => {
@@ -55,5 +61,38 @@ describe('RootLayout hydration gate', () => {
     expect(screen.getByTestId('stack-screen-privacy')).toBeTruthy();
     expect(screen.getByTestId('stack-screen-last-session')).toBeTruthy();
     expect(screen.getByTestId('stack-screen-scene/[id]')).toBeTruthy();
+
+    // Route group name "(tabs)" must never leak into iOS VoiceOver or Web Back labels.
+    const screenMock = Stack.Screen as unknown as jest.Mock;
+    const tabsCall = screenMock.mock.calls.find(([props]) => props.name === '(tabs)');
+    expect(tabsCall?.[0]?.options).toMatchObject({
+      headerShown: false,
+      title: 'Bolo',
+      headerBackTitle: 'Bolo',
+    });
+  });
+
+  it('routes Quick review header Done back when possible and replaces to Today on direct deep links', async () => {
+    mockHydrated = true;
+    await render(<RootLayout />);
+
+    const screenMock = Stack.Screen as unknown as jest.Mock;
+    const reviewCall = screenMock.mock.calls.find(([props]) => props.name === 'review');
+    expect(reviewCall).toBeTruthy();
+    const optionsFactory = reviewCall?.[0]?.options as (args: {
+      navigation: { canGoBack: () => boolean; goBack: () => void };
+    }) => { headerRight: () => ReactElement };
+
+    const goBack = jest.fn();
+    const withHistory = await render(optionsFactory({ navigation: { canGoBack: () => true, goBack } }).headerRight());
+    await fireEvent.press(withHistory.getByRole('button', { name: 'Done' }));
+    expect(goBack).toHaveBeenCalledTimes(1);
+    expect(mockRouterReplace).not.toHaveBeenCalled();
+
+    goBack.mockClear();
+    const coldLink = await render(optionsFactory({ navigation: { canGoBack: () => false, goBack } }).headerRight());
+    await fireEvent.press(coldLink.getByRole('button', { name: 'Done' }));
+    expect(goBack).not.toHaveBeenCalled();
+    expect(mockRouterReplace).toHaveBeenCalledWith('/');
   });
 });

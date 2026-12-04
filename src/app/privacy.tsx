@@ -1,5 +1,6 @@
 import { ExternalLink } from 'lucide-react-native';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { showAppAlert } from '@/lib/app-alert';
@@ -10,6 +11,7 @@ import { makeStyles, radius, spacing, useSharedStyles, useTheme, type } from '@/
 export default function PrivacyScreen() {
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
+  const insets = useSafeAreaInsets();
   function openPage(page: PublicPage, title: string) {
     void openPublicPage(page).catch((error: unknown) => {
       showAppAlert(`Could not open ${title}`, error instanceof Error ? error.message : 'Check your connection and try again.');
@@ -17,7 +19,12 @@ export default function PrivacyScreen() {
   }
 
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} style={sharedStyles.screen}>
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={[styles.content, Platform.OS === 'android' && { paddingBottom: spacing.xxl + insets.bottom }]}
+      style={sharedStyles.screen}
+      testID="privacy-scroll"
+    >
       <Text style={sharedStyles.eyebrow}>Effective September 11, 2026</Text>
       <Text style={sharedStyles.heading}>Privacy & data use</Text>
       <Text style={sharedStyles.body}>AI data-use consent notice version {AI_CONSENT_VERSION}</Text>
@@ -36,7 +43,7 @@ export default function PrivacyScreen() {
         Starting live voice requests microphone permission and opens a peer media stream. Your microphone stays on continuously until you mute it by tapping the orb. Tap again to unmute; you can speak while Asha is speaking. The stream and its tracks are released when you tap End (the close control), leave the screen, or the app leaves the foreground. Minimizing Asha keeps that same live session while you browse other screens in Bolo; it still ends when you tap End or the app leaves the foreground. Live voice does not create a recording file or capture microphone audio in the background. To tailor a live session, Bolo also sends your learner level, the suggested lesson, and a few of its phrases and your saved phrases. During the call Asha can ask the app for your on-device lesson and progress summary, save a phrase only after you approve it in the app, and record lesson practice; those requests and their results pass through OpenAI. Pronunciation recording begins only after its record control and stops when you tap Stop, leave the screen, or after 15 seconds; its temporary file is deleted after each request or cleanup. Bolo does not record in the background.
       </Section>
       <Section title="Delete data or withdraw consent">
-        Bolo keeps learning preferences, scene mastery, review schedules, reminder settings, saved phrases, and up to 30 days of content-free reliability counts on this device. Those counters never include content or identifiers and are never uploaded. You can withdraw AI consent in Settings. This disables generated AI voice playback and connected coaching and removes any reports still waiting in the send queue without sending them; written scenes, bundled lesson audio, saved phrases, review, and recent local chat history remain available offline. Clear chat in Practice with Asha removes only the saved typed and voice chat from this device; it does not delete reports already submitted. Clear chat also deletes every past chat in Chat history, and you can delete a single past chat from its own screen. Clear chat also removes the transcript lines and saved-phrase and lesson notes from every session in the Asha session log, keeping only each session&apos;s date, length, and how it ended, and it keeps reports still waiting to be sent so they go out under your existing consent. You can also use Delete Bolo data to delete reports associated with this installation, clear all local data including diagnostics, chat history, past chats, the Asha session log, and any reports still waiting in the send queue, and replace its random identifier; it also ends a live voice call in progress. Bolo keeps the current identifier if deletion fails so you can retry. Uninstalling clears local data but does not itself send a report-deletion request, so use Settings before uninstalling if you have submitted reports.
+        Bolo keeps learning preferences, scene mastery, review schedules, reminder settings, saved phrases, and up to 30 days of content-free reliability counts on this device. Those counters never include content or identifiers and are never uploaded. You can withdraw AI consent in Settings. This disables generated AI voice playback and connected coaching and removes any reports still waiting in the send queue without sending them; written scenes, bundled lesson audio, saved phrases, review, and recent local chat history remain available offline. Clear chat in Practice with Asha removes only the saved typed and voice chat from this device; it does not delete reports already submitted. Clear chat also deletes every past chat in Chat history, and you can delete a single past chat from its own screen. Clear chat also removes the transcript lines and saved-phrase and lesson notes from every session in the Asha session log, keeping only each session&apos;s date, length, and how it ended, and it keeps reports still waiting to be sent so they go out under your existing consent. You can also use Delete Bolo data to delete reports associated with this installation, clear all local data including diagnostics, chat history, past chats, the Asha session log, and any reports still waiting in the send queue, and replace its random identifier; it also ends a live voice call in progress. If Bolo cannot reach its server, local data is still cleared and the identifier is replaced, and Bolo shows the old app ID so you can contact support to delete any remaining server reports. Uninstalling clears local data but does not itself send a report-deletion request, so use Settings before uninstalling if you have submitted reports.
       </Section>
       <Section title="Children">
         Bolo is a general-audience language-learning app and is not directed to children under 13. A parent or guardian who believes a child submitted personal information can use the Support page to request help or deletion.

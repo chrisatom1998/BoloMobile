@@ -1,6 +1,7 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getObservabilitySnapshot, type ObservabilityEvent, type ObservabilitySnapshot } from '@/lib/observability';
 import { makeStyles, radius, spacing, useSharedStyles, type } from '@/theme';
@@ -27,6 +28,7 @@ const eventLabels: Record<ObservabilityEvent, string> = {
 export default function DiagnosticsScreen() {
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
+  const insets = useSafeAreaInsets();
   const [snapshot, setSnapshot] = useState<ObservabilitySnapshot>({ days: {} });
   const [loading, setLoading] = useState(true);
   useFocusEffect(useCallback(() => {
@@ -43,7 +45,12 @@ export default function DiagnosticsScreen() {
   const rows = Object.entries(snapshot.days).sort(([a], [b]) => b.localeCompare(a));
 
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} style={sharedStyles.screen}>
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={[styles.content, Platform.OS === 'android' && { paddingBottom: spacing.xxl + insets.bottom }]}
+      style={sharedStyles.screen}
+      testID="diagnostics-scroll"
+    >
       <View style={styles.notice}>
         <Text style={styles.title}>Content-free, local diagnostics</Text>
         <Text style={styles.body}>Bolo stores only daily event counts and total request duration for up to 30 days. It never puts messages, transcripts, audio, phrases, identifiers, or error text in these counters. Nothing here is uploaded.</Text>

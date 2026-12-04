@@ -1,5 +1,5 @@
 import { Settings } from 'lucide-react-native';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 
 import { AshaMinimizeButton, AshaSwipeToMinimize } from '@/components/asha-minimize-control';
 import { JournalDisplay } from '@/components/journal-chrome';
@@ -24,11 +24,13 @@ export function LiveScreenHeader({
   router,
   setActiveMode,
   styles,
+  wrapHeaderForMinimize,
 }: LiveScreenViewProps) {
   const nextLanguage = responseLanguage === 'hi' ? 'en' : 'hi';
   const languageLabel = responseLanguage === 'hi'
     ? 'Asha voice language: Hindi. Switch to English'
     : 'Asha voice language: English. Switch to Hindi';
+  const canMinimize = floatingAsha.available && aiConsent && realtimeStatus !== 'disconnected';
 
   const selectMode = (mode: 'voice' | 'chat') => {
     if (mode === activeMode) return;
@@ -41,7 +43,7 @@ export function LiveScreenHeader({
       style={[
         styles.topbar,
         reflowHeaderLayout && !accessibilityCompact && styles.topbarLarge,
-        accessibilityCompact && styles.topbarCompact,
+        (accessibilityCompact || (canMinimize && wrapHeaderForMinimize && !reflowHeaderLayout)) && styles.topbarCompact,
       ]}
       testID="asha-header-topbar"
     >
@@ -52,10 +54,10 @@ export function LiveScreenHeader({
       </View>
 
       {aiConsent && !composingAtLargeText ? (
-        <View accessibilityLabel="Asha mode" accessibilityRole="tablist" style={styles.modeToggle} testID="asha-mode-toggle">
+        <View accessibilityLabel="Asha mode" style={styles.modeToggle} testID="asha-mode-toggle">
           <Pressable
             accessibilityLabel="Voice mode"
-            accessibilityRole="tab"
+            accessibilityRole="button"
             accessibilityState={{ selected: activeMode === 'voice' }}
             onPress={() => selectMode('voice')}
             style={[styles.modeToggleTab, activeMode === 'voice' && styles.modeToggleTabActive]}
@@ -65,7 +67,7 @@ export function LiveScreenHeader({
           </Pressable>
           <Pressable
             accessibilityLabel="Chat mode"
-            accessibilityRole="tab"
+            accessibilityRole="button"
             accessibilityState={{ selected: activeMode === 'chat' }}
             onPress={() => selectMode('chat')}
             style={[styles.modeToggleTab, activeMode === 'chat' && styles.modeToggleTabActive]}
@@ -97,7 +99,7 @@ export function LiveScreenHeader({
               </Text>
             </Pressable>
           ) : null}
-          {floatingAsha.available && aiConsent && realtimeStatus !== 'disconnected' ? (
+          {canMinimize ? (
             <AshaMinimizeButton onPress={floatingAsha.minimize} />
           ) : null}
           <Pressable
@@ -107,16 +109,22 @@ export function LiveScreenHeader({
             style={styles.headerSettings}
             testID="asha-settings"
           >
-            <Settings accessibilityLabel="Settings" accessible={false} color={colors.ink} size={20} strokeWidth={2} />
+            <Settings aria-hidden color={colors.ink} size={20} strokeWidth={2} />
           </Pressable>
         </View>
       )}
     </View>
   );
 
+  // On web, Expo's NativeTabs pill bar is fixed at the top of the viewport (y=24..64px),
+  // so Asha's header starts below it rather than sitting behind the tab bar.
+  const headerTopPadding = Platform.OS === 'web'
+    ? insets.top + layout.webTabBarInset + spacing.sm
+    : insets.top + spacing.xs;
+
   return (
-    <View style={[styles.screenHeader, { paddingTop: insets.top + spacing.xs }]}>
-      {floatingAsha.available
+    <View style={[styles.screenHeader, { paddingTop: headerTopPadding }]} testID="asha-screen-header">
+      {canMinimize
         ? <AshaSwipeToMinimize onMinimize={floatingAsha.minimize}>{headerTopbar}</AshaSwipeToMinimize>
         : headerTopbar}
     </View>

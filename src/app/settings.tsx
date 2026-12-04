@@ -3,6 +3,7 @@ import { useRouter, type Href } from 'expo-router';
 import { Activity, ArchiveRestore, Bell, ChevronRight, DatabaseBackup, ExternalLink, FileDown, FileText, Languages, LifeBuoy, LockKeyhole, ShieldCheck, Sparkles, Trash2 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AiConsentGate } from '@/components/ai-consent-gate';
 import { SegmentedControl } from '@/components/segmented-control';
@@ -11,7 +12,7 @@ import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { showAppAlert } from '@/lib/app-alert';
 import { openPublicPage, type PublicPage } from '@/lib/public-pages';
 import { observe } from '@/lib/observability';
-import { applyRestoredReminder, cancelOtherPracticeReminders, cancelPracticeReminder, clearAllPracticeReminders, NotificationPermissionError, schedulePracticeReminder } from '@/lib/practice-reminder';
+import { applyRestoredReminder, cancelOtherPracticeReminders, cancelPracticeReminder, clearAllPracticeReminders, NotificationPermissionError, schedulePracticeReminder, supportsPracticeReminders } from '@/lib/practice-reminder';
 import { parseProgressBackup, progressBackupFileName, serializeProgressBackup, type ProgressBackup } from '@/lib/progress-backup';
 import { pickProgressBackupText, ProgressBackupFileError, shareProgressBackup } from '@/lib/progress-backup-file';
 import { DEFAULT_MOTION_PREFERENCE, defaultLearnerProfile, defaultReminderSettings } from '@/lib/storage';
@@ -27,20 +28,65 @@ export function formatReminderTime(hour: number, minute = 0) {
   return `${normalizedHour % 12 || 12}:${String(normalizedMinute).padStart(2, '0')} ${normalizedHour >= 12 ? 'PM' : 'AM'}`;
 }
 
-/** Morning, lunch, and evening choices; a time restored from a backup stays listed so it still shows as selected. */
+/** Morning, lunch, and evening choices; a non-preset time from a lesson offer or backup stays listed with its exact minutes. */
 const reminderPresetHours = [7, 9, 12, 18, 19, 20, 21] as const;
-function reminderHours(savedHour?: number) {
-  const hours: number[] = [...reminderPresetHours];
-  if (savedHour !== undefined && !hours.includes(savedHour)) hours.push(savedHour);
-  return hours.sort((a, b) => a - b);
+
+type ReminderTimeOption = { hour: number; minute: number; value: string };
+
+function normalizeReminderClock(hour: number, minute = 0) {
+  return {
+    hour: Math.min(23, Math.max(0, Math.round(hour))),
+    minute: Math.min(59, Math.max(0, Math.round(minute))),
+  };
 }
 
-const motionDescriptions: Record<MotionPreference, string> = {
-  system: Platform.OS === 'android' ? 'Follows your phone’s Remove animations setting.' : 'Follows your iPhone’s Reduce Motion setting.',
+function reminderTimeValue(hour: number, minute = 0) {
+  const normalized = normalizeReminderClock(hour, minute);
+  return `${normalized.hour}:${normalized.minute}`;
+}
+
+function reminderTimeOptions(saved?: { hour: number; minute: number }): ReminderTimeOption[] {
+  const slots: ReminderTimeOption[] = reminderPresetHours.map((hour) => ({
+    hour,
+    minute: 0,
+    value: reminderTimeValue(hour, 0),
+  }));
+  if (saved) {
+    const normalized = normalizeReminderClock(saved.hour, saved.minute);
+    const value = reminderTimeValue(normalized.hour, normalized.minute);
+    if (!slots.some((slot) => slot.value === value)) {
+      slots.push({ ...normalized, value });
+    }
+  }
+  return slots.sort((a, b) => (a.hour * 60 + a.minute) - (b.hour * 60 + b.minute));
+}
+
+function parseReminderTimeValue(value: string): { hour: number; minute: number } | undefined {
+  if (value === 'off') return undefined;
+  const [hourPart, minutePart = '0'] = value.split(':');
+  return normalizeReminderClock(Number(hourPart), Number(minutePart));
+}
+
+const motionDescriptions: Record<Exclude<MotionPreference, 'system'>, string> = {
   gentle: 'Uses calm, short transitions. This is Bolo’s default.',
   lively: 'Adds more movement to progress, feedback, captions, and the voice orb.',
   reduced: 'Turns off nonessential movement.',
 };
+
+function motionDescription(preference: MotionPreference) {
+  if (preference === 'system') {
+    if (Platform.OS === 'android') return 'Follows your Android device’s Remove animations setting.';
+    if (Platform.OS === 'web') return 'Follows your browser or system’s Reduce Motion setting.';
+    return 'Follows your iPhone’s Reduce Motion setting.';
+  }
+  return motionDescriptions[preference];
+}
+
+function motionPriorityCopy() {
+  if (Platform.OS === 'android') return 'Your Android device’s Remove animations setting always takes priority.';
+  if (Platform.OS === 'web') return 'Your browser or system’s Reduce Motion setting always takes priority.';
+  return 'Your iPhone’s Reduce Motion setting always takes priority.';
+}
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -48,11 +94,13 @@ export default function SettingsScreen() {
   const { colors } = useTheme();
   const sharedStyles = useSharedStyles();
   const styles = useStyles();
+  const insets = useSafeAreaInsets();
   const { fontScale, width: windowWidth } = useWindowDimensions();
   const largeTextLayout = useLargeTextLayout();
   const { aiConsent, clearAllData, clientId, setAiConsent } = state;
   const learnerProfile = state.learnerProfile ?? { ...defaultLearnerProfile(), completed: true };
   const reminder = state.reminder ?? defaultReminderSettings();
+  const remindersSupported = supportsPracticeReminders();
   const motionPreference = state.motionPreference ?? DEFAULT_MOTION_PREFERENCE;
   const stackMotionPreferences = fontScale >= 1.2 || windowWidth < 360;
   const { restoreProgress, setGoal, setMotionPreference, setReminder, updateLearnerProfile } = state;
@@ -64,6 +112,7 @@ export default function SettingsScreen() {
   const mountedRef = useRef(true);
   const deletionRef = useRef<AbortController | null>(null);
   const deletionInFlightRef = useRef(false);
+  const savingReminderRef = useRef(false);
   const withdrawalInFlightRef = useRef(false);
 
   useEffect(() => () => {
@@ -177,8 +226,9 @@ export default function SettingsScreen() {
     );
   }
 
-  async function changeReminder(hour?: number) {
-    if (savingReminder) return;
+  async function changeReminder(hour?: number, minute = 0) {
+    if (!remindersSupported || savingReminderRef.current) return;
+    savingReminderRef.current = true;
     setSavingReminder(true);
     try {
       // The current notification is only cancelled once the new setting is
@@ -201,7 +251,9 @@ export default function SettingsScreen() {
         return;
       }
       // Schedule the new time alongside the current notification rather than replacing it.
-      const next = await schedulePracticeReminder({ ...reminder, notificationId: null }, hour);
+      const next = minute
+        ? await schedulePracticeReminder({ ...reminder, notificationId: null }, hour, minute)
+        : await schedulePracticeReminder({ ...reminder, notificationId: null }, hour);
       if (!(await setReminder(next).catch(() => false))) {
         await cancelPracticeReminder(next).catch(() => undefined);
         return;
@@ -220,15 +272,21 @@ export default function SettingsScreen() {
         throw new Error('A second reminder may still be scheduled. Check your reminders and try again.');
       }
     } catch (error) {
-      if (error instanceof NotificationPermissionError) {
-        showAppAlert('Could not update reminder', error.message, [
-          { text: 'Not now', style: 'cancel' },
-          { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } },
-        ]);
-      } else {
-        showAppAlert('Could not update reminder', error instanceof Error ? error.message : 'Try again from system settings.');
+      if (mountedRef.current) {
+        if (error instanceof NotificationPermissionError) {
+          const actions = Platform.OS === 'web'
+            ? [{ text: 'OK', style: 'cancel' as const }]
+            : [
+                { text: 'Not now', style: 'cancel' as const },
+                { text: 'Open Settings', onPress: () => { void Linking.openSettings().catch(() => {}); } },
+              ];
+          showAppAlert('Could not update reminder', error.message, actions);
+        } else {
+          showAppAlert('Could not update reminder', error instanceof Error ? error.message : 'Try again from system settings.');
+        }
       }
     } finally {
+      savingReminderRef.current = false;
       if (mountedRef.current) setSavingReminder(false);
     }
   }
@@ -337,7 +395,12 @@ export default function SettingsScreen() {
   }
 
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} style={sharedStyles.screen}>
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={[styles.content, Platform.OS === 'android' && { paddingBottom: spacing.xxl + insets.bottom }]}
+      style={sharedStyles.screen}
+      testID="settings-scroll"
+    >
       <View style={styles.card}>
         <View style={[styles.row, largeTextLayout && styles.rowLarge]} testID="settings-learning-row">
           <View style={styles.icon}><Languages color={colors.ink} size={22} /></View>
@@ -405,31 +468,37 @@ export default function SettingsScreen() {
           testID="motion-preference-control"
           value={motionPreference}
         />
-        <Text accessibilityLiveRegion="polite" style={styles.detail}>{motionDescriptions[motionPreference]}</Text>
-        <Text style={styles.motionPriority}>{Platform.OS === 'android' ? 'Your phone’s Remove animations setting always takes priority.' : 'Your iPhone’s Reduce Motion setting always takes priority.'}</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.detail}>{motionDescription(motionPreference)}</Text>
+        <Text style={styles.motionPriority}>{motionPriorityCopy()}</Text>
       </View>
 
-      <View style={styles.card}>
-        <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
-        <View style={styles.icon}><Bell color={colors.brand} size={22} /></View>
-          <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Practice reminder</Text><Text style={styles.body}>{reminder.enabled ? `Daily at ${formatReminderTime(reminder.hour, reminder.minute)}` : 'Off · reminders stay on this device'}</Text></View>
+      {remindersSupported ? (
+        <View style={styles.card}>
+          <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
+          <View style={styles.icon}><Bell color={colors.brand} size={22} /></View>
+            <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Practice reminder</Text><Text style={styles.body}>{reminder.enabled ? `Daily at ${formatReminderTime(reminder.hour, reminder.minute)}` : 'Off · reminders stay on this device'}</Text></View>
+          </View>
+          <SegmentedControl
+            accessibilityLabel="Practice reminder time"
+            columnCount={2}
+            compact
+            disabled={savingReminder}
+            disabledHint="Bolo is updating your reminder."
+            onValueChange={(next) => {
+              const parsed = parseReminderTimeValue(next);
+              void changeReminder(parsed?.hour, parsed?.minute);
+            }}
+            options={[
+              { label: 'Off', value: 'off' },
+              ...reminderTimeOptions(reminder.enabled ? { hour: reminder.hour, minute: reminder.minute } : undefined)
+                .map(({ hour, minute, value }) => ({ label: formatReminderTime(hour, minute), value })),
+            ]}
+            stackedAtLargeText
+            testID="practice-reminder-control"
+            value={reminder.enabled ? reminderTimeValue(reminder.hour, reminder.minute) : 'off'}
+          />
         </View>
-        <SegmentedControl
-          accessibilityLabel="Practice reminder time"
-          columnCount={2}
-          compact
-          disabled={savingReminder}
-          disabledHint="Bolo is updating your reminder."
-          onValueChange={(next) => void changeReminder(next === 'off' ? undefined : Number(next))}
-          options={[
-            { label: 'Off', value: 'off' },
-            ...reminderHours(reminder.enabled ? reminder.hour : undefined).map((hour) => ({ label: formatReminderTime(hour), value: String(hour) })),
-          ]}
-          stackedAtLargeText
-          testID="practice-reminder-control"
-          value={reminder.enabled ? String(reminder.hour) : 'off'}
-        />
-      </View>
+      ) : null}
 
       {aiConsent ? (
         <View style={styles.card}>
@@ -513,7 +582,7 @@ export default function SettingsScreen() {
           <View style={styles.icon}><DatabaseBackup color={colors.danger} size={22} /></View>
           <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Delete Bolo data</Text><Text style={styles.body}>Reports and this device&apos;s local data</Text></View>
         </View>
-        <Text style={styles.detail}>Deletes any reports you sent from this phone, then erases your phrases, progress and settings here. If Bolo can&apos;t reach its server, nothing is erased and you can try again.</Text>
+        <Text style={styles.detail}>Deletes any reports you sent from this installation, then erases your phrases, progress, chat history, and settings on this device and replaces your random app identifier. If Bolo can’t reach the server, data on this device is still deleted and Bolo shows your old app ID so you can ask support to remove any remaining reports.</Text>
         <Pressable accessibilityRole="button" accessibilityState={{ disabled: deleting }} disabled={deleting} onPress={confirmDeletion} style={[styles.destructiveButton, deleting && styles.disabled]}>
           <Trash2 color={colors.danger} size={18} /><Text style={styles.destructiveText}>{deleting ? 'Deleting…' : 'Delete my Bolo data'}</Text>
         </Pressable>

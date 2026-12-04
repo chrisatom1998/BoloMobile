@@ -1,4 +1,5 @@
 import { fireEvent, render } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 jest.mock('lucide-react-native', () => ({
   Check: () => null,
@@ -90,6 +91,22 @@ describe('RecallRevealPractice', () => {
 
     expect(view.getByTestId('scene-recall-reveal-hidden')).toBeTruthy();
     expect(onResolve).not.toHaveBeenCalled();
+  });
+
+  it('wraps and shrinks grade buttons so large text does not overflow horizontally', async () => {
+    const view = await renderPractice();
+    await fireEvent.press(view.getByLabelText('Reveal the Hindi answer'));
+
+    expect(StyleSheet.flatten(view.getByTestId('scene-recall-reveal-grade-row').props.style)).toMatchObject({
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+    });
+    for (const testId of ['scene-recall-reveal-needs-work', 'scene-recall-reveal-got-it']) {
+      const style = StyleSheet.flatten(view.getByTestId(testId).props.style);
+      expect(style.flexGrow).toBe(1);
+      expect(style.flexShrink).toBe(1);
+      expect(style.flex).toBeUndefined();
+    }
   });
 });
 

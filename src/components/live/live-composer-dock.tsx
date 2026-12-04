@@ -8,8 +8,16 @@ import type { LiveScreenViewProps } from '@/components/live/live-screen-types';
 import { interruptedCopy, LIVE_OFFLINE_MESSAGE } from '@/components/live/live-helpers';
 import { LiveComposer } from '@/components/live-composer';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
+import { LIVE_MIC_EXPLAINER } from '@/lib/live-microphone';
 import { LIVE_MIC_PERMISSION_MESSAGE } from '@/lib/live-permission';
 import { layout, spacing } from '@/theme';
+
+const chatCallStatusCopy = {
+  connecting: 'Connecting to Asha…',
+  ready: 'Live call · Muted',
+  recording: 'Live call · Listening',
+  responding: 'Live call · Asha is speaking',
+} as const;
 
 export function LiveComposerDock({
   accessibilityCompact,
@@ -25,12 +33,14 @@ export function LiveComposerDock({
   composerMicDisabled,
   composerMicLabel,
   composerRef,
+  endVoiceCall,
   error,
   hasTranscriptMessages,
   insets,
   interruptedReason,
   keyboardCoversTabBar,
   liveConfigError,
+  microphonePhase,
   pendingUserMessage,
   pressComposerMic,
   realtimeLocked,
@@ -40,18 +50,86 @@ export function LiveComposerDock({
   setChipClipWidth,
   setChipWidths,
   setError,
+  setHideSuggestionsChipWidth,
+  setMicrophonePhase,
   setSuggestionsOpen,
   styles,
   suggestionsOpen,
 }: LiveScreenViewProps) {
   const collapseSuggestions = accessibilityCompact || hasTranscriptMessages;
+  const bottomPadding = Platform.OS === 'ios'
+    ? spacing.sm
+    : Platform.OS === 'web'
+      ? spacing.md
+      : keyboardCoversTabBar
+        ? spacing.sm
+        : Math.max(spacing.md, insets.bottom + 52);
 
   return aiConsent ? (
     <SafeAreaView
       edges={Platform.OS === 'ios' && !keyboardCoversTabBar ? { bottom: 'additive' } : {}}
-      style={[styles.composer, Platform.OS === 'ios' ? { paddingBottom: spacing.sm } : { paddingBottom: Math.max(spacing.md, insets.bottom + 52) }]}
+      style={[styles.composer, { paddingBottom: bottomPadding }]}
       testID="live-composer-area"
     >
+      {realtimeStatus !== 'disconnected' ? (
+        <View style={styles.chatCallBar} testID="chat-live-call-bar">
+          <View style={styles.chatCallStatus}>
+            <View style={[styles.statusDot, realtimeStatus === 'recording' && styles.statusDotLive]} />
+            <Text accessibilityLiveRegion="polite" style={styles.chatCallStatusText}>
+              {chatCallStatusCopy[realtimeStatus]}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityLabel="End live voice session"
+            accessibilityRole="button"
+            onPress={endVoiceCall}
+            style={styles.chatCallEnd}
+            testID="chat-end-call"
+          >
+            <X color={colors.danger} size={16} strokeWidth={2.2} />
+            <Text style={styles.chatCallEndText}>End call</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {microphonePhase === 'explaining' ? (
+        <View style={styles.noticeBanner} testID="composer-mic-explainer">
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <Mic color={colors.brandText} size={16} />
+          </View>
+          <Text accessibilityLiveRegion="polite" style={styles.noticeText}>{LIVE_MIC_EXPLAINER}</Text>
+        </View>
+      ) : null}
+      {microphonePhase === 'denied' ? (
+        <>
+          <View style={styles.errorBanner} testID="composer-mic-denied">
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <AlertCircle color={colors.danger} size={16} />
+            </View>
+            <Text accessibilityRole="alert" style={styles.error}>The microphone is off. {LIVE_MIC_PERMISSION_MESSAGE}</Text>
+            <Pressable
+              accessibilityLabel="Dismiss microphone notice"
+              accessibilityRole="button"
+              hitSlop={10}
+              onPress={() => setMicrophonePhase('idle')}
+              testID="composer-mic-denied-dismiss"
+            >
+              <X color={colors.muted} size={16} />
+            </Pressable>
+          </View>
+          {Platform.OS !== 'web' ? (
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel="Open Settings to allow microphone access"
+              hitSlop={8}
+              onPress={() => void Linking.openSettings().catch(() => undefined)}
+              style={styles.settingsLink}
+              testID="composer-mic-open-settings"
+            >
+              <Text style={styles.settingsLinkText}>Open Settings</Text>
+            </Pressable>
+          ) : null}
+        </>
+      ) : null}
       {busy && pendingUserMessage ? (
         <View style={styles.thinkingRow}>
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -84,8 +162,8 @@ export function LiveComposerDock({
           <Text style={styles.settingsLinkText}>Go to today’s lesson</Text>
         </Pressable>
       ) : null}
-      {error === LIVE_MIC_PERMISSION_MESSAGE && Platform.OS !== 'web' ? (
-        <Pressable accessibilityRole="link" accessibilityLabel="Open Settings to allow microphone access" hitSlop={8} onPress={() => void Linking.openSettings()} style={styles.settingsLink}>
+      {error === LIVE_MIC_PERMISSION_MESSAGE && Platform.OS !== 'web' && microphonePhase !== 'denied' ? (
+        <Pressable accessibilityRole="link" accessibilityLabel="Open Settings to allow microphone access" hitSlop={8} onPress={() => void Linking.openSettings().catch(() => undefined)} style={styles.settingsLink}>
           <Text style={styles.settingsLinkText}>Open Settings</Text>
         </Pressable>
       ) : null}
@@ -128,7 +206,13 @@ export function LiveComposerDock({
               testID="live-example-chips"
             >
               {collapseSuggestions ? (
-                <View style={styles.exampleSpacer}>
+                <View
+                  onLayout={(event) => {
+                    const width = event.nativeEvent.layout.width;
+                    setHideSuggestionsChipWidth((current) => (current === width ? current : width));
+                  }}
+                  style={styles.exampleSpacer}
+                >
                   <Pressable
                     accessibilityLabel="Hide suggestions"
                     accessibilityRole="button"

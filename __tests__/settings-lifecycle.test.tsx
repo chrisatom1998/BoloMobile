@@ -1,9 +1,14 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, Linking, Platform, StyleSheet } from 'react-native';
 
 const mockPush = jest.fn();
 const mockUseAppState = jest.fn();
 const mockSetMotionPreference = jest.fn();
+let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
+
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => mockSafeAreaInsets,
+}));
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush }),
@@ -49,6 +54,7 @@ jest.mock('@/lib/practice-reminder', () => ({
     minute,
     notificationId: 'test-reminder',
   })),
+  supportsPracticeReminders: jest.fn(() => true),
 }));
 
 jest.mock('@/services/bolo-api', () => ({
@@ -64,8 +70,9 @@ jest.mock('@/state/app-state', () => ({
 }));
 
 import SettingsScreen, { formatReminderTime } from '../src/app/settings';
+import * as segmentedControlModule from '../src/components/segmented-control';
 import { showAppAlert } from '../src/lib/app-alert';
-import { cancelOtherPracticeReminders, cancelPracticeReminder, clearAllPracticeReminders, schedulePracticeReminder } from '../src/lib/practice-reminder';
+import { cancelOtherPracticeReminders, cancelPracticeReminder, clearAllPracticeReminders, NotificationPermissionError, schedulePracticeReminder, supportsPracticeReminders } from '../src/lib/practice-reminder';
 import { syncOutbox } from '../src/lib/sync-outbox';
 import { deleteMobileData } from '../src/services/bolo-api';
 
@@ -74,6 +81,7 @@ const clearAllPracticeRemindersMock = clearAllPracticeReminders as jest.MockedFu
 const cancelOtherPracticeRemindersMock = cancelOtherPracticeReminders as jest.MockedFunction<typeof cancelOtherPracticeReminders>;
 const cancelPracticeReminderMock = cancelPracticeReminder as jest.MockedFunction<typeof cancelPracticeReminder>;
 const schedulePracticeReminderMock = schedulePracticeReminder as jest.MockedFunction<typeof schedulePracticeReminder>;
+const supportsPracticeRemindersMock = supportsPracticeReminders as jest.MockedFunction<typeof supportsPracticeReminders>;
 const deleteMobileDataMock = deleteMobileData as jest.MockedFunction<typeof deleteMobileData>;
 
 type AlertAction = {
@@ -116,6 +124,7 @@ describe('SettingsScreen lifecycle and UI', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
     clearAllData = jest.fn(async () => undefined);
     setAiConsent = jest.fn(async (_consent: boolean) => true);
     mockUseAppState.mockReturnValue({
@@ -533,6 +542,39 @@ describe('SettingsScreen lifecycle and UI', () => {
     expect(mockPush).toHaveBeenCalledWith('/privacy');
   });
 
+  it('hides the practice reminder card when reminders are unsupported on web', async () => {
+    supportsPracticeRemindersMock.mockReturnValueOnce(false);
+    const view = await render(<SettingsScreen />);
+
+    expect(view.queryByTestId('practice-reminder-control')).toBeNull();
+    expect(view.queryByText('Practice reminder')).toBeNull();
+  });
+
+  it('guards Linking.openSettings rejections when notification permission is denied', async () => {
+    const originalOS = Platform.OS;
+    const openSettingsSpy = jest.spyOn(Linking, 'openSettings').mockRejectedValueOnce(new Error('cannot open'));
+    schedulePracticeReminderMock.mockRejectedValueOnce(new NotificationPermissionError('Notification permission is off.'));
+    try {
+      const view = await render(<SettingsScreen />);
+      await fireEvent.press(view.getByLabelText('Practice reminder time: 7:00 AM'));
+      await flushMicrotasks();
+
+      expect(() => runAlertAction('Could not update reminder', 'Open Settings')).not.toThrow();
+      await flushMicrotasks();
+      expect(openSettingsSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+      openSettingsSpy.mockRestore();
+    }
+  });
+
+  it('describes offline local deletion truthfully in the Delete Bolo data card', async () => {
+    const view = await render(<SettingsScreen />);
+
+    expect(view.getByText(/data on this device is still deleted and Bolo shows your old app ID/u)).toBeTruthy();
+    expect(view.queryByText(/nothing is erased/u)).toBeNull();
+  });
+
   it('stacks settings rows and keeps link-card copy full width at accessibility text sizes', async () => {
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
@@ -546,6 +588,116 @@ describe('SettingsScreen lifecycle and UI', () => {
     }
     finally {
       await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
+  it('shows exact non-zero saved reminder minutes without falsely selecting the :00 preset', async () => {
+    const setReminder = jest.fn(async () => true);
+    mockUseAppState.mockReturnValue({
+      ...mockUseAppState(),
+      reminder: { enabled: true, hour: 19, minute: 42, notificationId: 'offer-reminder' },
+      setReminder,
+    });
+
+    const view = await render(<SettingsScreen />);
+    expect(view.getByText('Daily at 7:42 PM')).toBeTruthy();
+    expect(view.getByLabelText('Practice reminder time: 7:42 PM').props.accessibilityState).toEqual({ disabled: false, selected: true });
+    expect(view.getByLabelText('Practice reminder time: 7:00 PM').props.accessibilityState).toEqual({ disabled: false, selected: false });
+
+    await fireEvent.press(view.getByLabelText('Practice reminder time: 7:00 PM'));
+    await flushMicrotasks();
+    expect(schedulePracticeReminderMock).toHaveBeenCalledWith(
+      { enabled: true, hour: 19, minute: 42, notificationId: null },
+      19,
+    );
+  });
+
+  it('lists a non-preset non-zero reminder time directly without adding its :00 hour', async () => {
+    const setReminder = jest.fn(async () => true);
+    mockUseAppState.mockReturnValue({
+      ...mockUseAppState(),
+      reminder: { enabled: true, hour: 14, minute: 15, notificationId: 'backup-reminder' },
+      setReminder,
+    });
+
+    const view = await render(<SettingsScreen />);
+    expect(view.getByLabelText('Practice reminder time: 2:15 PM').props.accessibilityState).toEqual({ disabled: false, selected: true });
+    expect(view.queryByLabelText('Practice reminder time: 2:00 PM')).toBeNull();
+
+    await fireEvent.press(view.getByLabelText('Practice reminder time: 2:15 PM'));
+    await flushMicrotasks();
+    expect(schedulePracticeReminderMock).toHaveBeenCalledWith(
+      { enabled: true, hour: 14, minute: 15, notificationId: null },
+      14,
+      15,
+    );
+  });
+
+  it('blocks rapid double-taps on practice reminder updates before React state commits', async () => {
+    const firstSchedule = deferred<{ enabled: boolean; hour: number; minute: number; notificationId: string }>();
+    schedulePracticeReminderMock.mockReturnValueOnce(firstSchedule.promise);
+    const setReminder = jest.fn(async () => true);
+    mockUseAppState.mockReturnValue({
+      ...mockUseAppState(),
+      reminder: { enabled: false, hour: 19, minute: 0, notificationId: null },
+      setReminder,
+    });
+
+    let reminderOnValueChange: ((value: string) => void) | undefined;
+    const originalSegmentedControl = segmentedControlModule.SegmentedControl;
+    jest.spyOn(segmentedControlModule, 'SegmentedControl').mockImplementation(((props: Parameters<typeof originalSegmentedControl>[0]) => {
+      if (props.testID === 'practice-reminder-control') {
+        reminderOnValueChange = props.onValueChange;
+      }
+      return originalSegmentedControl(props);
+    }) as typeof originalSegmentedControl);
+
+    await render(<SettingsScreen />);
+    expect(reminderOnValueChange).toBeDefined();
+    await act(async () => {
+      reminderOnValueChange?.('7:0');
+      reminderOnValueChange?.('9:0');
+      await Promise.resolve();
+    });
+
+    expect(schedulePracticeReminderMock).toHaveBeenCalledTimes(1);
+    expect(schedulePracticeReminderMock).toHaveBeenCalledWith(
+      { enabled: false, hour: 19, minute: 0, notificationId: null },
+      7,
+    );
+
+    firstSchedule.resolve({ enabled: true, hour: 7, minute: 0, notificationId: 'test-reminder' });
+    await flushMicrotasks();
+  });
+
+  it('adds Android bottom safe-area inset to the Settings scroll container', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    mockSafeAreaInsets = { bottom: 48, left: 0, right: 0, top: 0 };
+    try {
+      const view = await render(<SettingsScreen />);
+      expect(StyleSheet.flatten(view.getByTestId('settings-scroll').props.contentContainerStyle).paddingBottom).toBe(80);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
+  });
+
+  it('shows platform-appropriate motion priority and system descriptions on Web and Android', async () => {
+    const originalOS = Platform.OS;
+    mockUseAppState.mockReturnValue({ ...mockUseAppState(), motionPreference: 'system' });
+    try {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+      const webView = await render(<SettingsScreen />);
+      expect(webView.getByText('Follows your browser or system’s Reduce Motion setting.')).toBeTruthy();
+      expect(webView.getByText('Your browser or system’s Reduce Motion setting always takes priority.')).toBeTruthy();
+      await webView.unmount();
+
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+      const androidView = await render(<SettingsScreen />);
+      expect(androidView.getByText('Follows your Android device’s Remove animations setting.')).toBeTruthy();
+      expect(androidView.getByText('Your Android device’s Remove animations setting always takes priority.')).toBeTruthy();
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
     }
   });
 });

@@ -228,15 +228,27 @@ function EnabledAshaVoiceSession({ children }: PropsWithChildren) {
   const listenersRef = useRef<AshaVoiceListeners | null>(null);
   const navigateRef = useRef<() => void>(() => {});
   const voiceRef = useRef(voice);
-  const previousStatusRef = useRef<RealtimeVoiceStatus>('disconnected');
+  const aiConsentRef = useRef(app.aiConsent);
+  const canMinimize = Boolean(app.aiConsent && voice && voice.status !== 'disconnected');
+  if (minimized && !canMinimize) {
+    setMinimized(false);
+  }
+  const effectiveMinimized = minimized && canMinimize;
   useEffect(() => {
     voiceRef.current = voice;
   }, [voice]);
+  useEffect(() => {
+    aiConsentRef.current = app.aiConsent;
+  }, [app.aiConsent]);
+  useEffect(() => {
+    if (!canMinimize) minimizedNow.current = false;
+  }, [canMinimize]);
 
   const setListeners = useCallback((listeners: AshaVoiceListeners | null) => {
     listenersRef.current = listeners;
   }, []);
   const minimize = useCallback(() => {
+    if (!aiConsentRef.current || !voiceRef.current || voiceRef.current.status === 'disconnected') return;
     minimizedNow.current = true;
     setMinimized(true);
   }, []);
@@ -251,21 +263,11 @@ function EnabledAshaVoiceSession({ children }: PropsWithChildren) {
     setMinimized(false);
   }, []);
 
-  useEffect(() => {
-    const status = voice?.status ?? 'disconnected';
-    const previous = previousStatusRef.current;
-    previousStatusRef.current = status;
-    if (previous !== 'disconnected' && status === 'disconnected' && minimizedNow.current) {
-      minimizedNow.current = false;
-      setMinimized(false);
-    }
-  }, [voice?.status]);
-
   const value = useMemo<AshaVoiceSession>(() => {
     if (!ready) return inactiveSession;
     return {
       available: true,
-      minimized,
+      minimized: effectiveMinimized,
       status: voice?.status ?? 'disconnected',
       isPlaying: voice?.isPlaying ?? false,
       voice,
@@ -275,7 +277,7 @@ function EnabledAshaVoiceSession({ children }: PropsWithChildren) {
       endSession,
       setListeners,
     };
-  }, [endSession, expand, minimized, minimize, ready, setListeners, snapshotIds, voice]);
+  }, [effectiveMinimized, endSession, expand, minimize, ready, setListeners, snapshotIds, voice]);
 
   return (
     <AshaVoiceSessionContext.Provider value={value}>
@@ -283,7 +285,7 @@ function EnabledAshaVoiceSession({ children }: PropsWithChildren) {
         {children}
         {ready ? <AshaVoiceSessionHost listenersRef={listenersRef} onVoice={setVoice} snapshotIds={snapshotIds} /> : null}
         {ready ? <FloatingAshaRouter navigateRef={navigateRef} /> : null}
-        {ready && minimized ? (
+        {ready && effectiveMinimized ? (
           // iOS: a separate window above the native tab bar and stack, so the bubble stays on top
           // across tab switches and receives its own touches. It needs its own gesture root.
           <FloatingAshaLayer>

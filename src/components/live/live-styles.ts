@@ -74,7 +74,8 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   modeToggle: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 3,
+    // Tight 2pt frame keeps the pill sleek around the 44pt touch-target buttons.
+    padding: 2,
     gap: 2,
     borderRadius: radius.pill,
     borderCurve: 'continuous',
@@ -83,9 +84,9 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
     borderWidth: 1,
   },
   modeToggleTab: {
-    minHeight: 36,
-    minWidth: 64,
-    paddingHorizontal: spacing.md,
+    minHeight: layout.touchTarget,
+    minWidth: 56,
+    paddingHorizontal: spacing.sm,
     borderRadius: radius.pill,
     borderCurve: 'continuous',
     alignItems: 'center',
@@ -97,7 +98,7 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   languageChip: {
     minWidth: layout.touchTarget,
     minHeight: layout.touchTarget,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: spacing.sm,
     borderRadius: radius.pill,
     borderCurve: 'continuous',
     backgroundColor: c.brandSoft,
@@ -313,6 +314,11 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   thinkingRow: { minHeight: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   requestStatus: { ...type.caption, color: c.brandText, textAlign: 'center', fontWeight: '600' },
   errorBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, borderRadius: radius.md, borderCurve: 'continuous', borderWidth: 1, borderColor: c.dangerLine, backgroundColor: c.dangerSoft, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  chatCallBar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, borderRadius: radius.md, borderCurve: 'continuous', borderWidth: 1, borderColor: c.line, backgroundColor: c.paperRaised, paddingLeft: spacing.md, paddingRight: spacing.xs, paddingVertical: spacing.xs },
+  chatCallStatus: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1, minWidth: 0, paddingVertical: spacing.xs },
+  chatCallStatusText: { ...type.caption, flexShrink: 1, color: c.ink, fontWeight: '700' },
+  chatCallEnd: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.dangerSoft, borderColor: c.dangerLine, borderWidth: 1 },
+  chatCallEndText: { ...type.caption, color: c.danger, fontWeight: '700' },
   noticeBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, borderRadius: radius.md, borderCurve: 'continuous', borderWidth: 1, borderColor: c.lineStrong, backgroundColor: c.paperRaised, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   noticeText: { ...type.caption, flex: 1, color: c.ink },
   error: { ...type.caption, flex: 1, color: c.danger },

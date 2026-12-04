@@ -1,7 +1,8 @@
 import { Stack, useRouter, type Href } from 'expo-router';
 import { MessageCircle, Trash2 } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { QueuedReportRow } from '@/components/queued-report-row';
 import { SavedTranscriptRows, savedTranscriptText, useSavedTranscriptScript } from '@/components/saved-transcript-rows';
@@ -60,10 +61,12 @@ export function sessionStateLabel(record: AshaSessionRecord) {
 
 export default function LastSessionScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
   const { colors } = useTheme();
   const { clearChatHistory } = useAppState();
+  const bottomPadding = Platform.OS === 'android' ? spacing.xxl + insets.bottom : spacing.xxl;
   const script = useSavedTranscriptScript();
   const floatingAsha = useAshaVoiceSession();
   const sessions = useAshaSessionLog();
@@ -117,13 +120,13 @@ export default function LastSessionScreen() {
 
   if (!latest) {
     return (
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} style={sharedStyles.screen}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]} style={sharedStyles.screen} testID="last-session-scroll">
         <Stack.Screen options={{ title: 'Last session' }} />
         <View style={[sharedStyles.card, styles.empty]} testID="last-session-empty">
           <MessageCircle color={colors.brand} size={28} />
           <Text accessibilityRole="header" style={sharedStyles.heading}>No saved session yet</Text>
           <Text style={sharedStyles.body}>Your most recent live voice conversation with Asha is saved on this device as it happens, so a dropped connection never loses what you said. Nothing is uploaded. Voice still needs an internet connection.</Text>
-          <Pressable accessibilityLabel="Start a voice conversation with Asha" accessibilityRole="button" onPress={() => router.push('/live' as Href)} style={sharedStyles.primaryButton}>
+          <Pressable accessibilityLabel="Start a voice conversation with Asha" accessibilityRole="button" onPress={() => router.dismissTo('/live' as Href)} style={sharedStyles.primaryButton}>
             <Text style={sharedStyles.primaryButtonText}>Start voice</Text>
           </Pressable>
         </View>
@@ -152,7 +155,7 @@ export default function LastSessionScreen() {
   ].filter(Boolean).join(', ');
 
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} style={sharedStyles.screen}>
+    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]} style={sharedStyles.screen} testID="last-session-scroll">
       <Stack.Screen options={{ title: 'Last session' }} />
       <View accessibilityLabel={summaryLabel} accessible style={[sharedStyles.card, styles.summary]} testID="last-session-summary">
         <Text style={sharedStyles.eyebrow}>{started}</Text>

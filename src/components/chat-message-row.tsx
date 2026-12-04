@@ -229,6 +229,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   }, [legacy.selectionSource, message.language, message.text, structured]);
   const excerpt = useMemo(() => messageActionExcerpt(legacy.accessibleText), [legacy.accessibleText]);
   const [menu, setMenu] = useState<'actions' | 'save' | null>(null);
+  const [menuVisible, setMenuVisible] = useState(false);
   const messageHint = isWelcome
     ? 'Read-only message.'
     : 'Read-only message. Highlight words, then use Save phrase below.';
@@ -237,13 +238,21 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     onSelectedText(message.id, selection);
   }, [message.id, onSelectedText]);
   const selectionCollapsed = useCallback(() => onSelectionCollapsed(message.id), [message.id, onSelectionCollapsed]);
-  const closeMenu = useCallback(() => setMenu(null), []);
+  const openMenu = useCallback((kind: 'actions' | 'save') => {
+    setMenu(kind);
+    setMenuVisible(true);
+  }, []);
+  const closeMenu = useCallback(() => setMenuVisible(false), []);
+  const finishMenu = useCallback(() => {
+    setMenuVisible(false);
+    setMenu(null);
+  }, []);
   const savePhrase = useCallback(() => {
     if (hasSelectedText?.(message.id)) onOpenPhrasePicker(message);
     else if (saveCandidates.length === 1) onOpenPhrasePicker(message, saveCandidates[0]);
-    else if (saveCandidates.length > 1) setMenu('save');
+    else if (saveCandidates.length > 1) openMenu('save');
     else onOpenPhrasePicker(message);
-  }, [hasSelectedText, message, onOpenPhrasePicker, saveCandidates]);
+  }, [hasSelectedText, message, onOpenPhrasePicker, openMenu, saveCandidates]);
   const openWordDefinition = useCallback(() => { if (sourcePhrase) onOpenWordDefinition(sourcePhrase); }, [onOpenWordDefinition, sourcePhrase]);
   const playReply = useCallback(() => onPlayReply(message), [message, onPlayReply]);
   const report = useCallback(() => onReport(message), [message, onReport]);
@@ -403,7 +412,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
                 accessibilityHint={isYou ? 'Opens Words.' : 'Opens Words, Listen and Report.'}
                 accessibilityLabel={`More actions: ${excerpt}`}
                 accessibilityRole="button"
-                onPress={() => setMenu('actions')}
+                onPress={() => openMenu('actions')}
                 style={styles.moreAction}
                 testID={`chat-more-${message.id}`}
               >
@@ -412,7 +421,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
             ) : null}
             {reported || reporting || queuedReport ? (
               <View accessibilityState={queuedReport && queuedReport.state !== 'failed' ? { disabled: true } : undefined} accessibilityLabel={queuedReport ? (queuedReport.state === 'failed' ? `Report could not be sent: ${excerpt}. ${queuedReport.lastError ?? ''}`.trim() : `Report queued: ${excerpt}`) : undefined} style={styles.reportStatus}>
-                <Flag color={reported ? colors.success : queuedReport?.state === 'failed' ? colors.dangerSoft : colors.muted} size={14} />
+                <Flag color={reported ? colors.success : queuedReport?.state === 'failed' ? colors.danger : colors.muted} size={14} />
                 <Text style={[styles.smallActionText, reported && styles.reportedText, queuedReport?.state === 'failed' && styles.failedReportText]}>
                   {reported ? 'Reported' : queuedReport?.state === 'failed' ? 'Couldn’t send' : queuedReport ? 'Waiting to send' : 'Reporting…'}
                 </Text>
@@ -425,10 +434,11 @@ export const ChatMessageRow = memo(function ChatMessageRow({
         <ChatMessageMenu
           items={menu === 'save' ? saveItems : actionItems}
           onClose={closeMenu}
+          onDismissed={finishMenu}
           reducedMotion={reducedMotion}
           testID={`chat-menu-${message.id}`}
           title={menu === 'save' ? 'Which phrase do you want to save?' : `${isYou ? 'Your message' : 'Asha’s reply'}: ${excerpt}`}
-          visible
+          visible={menuVisible}
         />
       ) : null}
     </View>

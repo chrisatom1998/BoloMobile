@@ -105,11 +105,12 @@ export type LiveScreenViewProps = {
   screenFocused: boolean;
   scrollToChat: () => void;
   sendText: (raw: string) => Promise<boolean>;
-  setActiveMode: Dispatch<SetStateAction<'voice' | 'chat'>>;
+  setActiveMode: (mode: 'voice' | 'chat') => void;
   setChipClipWidth: Dispatch<SetStateAction<number>>;
   setChipWidths: Dispatch<SetStateAction<number[]>>;
   setConsentSheetOpen: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string>>;
+  setHideSuggestionsChipWidth: Dispatch<SetStateAction<number>>;
   setLanguageMenuOpen: Dispatch<SetStateAction<boolean>>;
   setMicrophonePhase: Dispatch<SetStateAction<LiveMicrophonePhase>>;
   setScrolledCompact: Dispatch<SetStateAction<boolean>>;
@@ -133,5 +134,6 @@ export type LiveScreenViewProps = {
   voiceHeroTitle: string;
   wordDefinitionPhrase: string | null;
   wordSheetVisible: boolean;
+  wrapHeaderForMinimize: boolean;
   children: ReactNode;
 };

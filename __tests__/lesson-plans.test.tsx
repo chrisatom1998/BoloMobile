@@ -3,7 +3,13 @@ jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }))
 jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
 
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, Platform, StyleSheet } from 'react-native';
+
+let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
+
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => mockSafeAreaInsets,
+}));
 
 const mockRouterPush = jest.fn();
 const mockRouterReplace = jest.fn();
@@ -39,6 +45,7 @@ import LessonPlansScreen from '../src/app/lesson-plans';
 describe('lesson plan navigation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
     mockPlanId = 'essentials';
     mockSceneProgress = {};
   });
@@ -122,6 +129,23 @@ describe('lesson plan navigation', () => {
     }
     finally {
       await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
+  it('adds Android bottom safe-area inset on both Lesson Plans index and detail scroll views', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    mockSafeAreaInsets = { bottom: 48, left: 0, right: 0, top: 0 };
+    try {
+      mockPlanId = undefined;
+      const view = await render(<LessonPlansScreen />);
+      expect(StyleSheet.flatten(view.getByTestId('lesson-plans-scroll').props.contentContainerStyle).paddingBottom).toBe(80);
+
+      mockPlanId = 'essentials';
+      await view.rerender(<LessonPlansScreen />);
+      expect(StyleSheet.flatten(view.getByTestId('lesson-plan-detail-scroll').props.contentContainerStyle).paddingBottom).toBe(80);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
     }
   });
 });

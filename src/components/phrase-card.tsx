@@ -83,7 +83,7 @@ export function PhraseCard({
       testID={testID}
     >
       <View style={[styles.body, stacked && styles.bodyStacked]} testID={`${testID}-body`}>
-        <View style={styles.lines}>
+        <View style={[styles.lines, stacked && styles.linesStacked]} testID={`${testID}-lines`}>
           {concealed && hasHindi ? (
             <Text
               style={[styles.concealed, night && styles.concealedNight, compact && styles.concealedCompact]}
@@ -174,6 +174,7 @@ const useStyles = makeStyles((c) => ({
   body: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   bodyStacked: { flexDirection: 'column', alignItems: 'stretch', gap: spacing.sm },
   lines: { flex: 1, flexShrink: 1, minWidth: 0, gap: spacing.xs },
+  linesStacked: { flex: 0, flexBasis: 'auto', width: '100%' },
   devanagari: { ...hindiType(22), color: c.ink },
   devanagariCompact: hindiType(18),
   devanagariNight: { color: c.white },

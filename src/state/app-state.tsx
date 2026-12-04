@@ -295,7 +295,9 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       const current = stateRef.current;
       const practice = currentPractice(current);
       if (practice.date === current.practice.date) return;
-      const next = { ...current, practice };
+      // Copy `practiceHistory` alongside the reset practice day so day-window selectors
+      // (such as Progress's 7-day chart) see a fresh reference across midnight rollover.
+      const next = { ...current, practice, practiceHistory: [...current.practiceHistory] };
       replaceState(next);
       void enqueuePersistence(() => persistState(next, ['practice'])).catch((error: unknown) => {
         reportPersistenceFailure(error, 'Bolo could not save today\'s practice reset. Check available storage and reopen the app.');

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
-import { Alert, Dimensions, StyleSheet } from 'react-native';
+import { Alert, Dimensions, Platform, ScrollView, StyleSheet } from 'react-native';
 
 import { lessonHindiLabel } from '../src/lib/lesson-display';
 import type { SceneAttempt, ScriptPreference } from '../src/state/app-state-types';
@@ -50,8 +50,10 @@ jest.mock('expo-notifications', () => ({
   setNotificationChannelAsync: jest.fn(async () => undefined),
 }));
 
+let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
+
 jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ bottom: 0, left: 0, right: 0, top: 0 }),
+  useSafeAreaInsets: () => mockSafeAreaInsets,
 }));
 
 jest.mock('expo-crypto', () => ({ randomUUID: jest.fn(() => 'new-attempt') }));
@@ -163,6 +165,7 @@ function tapTargetHeight(pressable: { props: { hitSlop?: number | { top?: number
 describe('SceneScreen primary journey', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
     mockSceneId = 'chai';
     mockAppState.aiConsent = true;
     mockAppState.learnerProfile = { scriptPreference: 'both', displayName: '' };
@@ -972,6 +975,7 @@ describe('SceneScreen primary journey', () => {
 describe('lesson audit regressions', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
     mockSceneId = 'chai';
     mockAppState.aiConsent = true;
     mockAppState.sceneProgress = {};
@@ -1170,5 +1174,163 @@ describe('lesson audit regressions', () => {
     expect(view.getByTestId('scene-continue')).toBeTruthy();
     await fireEvent.press(view.getByTestId('scene-ai-details'));
     expect(view.getByTestId('scene-ai-details').props.accessibilityState.expanded).toBe(true);
+  });
+
+  it('uses padding keyboard avoidance on Android for the name step', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    mockSceneId = 'plan-essentials-02';
+    try {
+      const view = await render(<SceneScreen />);
+      const avoider = view.getByTestId('scene-name-step-keyboard');
+      expect(StyleSheet.flatten(avoider.props.style).paddingBottom).toBe(0);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
+  });
+
+  it('keeps offline Listen and Slow enabled for personalized names and plays the bundled template clip', async () => {
+    const speech = jest.requireMock('../src/lib/speech') as { hasOfflineSpeech: jest.Mock };
+    speech.hasOfflineSpeech.mockImplementation((text: string) => text === 'मेरा नाम ... है।');
+    mockAppState.aiConsent = false;
+    mockSceneId = 'plan-essentials-02';
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Priya Sharma' };
+
+    const view = await render(<SceneScreen />);
+    for (const index of [0, 1, 2, 3, 4]) await fireEvent.press(view.getByTestId(`scene-word-order-tile-${index}`));
+    await fireEvent.press(view.getByTestId('scene-word-order-check'));
+
+    const answerAudio = view.getByTestId('scene-tool-strip');
+    const listen = within(answerAudio).getByRole('button', { name: 'Hear the answer' });
+    const slow = within(answerAudio).getByRole('button', { name: 'Hear the answer slowly' });
+    expect(listen.props.accessibilityState).toEqual({ disabled: false });
+    expect(slow.props.accessibilityState).toEqual({ disabled: false });
+
+    await fireEvent.press(listen);
+    expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।');
+    await fireEvent.press(slow);
+    expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।', undefined, 0.72);
+    speech.hasOfflineSpeech.mockReturnValue(true);
+  });
+
+  it('omits accessible={false} and uses aria-hidden on decorative portraits on web', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+    mockSceneId = 'plan-essentials-02';
+    try {
+      const nameView = await render(<SceneScreen />);
+      const namePortrait = nameView.getByTestId('scene-name-asha-portrait', { includeHiddenElements: true });
+      expect(namePortrait.props.accessible).toBeUndefined();
+      expect(namePortrait.props['aria-hidden']).toBe(true);
+
+      await fireEvent.changeText(nameView.getByTestId('scene-practice-name'), 'Priya');
+      await fireEvent.press(nameView.getByTestId('scene-name-continue'));
+      const ashaPortrait = nameView.getByTestId('scene-asha-portrait', { includeHiddenElements: true });
+      expect(ashaPortrait.props.accessible).toBeUndefined();
+      expect(ashaPortrait.props['aria-hidden']).toBe(true);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
+  });
+
+  it('closes only the mid-lesson Change-name step when tapping X, and updates weakPhrases when the name changes', async () => {
+    mockSceneId = 'plan-essentials-02';
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Asha' };
+    const view = await render(<SceneScreen />);
+
+    // Tapping X during mid-lesson Change returns to the turn instead of exiting the lesson.
+    await fireEvent.press(view.getByTestId('scene-change-name'));
+    expect(view.getByTestId('scene-name-step')).toBeTruthy();
+    await fireEvent.press(view.getByRole('button', { name: 'Close name change' }));
+    expect(view.queryByTestId('scene-name-step')).toBeNull();
+    expect(mockRouterBack).not.toHaveBeenCalled();
+    expect(mockRouterReplace).not.toHaveBeenCalled();
+
+    // Miss beat 0 ("मेरा नाम Asha है।") by tapping tiles in reverse order, then retry and change name.
+    for (const index of [3, 2, 1, 0]) await fireEvent.press(view.getByTestId(`scene-word-order-tile-${index}`));
+    await fireEvent.press(view.getByTestId('scene-word-order-check'));
+    expect(mockCheckpointScene).toHaveBeenLastCalledWith(
+      'plan-essentials-02',
+      0,
+      expect.objectContaining({ weakPhrases: ['मेरा नाम Asha है।'] }),
+    );
+
+    await fireEvent.press(view.getByTestId('scene-try-again'));
+    await fireEvent.press(view.getByTestId('scene-change-name'));
+    await fireEvent.changeText(view.getByTestId('scene-practice-name'), 'Chris');
+    await fireEvent.press(view.getByTestId('scene-name-continue'));
+
+    expect(mockCheckpointScene).toHaveBeenLastCalledWith(
+      'plan-essentials-02',
+      0,
+      expect.objectContaining({ weakPhrases: ['मेरा नाम Chris है।'] }),
+    );
+  });
+
+  it('speaks only the Hindi phrase when tapping Listen on a hearFirst turn with AI consent', async () => {
+    mockSceneId = 'plan-essentials-01';
+    mockAppState.aiConsent = true;
+    const view = await render(<SceneScreen />);
+    await waitFor(() => expect(speakTextMock).toHaveBeenCalledWith('नमस्ते।'));
+    speakTextMock.mockClear();
+
+    await fireEvent.press(view.getByLabelText('Hear Asha'));
+    expect(speakTextMock).toHaveBeenCalledWith('नमस्ते।');
+    expect(speakTextMock).not.toHaveBeenCalledWith(expect.stringContaining('Asha greets you'));
+  });
+
+  it('resets scroll position on next() across an initial run and after replay()', async () => {
+    const scrollToSpy = jest.spyOn(ScrollView.prototype, 'scrollTo').mockImplementation(() => {});
+    try {
+      const view = await render(<SceneScreen />);
+      await fireEvent.press(view.getByTestId('scene-choice-0'));
+
+      scrollToSpy.mockClear();
+      await fireEvent.press(view.getByTestId('scene-continue'));
+      expect(scrollToSpy).toHaveBeenCalledWith({ animated: false, y: 0 });
+
+      await fireEvent.press(view.getByTestId('scene-choice-0'));
+      await fireEvent.press(view.getByTestId('scene-continue'));
+      await fireEvent.press(view.getByRole('button', { name: 'Practice again' }));
+
+      await fireEvent.press(view.getByTestId('scene-choice-0'));
+      scrollToSpy.mockClear();
+      await fireEvent.press(view.getByTestId('scene-continue'));
+      expect(scrollToSpy).toHaveBeenCalledWith({ animated: false, y: 0 });
+    } finally {
+      scrollToSpy.mockRestore();
+    }
+  });
+
+  it('pins StatusBarScrim outside scene ScrollViews and wraps the Asha speaker row', async () => {
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 44 };
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1 }, window: { ...window, fontScale: 1 } }));
+    try {
+      const view = await render(<SceneScreen />);
+
+      expect(view.getByTestId('status-bar-scrim')).toBeTruthy();
+      expect(within(view.getByTestId('scene-scroll')).queryByTestId('status-bar-scrim')).toBeNull();
+      expect(StyleSheet.flatten(view.getByTestId('scene-asha-row').props.style)).toMatchObject({
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+      });
+      expect(StyleSheet.flatten(view.getByTestId('scene-speaker-buttons').props.style)).toMatchObject({
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        flexShrink: 1,
+      });
+    } finally {
+      await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
+  it('explains why word-unpack chips are disabled when AI coaching consent is off', async () => {
+    mockAppState.aiConsent = false;
+    const view = await render(<SceneScreen />);
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+
+    expect(view.getByTestId('scene-words-hint').props.children).toContain('Turn on Asha coaching');
   });
 });

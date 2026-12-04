@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import type { RealtimeVoiceStatus } from '@/hooks/use-realtime-conversation';
@@ -41,7 +41,16 @@ export function TodayAshaHero({ compact, onPress, status, welcome = false }: Pro
         <View pointerEvents="none" style={[styles.ring, styles.ringOuter, compact && styles.ringOuterCompact, live && styles.ringOuterLive]} testID="today-asha-ring-outer" />
         <View pointerEvents="none" style={[styles.ring, styles.ringInner, compact && styles.ringInnerCompact, live && styles.ringInnerLive, recording && styles.ringInnerRecording]} testID="today-asha-ring-inner" />
         <Pressable accessibilityLabel="Talk to Asha" accessibilityRole="button" onPress={onPress} style={[styles.portraitButton, compact && styles.portraitButtonCompact]} testID="today-asha-portrait">
-          <Image accessible={false} cachePolicy="memory-disk" contentFit="cover" source={ashaPortrait} style={[styles.portrait, compact && styles.portraitCompact]} transition={0} />
+          <Image
+            accessible={Platform.OS === 'web' ? undefined : false}
+            aria-hidden={Platform.OS === 'web' ? true : undefined}
+            cachePolicy="memory-disk"
+            contentFit="cover"
+            importantForAccessibility="no"
+            source={ashaPortrait}
+            style={[styles.portrait, compact && styles.portraitCompact]}
+            transition={0}
+          />
         </Pressable>
       </View>
       <View style={styles.copy}>

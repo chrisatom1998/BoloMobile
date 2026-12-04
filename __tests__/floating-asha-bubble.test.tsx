@@ -1,14 +1,16 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AshaMinimizeButton, AshaMinimizedCover, AshaSwipeToMinimize } from '../src/components/asha-minimize-control';
 import { FloatingAshaBubble } from '../src/components/floating-asha-bubble';
+import * as floatingAshaLib from '../src/lib/floating-asha';
+import { layout } from '../src/theme';
 
 jest.mock('expo-image', () => {
   const React = jest.requireActual('react');
   const { View: NativeView } = jest.requireActual('react-native');
-  return { Image: (props: { testID?: string }) => React.createElement(NativeView, props) };
+  return { Image: (props: { accessible?: boolean; alt?: string; testID?: string }) => React.createElement(NativeView, props) };
 });
 
 jest.mock('expo-router', () => ({
@@ -19,10 +21,14 @@ jest.mock('@/state/app-state', () => ({
   useAppState: () => ({ motionPreference: 'reduced' }),
 }));
 
-jest.mock('lucide-react-native', () => ({
-  ChevronDown: () => null,
-  X: () => null,
-}));
+jest.mock('lucide-react-native', () => {
+  const React = jest.requireActual('react');
+  const { View: NativeView } = jest.requireActual('react-native');
+  return {
+    ChevronDown: (props: Record<string, unknown>) => React.createElement(NativeView, { ...props, testID: 'asha-minimize-icon' }),
+    X: () => null,
+  };
+});
 
 const metrics = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -91,5 +97,68 @@ describe('floating Asha controls', () => {
     );
     expect(view.getByLabelText('Asha. Tap to return to the conversation.')).toBeTruthy();
     expect(view.queryByTestId('asha-bubble-speaking')).toBeNull();
+  });
+
+  it('omits accessible={false} on Web images and lucide icons to prevent React DOM warnings', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+    try {
+      const view = await render(
+        <Phone>
+          <AshaMinimizeButton onPress={jest.fn()} />
+          <FloatingAshaBubble isPlaying={false} status="disconnected" onEnd={jest.fn()} onExpand={jest.fn()} />
+        </Phone>,
+      );
+      const minimizeIcon = view.getByTestId('asha-minimize-icon', { includeHiddenElements: true });
+      expect(minimizeIcon.props.accessible).toBeUndefined();
+      expect(minimizeIcon.props['aria-hidden']).toBe(true);
+      const portrait = view.getByTestId('asha-bubble-portrait');
+      expect(portrait.props.accessible).toBeUndefined();
+      expect(portrait.props.alt).toBe('');
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
+  });
+
+  it('gives the End (X) control an unclipped 44x44pt touch target inside the slot and uses style.pointerEvents', async () => {
+    const view = await render(
+      <Phone>
+        <FloatingAshaBubble isPlaying status="responding" onEnd={jest.fn()} onExpand={jest.fn()} />
+      </Phone>,
+    );
+    const slot = view.getByTestId('asha-bubble-slot');
+    const slotStyle = StyleSheet.flatten(slot.props.style);
+    const end = view.getByTestId('asha-bubble-end');
+    const endStyle = StyleSheet.flatten(end.props.style);
+
+    expect(endStyle).toMatchObject({ width: layout.touchTarget, height: layout.touchTarget, top: 0, right: 0 });
+    expect(end.props.hitSlop).toBeUndefined();
+    expect(slotStyle.width).toBeGreaterThanOrEqual(floatingAshaLib.FLOATING_ASHA_BUBBLE_SIZE + 32);
+    expect(slotStyle.height).toBeGreaterThanOrEqual(floatingAshaLib.FLOATING_ASHA_BUBBLE_SIZE + 32);
+    expect(slot.props.pointerEvents).toBeUndefined();
+    expect(slotStyle.pointerEvents).toBe('box-none');
+    expect(view.getByTestId('asha-bubble-speaking').props.pointerEvents).toBeUndefined();
+    expect(StyleSheet.flatten(view.getByTestId('asha-bubble-speaking').props.style).pointerEvents).toBe('none');
+    expect(view.getByTestId('asha-bubble-live-dot').props.pointerEvents).toBeUndefined();
+    expect(StyleSheet.flatten(view.getByTestId('asha-bubble-live-dot').props.style).pointerEvents).toBe('none');
+  });
+
+  it('reserves the Web top tab bar inset instead of bottom tab bar height when on Web tabs', async () => {
+    const boundsSpy = jest.spyOn(floatingAshaLib, 'floatingAshaBounds');
+    const platformSpy = jest.replaceProperty(Platform, 'OS', 'web');
+    try {
+      await render(
+        <Phone>
+          <FloatingAshaBubble isPlaying={false} status="disconnected" onEnd={jest.fn()} onExpand={jest.fn()} />
+        </Phone>,
+      );
+      expect(boundsSpy).toHaveBeenCalledWith(expect.objectContaining({
+        topTabBarHeight: layout.webTabBarInset,
+        tabBarHeight: 0,
+      }));
+    } finally {
+      platformSpy.restore();
+      boundsSpy.mockRestore();
+    }
   });
 });

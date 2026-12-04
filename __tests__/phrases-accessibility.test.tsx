@@ -1,6 +1,8 @@
 import { act, render } from '@testing-library/react-native';
-import { Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, Platform, StyleSheet } from 'react-native';
 import * as mockReact from 'react';
+
+import { layout, spacing } from '../src/theme';
 
 jest.mock('expo-router', () => ({
   useFocusEffect: (effect: () => void | (() => void)) => mockReact.useEffect(effect, [effect]),
@@ -21,10 +23,11 @@ jest.mock('lucide-react-native', () => ({
 
 jest.mock('@/components/ai-consent-gate', () => ({ AiConsentGate: () => null }));
 jest.mock('@/lib/speech', () => ({ hasOfflineSpeech: jest.fn(() => false), speakText: jest.fn(), stopSpeaking: jest.fn() }));
+let mockPhrases = [{ en: 'Hello', hi: 'नमस्ते', latin: 'namaste' }];
 jest.mock('@/state/app-state', () => ({
   useAppState: () => ({
     aiConsent: false,
-    phrases: [{ en: 'Hello', hi: 'नमस्ते', latin: 'namaste' }],
+    phrases: mockPhrases,
     removePhrase: jest.fn(),
   }),
 }));
@@ -32,6 +35,9 @@ jest.mock('@/state/app-state', () => ({
 import PhrasesScreen from '../src/app/(tabs)/phrases';
 
 describe('saved phrase accessibility', () => {
+  beforeEach(() => {
+    mockPhrases = [{ en: 'Hello', hi: 'नमस्ते', latin: 'namaste' }];
+  });
   it('exposes 44 point buttons and the disabled playback state', async () => {
     const view = await render(<PhrasesScreen />);
     const listen = view.getByTestId('saved-phrase-listen');
@@ -49,7 +55,7 @@ describe('saved phrase accessibility', () => {
     expect(StyleSheet.flatten(list.props.contentContainerStyle)).toMatchObject({ alignItems: 'stretch', width: '100%' });
   });
 
-  it('removes the saved-phrase hero title cap at accessibility text sizes', async () => {
+  it('removes the saved-phrase hero title cap and prevents flex-basis collapse on stacked cards at accessibility text sizes', async () => {
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
     await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 2 }, window: { ...window, fontScale: 2 } }));
@@ -58,9 +64,36 @@ describe('saved phrase accessibility', () => {
       const view = await render(<PhrasesScreen />);
       expect(StyleSheet.flatten(view.getByTestId('phrases-header-hero').props.style)).toMatchObject({ alignItems: 'stretch' });
       expect(StyleSheet.flatten(view.getByText('Words you want to keep.').props.style).maxWidth).toBe('100%');
+      expect(StyleSheet.flatten(view.getByTestId('phrases-due-card').props.style)).toMatchObject({ flexDirection: 'column', minHeight: 0 });
+      expect(StyleSheet.flatten(view.getByTestId('phrases-due-copy').props.style)).toMatchObject({ flex: 0, flexBasis: 'auto', width: '100%' });
+      expect(StyleSheet.flatten(view.getByTestId('saved-phrase-copy').props.style)).toMatchObject({ flex: 0, flexBasis: 'auto', width: '100%' });
     }
     finally {
       await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
+  it('gives the playback speed control and category filter chips at least 44pt touch targets', async () => {
+    mockPhrases = [
+      { hi: 'एक चाय दीजिए।', latin: 'Ek chai dijiye.', en: 'One tea, please.' },
+      { hi: 'स्टेशन जाना है।', latin: 'Station jaana hai.', en: 'I want to go to the station.' },
+    ];
+    const view = await render(<PhrasesScreen />);
+    const speed = view.getByTestId('phrases-playback-speed');
+    const foodChip = view.getByLabelText('Phrase category: Food');
+
+    expect(StyleSheet.flatten(speed.props.style).minHeight).toBeGreaterThanOrEqual(layout.touchTarget);
+    expect(StyleSheet.flatten(foodChip.props.style).minHeight).toBeGreaterThanOrEqual(layout.touchTarget);
+  });
+
+  it('insets Phrases below the fixed top tab bar on web', async () => {
+    const platformSpy = jest.replaceProperty(Platform, 'OS', 'web');
+    try {
+      const view = await render(<PhrasesScreen />);
+      const style = StyleSheet.flatten(view.getByTestId('saved-phrase-list').props.contentContainerStyle);
+      expect(style.paddingTop).toBe(spacing.lg + layout.webTabBarInset);
+    } finally {
+      platformSpy.restore();
     }
   });
 });

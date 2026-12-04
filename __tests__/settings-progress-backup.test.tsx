@@ -3,6 +3,10 @@ import { StyleSheet } from 'react-native';
 
 const mockUseAppState = jest.fn();
 
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ bottom: 0, left: 0, right: 0, top: 0 }),
+}));
+
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: jest.fn() }),
 }));
@@ -37,6 +41,7 @@ jest.mock('@/lib/practice-reminder', () => ({
   cancelPracticeReminder: jest.fn(),
   clearAllPracticeReminders: jest.fn(),
   schedulePracticeReminder: jest.fn(),
+  supportsPracticeReminders: jest.fn(() => true),
 }));
 
 jest.mock('@/lib/progress-backup-file', () => {

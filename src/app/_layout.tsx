@@ -1,6 +1,6 @@
 import '../../global.css';
 
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { HeroUINativeProvider } from 'heroui-native/provider';
@@ -72,7 +72,7 @@ function AppNavigator() {
             contentStyle: { backgroundColor: colors.background },
           }}
         >
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Bolo', headerBackTitle: 'Bolo' }} />
           <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
           <Stack.Screen
             name="review"
@@ -80,7 +80,14 @@ function AppNavigator() {
               title: 'Quick review',
               // A short, self-contained session reads as an iOS sheet: swipe down or tap Done to leave.
               presentation: 'modal',
-              headerRight: () => <SheetDoneButton onPress={() => navigation.goBack()} />,
+              headerRight: () => (
+                <SheetDoneButton
+                  onPress={() => {
+                    if (navigation.canGoBack()) navigation.goBack();
+                    else router.replace('/');
+                  }}
+                />
+              ),
             })}
           />
           <Stack.Screen name="lesson-plans" options={{ title: 'Lesson plans', headerLargeTitle: true }} />
