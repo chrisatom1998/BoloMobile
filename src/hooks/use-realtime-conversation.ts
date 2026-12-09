@@ -166,7 +166,12 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     catch { callbacksRef.current.onError('The live voice service returned an unreadable event.'); return; }
     if (!event || typeof event !== 'object') return;
     if (event.type === 'session.delegation.created') observe('live_delegation_received');
-    if (event.type === 'response.event') observe('live_response_event_received');
+    if (event.type === 'response.event') {
+      const inner = (event as { event?: { type?: unknown } }).event;
+      if (inner && typeof inner === 'object' && inner.type === 'response.output_item.done') {
+        observe('live_response_event_received');
+      }
+    }
     const executor = toolExecutorRef.current;
     const toolWork = executor?.handleEvent(event);
     if (toolWork) {
@@ -175,7 +180,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
       void toolWork.then((outgoing) => {
         const output = outgoing[0]?.type === 'response.item.create' ? outgoing[0].item.output : undefined;
         if (liveDiagnosticsEnabled) noteLiveToolCall(callName, output);
-        if (callName === 'show_learner_correction') {
+        if (callName === 'show_learner_correction' && outgoing.length > 0) {
           let shown = false;
           try { shown = (JSON.parse(output ?? '') as { status?: unknown }).status === 'shown'; } catch { /* leave false */ }
           observe(shown ? 'live_correction_tool_executed' : 'live_correction_tool_rejected');
@@ -241,6 +246,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     toolExecutorRef.current?.dispose();
     const executor = setup?.toolEnvironment ? createLiveToolExecutor(setup.toolEnvironment) : null;
     toolExecutorRef.current = executor;
+    if (executor && setup?.toolEnvironment?.showCorrection) observe('live_tools_declared');
     updateLiveDiagnostics({ toolsDeclared: !executor ? 'none' : setup?.toolEnvironment?.showCorrection ? 'tools+corrections' : 'tools only' });
     let serverSessionId: string | undefined;
     sessionOpenRef.current = true;

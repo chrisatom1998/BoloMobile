@@ -178,6 +178,35 @@ function parseYouSaid(text: string): { devanagari?: string; romanized?: string }
   return devanagari ? { devanagari: text } : { romanized: text };
 }
 
+function cleanSayDevanagari(text: string): string {
+  if (hasDevanagari(text) && hasLatin(text)) {
+    const parenthetical = /^([^(]+?)\s*\(([^()]+)\)$/u.exec(text);
+    if (parenthetical) {
+      const left = parenthetical[1]!.trim();
+      const right = parenthetical[2]!.trim();
+      if (hasDevanagari(left) && !hasLatin(left) && hasLatin(right) && !hasDevanagari(right)) return left;
+    }
+  }
+  return text;
+}
+
+function cleanSayRomanized(text: string, devanagari: string): string {
+  if (hasDevanagari(text) && hasLatin(text)) {
+    const parenthetical = /^([^(]+?)\s*\(([^()]+)\)$/u.exec(text);
+    if (parenthetical) {
+      const left = parenthetical[1]!.trim();
+      const right = parenthetical[2]!.trim();
+      if (hasLatin(left) && !hasDevanagari(left) && hasDevanagari(right) && !hasLatin(right)) return left;
+      if (hasDevanagari(left) && !hasLatin(left) && hasLatin(right) && !hasDevanagari(right)) return right;
+    }
+  }
+  if ((hasDevanagari(text) || !hasLatin(text)) && hasDevanagari(devanagari) && !hasLatin(devanagari)) {
+    const derived = romanizeDevanagari(devanagari).trim();
+    if (hasLatin(derived) && !hasDevanagari(derived)) return derived;
+  }
+  return text;
+}
+
 function validSavedPhrase(phrase: SavedPhrase | undefined | null): phrase is SavedPhrase {
   return Boolean(phrase
     && typeof phrase.hi === 'string' && hasDevanagari(phrase.hi) && phrase.hi.trim().length <= 500
@@ -409,7 +438,9 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
       });
       if (!environment.showCorrection) return { error: 'display_unavailable' };
       const youSaid = parseYouSaid(args.youSaid as string);
-      const baseSay = { devanagari: args.sayDevanagari, romanized: args.sayRomanized };
+      const sayDevanagari = cleanSayDevanagari(args.sayDevanagari as string);
+      const sayRomanized = cleanSayRomanized(args.sayRomanized as string, sayDevanagari);
+      const baseSay = { devanagari: sayDevanagari, romanized: sayRomanized };
       const fullSay = args.sayEnglish ? { ...baseSay, english: args.sayEnglish } : baseSay;
       const withNote = args.note ? { note: args.note } : {};
       // Optional `sayEnglish` and `note` are display colour: drop either or both independently if they break display rules.

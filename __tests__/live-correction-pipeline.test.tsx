@@ -204,6 +204,9 @@ describe('live voice correction pipeline & observability counters', () => {
         end_ms: 800,
       }));
       peerOptions.onMessage(JSON.stringify({ type: 'session.delegation.created', delegation_id: 'del-1' }));
+      // Streaming response.event deltas must not flood live_response_event_received.
+      peerOptions.onMessage(JSON.stringify({ type: 'response.event', delegation_id: 'del-1', event: { type: 'response.function_call_arguments.delta', delta: '{"youSaid":' } }));
+      peerOptions.onMessage(JSON.stringify({ type: 'response.event', delegation_id: 'del-1', event: { type: 'response.output_text.delta', delta: 'Great try!' } }));
       peerOptions.onMessage(JSON.stringify({
         type: 'response.event',
         delegation_id: 'del-1',
@@ -228,6 +231,7 @@ describe('live voice correction pipeline & observability counters', () => {
 
     const snapshot = await getObservabilitySnapshot();
     const today = Object.values(snapshot.days)[0]!;
+    expect(today.live_tools_declared?.count).toBe(1);
     expect(today.live_delegation_received?.count).toBe(1);
     expect(today.live_response_event_received?.count).toBe(1);
     expect(today.live_tool_call_received?.count).toBe(1);

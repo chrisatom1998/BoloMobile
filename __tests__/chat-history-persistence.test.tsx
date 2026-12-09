@@ -375,6 +375,23 @@ describe('chat history provider persistence', () => {
 
     expect(result.current.chatHistory[0]?.corrections).toHaveLength(1);
     expect(observe).toHaveBeenCalledWith('live_snapshot_with_corrections');
+    const correctionCallsBefore = jest.mocked(observe).mock.calls.filter(([name]) => name === 'live_snapshot_with_corrections').length;
+    // Subsequent output-transcript deltas keeping the same correction must not flood observability.
+    await act(async () => {
+      result.current.replaceLiveChatSnapshot(['live-1-0'], [
+        {
+          id: 'live-1-0',
+          role: 'you',
+          text: 'दो किताब खरीदा',
+          corrections: [{
+            youSaid: { devanagari: 'दो किताब खरीदा' },
+            say: { devanagari: 'दो किताबें खरीदीं', romanized: 'do kitaabein khareedeen' },
+          }],
+        },
+        { id: 'live-1-1', role: 'asha', text: 'Use दो किताबें खरीदीं.', language: 'en' },
+      ]);
+    });
+    expect(jest.mocked(observe).mock.calls.filter(([name]) => name === 'live_snapshot_with_corrections')).toHaveLength(correctionCallsBefore);
     await waitFor(async () => {
       const saved = await storedChat() as { corrections?: unknown[] }[];
       expect(saved[0]?.corrections).toHaveLength(1);

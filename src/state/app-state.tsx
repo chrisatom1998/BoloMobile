@@ -526,8 +526,11 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     const current = stateRef.current;
     const chatHistory = replaceChatHistorySnapshot(current.chatHistory, previousIds, messages);
     if (chatHistory === current.chatHistory) return;
-    const incomingIds = new Set(messages.map((message) => message.id));
-    if (chatHistory.some((message) => incomingIds.has(message.id) && message.role === 'you' && Boolean(message.corrections?.length))) {
+    const countVoiceCorrections = (list: ChatMessage[]) => list.reduce(
+      (total, message) => total + (message.role === 'you' ? (message.corrections?.length ?? 0) : 0),
+      0,
+    );
+    if (countVoiceCorrections(chatHistory) > countVoiceCorrections(current.chatHistory)) {
       observe('live_snapshot_with_corrections');
     }
     replaceState({ ...current, chatHistory });

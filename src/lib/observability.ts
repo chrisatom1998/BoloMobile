@@ -18,6 +18,7 @@ const EVENT_NAMES = [
   'retention_day_7',
   'runtime_error',
   // Temporary on-device counters to pinpoint where live voice corrections drop on iPhone.
+  'live_tools_declared',
   'live_delegation_received',
   'live_response_event_received',
   'live_tool_call_received',

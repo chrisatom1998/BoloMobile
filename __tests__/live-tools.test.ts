@@ -403,6 +403,32 @@ describe('show_learner_correction', () => {
     });
   });
 
+  it('cleans parenthetical dual-script sayDevanagari / sayRomanized and falls back to romanizing Devanagari', async () => {
+    const showCorrection = jest.fn(() => true);
+    const { call } = setup(snapshot(), { showCorrection });
+
+    expect((await call('show_learner_correction', {
+      youSaid: 'दो किताब खरीदा',
+      sayDevanagari: 'दो किताबें खरीदीं (do kitaabein khareedeen)',
+      sayRomanized: 'do kitaabein khareedeen (दो किताबें खरीदीं)',
+      sayEnglish: 'bought two books',
+    }))?.output).toEqual({ status: 'shown' });
+    expect(showCorrection).toHaveBeenLastCalledWith({
+      youSaid: { devanagari: 'दो किताब खरीदा' },
+      say: { devanagari: 'दो किताबें खरीदीं', romanized: 'do kitaabein khareedeen', english: 'bought two books' },
+    });
+
+    expect((await call('show_learner_correction', {
+      youSaid: 'डालो',
+      sayDevanagari: 'डालिए',
+      sayRomanized: 'डालिए',
+    }))?.output).toEqual({ status: 'shown' });
+    expect(showCorrection).toHaveBeenLastCalledWith({
+      youSaid: { devanagari: 'डालो' },
+      say: { devanagari: 'डालिए', romanized: 'Daaliye' },
+    });
+  });
+
   it('rejects a malformed correction without showing anything', async () => {
     const showCorrection = jest.fn(() => true);
     const { call } = setup(snapshot(), { showCorrection });
