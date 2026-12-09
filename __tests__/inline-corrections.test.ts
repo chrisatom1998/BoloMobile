@@ -55,4 +55,35 @@ describe('learnerLineCorrections on voice transcripts', () => {
     expect(result.matched).toEqual([0]);
     expect(result.pieces.find((piece) => piece.correction === 0)?.script).toBe('latin');
   });
+
+  it('matches Devanagari across NFC and NFD nukta forms with aligned slices', () => {
+    const precomposed: StructuredCorrection = { youSaid: { devanagari: 'बड़ा' }, say: { devanagari: 'बड़े', romanized: 'bade' } };
+    const decomposed: StructuredCorrection = { youSaid: { devanagari: 'बड\u093cा' }, say: { devanagari: 'बड़े', romanized: 'bade' } };
+
+    const nfdLineWithNfcNeedle = learnerLineCorrections('बहुत बड\u093cा घर', [precomposed], 'devanagari');
+    expect(nfdLineWithNfcNeedle.matched).toEqual([0]);
+    expect(nfdLineWithNfcNeedle.pieces).toEqual([
+      { text: 'बहुत ', script: 'devanagari' },
+      { text: 'बड़ा', script: 'devanagari', correction: 0 },
+      { text: ' घर', script: 'devanagari' },
+    ]);
+
+    const nfcLineWithNfdNeedle = learnerLineCorrections('बहुत बड़ा घर', [decomposed], 'devanagari');
+    expect(nfcLineWithNfdNeedle.matched).toEqual([0]);
+    expect(nfcLineWithNfdNeedle.pieces).toEqual([
+      { text: 'बहुत ', script: 'devanagari' },
+      { text: 'बड़ा', script: 'devanagari', correction: 0 },
+      { text: ' घर', script: 'devanagari' },
+    ]);
+  });
+
+  it('skips matching when case-folding changes the needle length', () => {
+    const dottedCapital: StructuredCorrection = {
+      youSaid: { romanized: '\u0130stanbul' },
+      say: { devanagari: 'इस्तांबुल', romanized: 'Istanbul' },
+    };
+    const result = learnerLineCorrections('i\u0307stanbul is big', [dottedCapital], 'latin');
+    expect(result.matched).toEqual([]);
+    expect(result.pieces).toEqual([{ text: 'i\u0307stanbul is big', script: 'latin' }]);
+  });
 });

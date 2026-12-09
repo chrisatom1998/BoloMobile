@@ -7,7 +7,7 @@ import type { LiveTranscriptRow, RealtimeTranscriptUpdate, RealtimeVoiceStatus }
 import type { AshaSessionEndReason, AshaSessionEvent } from '@/lib/asha-session-log';
 import { logAshaSessionEvent, logAshaSessionSnapshot, registerLiveCallEnder } from '@/lib/asha-session-log-store';
 import { romanizeDevanagari } from '@/lib/devanagari-romanization';
-import { createLiveSnapshotReplay, subscribeLiveCorrections, withLiveCorrections } from '@/lib/live-corrections';
+import { createLiveSnapshotReplay, resetLiveCorrections, subscribeLiveCorrections, withLiveCorrections } from '@/lib/live-corrections';
 import type { LiveMicrophonePhase } from '@/lib/live-microphone';
 import { observe } from '@/lib/observability';
 import { liveVoiceConfigError } from '@/services/bolo-api';
@@ -136,6 +136,7 @@ export function useLiveVoiceSession({
   const clearLiveVoiceState = useCallback(() => {
     snapshotIdsRef.current.current = [];
     snapshotReplay.clear();
+    resetLiveCorrections();
     setLiveUserTranscript('');
     setLiveAshaTranscript('');
     setLatestCaptionSpeaker(null);
@@ -177,6 +178,10 @@ export function useLiveVoiceSession({
     const previous = realtimeStatusRef.current;
     realtimeStatusRef.current = status;
     setRealtimeStatus(status);
+    if (status === 'disconnected' && previous !== 'disconnected') {
+      snapshotReplay.clear();
+      resetLiveCorrections();
+    }
     if (status === 'recording') setError('');
     if (status === 'connecting' && previous === 'disconnected') {
       setError('');
@@ -185,7 +190,7 @@ export function useLiveVoiceSession({
     if (previous === 'connecting' && status !== 'connecting' && status !== 'disconnected') {
       observe('voice_connection_succeeded');
     }
-  }, [setError]);
+  }, [setError, snapshotReplay]);
 
   const showRealtimeError = useCallback((message: string, details?: RealtimeErrorDetails) => {
     // Turn-level errors (unreadable audio, transcription) also arrive here; only

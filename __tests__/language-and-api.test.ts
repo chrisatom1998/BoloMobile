@@ -514,9 +514,14 @@ describe('connected coaching contract', () => {
       expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', mode: 'beginner', context, clientTools: true, inlineCorrections: true });
       await createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', clientTools: false, context: {} });
       expect(JSON.parse(fetchMock.mock.calls[1]![1].body as string)).toEqual({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en' });
+      await createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', clientTools: true, inlineCorrections: false });
+      const withoutInline = JSON.parse(fetchMock.mock.calls[2]![1].body as string) as Record<string, unknown>;
+      expect(withoutInline).toEqual({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', clientTools: true });
+      expect('inlineCorrections' in withoutInline).toBe(false);
       await expect(createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', mode: 'freestyle' as never })).rejects.toThrow('could not start');
       await expect(createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', clientTools: 'yes' as never })).rejects.toThrow('could not start');
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await expect(createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', clientTools: true, inlineCorrections: 'yes' as never })).rejects.toThrow('could not start');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     } finally { globalThis.fetch = originalFetch; }
   });
 

@@ -22,6 +22,10 @@ export function useCorrectionExpansion() {
 
   const toggle = useCallback((key: string) => {
     togglePressedRef.current = true;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     setExpanded((current) => {
       const next = new Set(current);
       if (!next.delete(key)) next.add(key);
@@ -34,8 +38,17 @@ export function useCorrectionExpansion() {
   }, []);
 
   const onTouchStart = useCallback((event: GestureResponderEvent) => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+      if (!togglePressedRef.current) collapseAll();
+    }
     togglePressedRef.current = false;
     touchStartRef.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+  }, [collapseAll]);
+
+  const onTouchCancel = useCallback(() => {
+    touchStartRef.current = null;
   }, []);
 
   const onTouchEnd = useCallback((event: GestureResponderEvent) => {
@@ -52,7 +65,7 @@ export function useCorrectionExpansion() {
     }, 0);
   }, [collapseAll]);
 
-  const touchHandlers = useMemo(() => ({ onTouchEnd, onTouchStart }), [onTouchEnd, onTouchStart]);
+  const touchHandlers = useMemo(() => ({ onTouchCancel, onTouchEnd, onTouchStart }), [onTouchCancel, onTouchEnd, onTouchStart]);
 
   return { collapseAll, expanded, toggle, touchHandlers };
 }

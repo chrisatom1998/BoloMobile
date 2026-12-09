@@ -257,7 +257,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
             history: callbacksRef.current.history,
             ...(setup?.mode ? { mode: setup.mode } : {}),
             ...(setup?.context ? { context: setup.context } : {}),
-            ...(executor ? { clientTools: true } : {}),
+            ...(executor ? { clientTools: true, inlineCorrections: Boolean(setup?.toolEnvironment?.showCorrection) } : {}),
           }, signal);
           serverSessionId = call.sessionId;
           return call.answerSdp;

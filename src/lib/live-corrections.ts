@@ -41,13 +41,35 @@ export function addLiveCorrection(correction: StructuredCorrection) {
  * correction whose line has left the retained transcript expires with it.
  */
 export function noteLiveLearnerRows(ids: readonly string[]) {
+  const previousIds = learnerRowIds;
   learnerRowIds = ids;
   if (!entries.length) return;
   const retained = new Set(ids);
   const first = ids[0];
-  const next = entries
-    .map((entry) => entry.anchorId === null && first !== undefined ? { ...entry, anchorId: first } : entry)
-    .filter((entry) => entry.anchorId === null || retained.has(entry.anchorId));
+  const next: LiveCorrectionEntry[] = [];
+  for (const entry of entries) {
+    if (entry.anchorId === null) {
+      next.push(first !== undefined ? { ...entry, anchorId: first } : entry);
+      continue;
+    }
+    if (retained.has(entry.anchorId)) {
+      next.push(entry);
+      continue;
+    }
+    // If a row disappeared while an earlier learner row is still retained, the
+    // transcript store merged it into a preceding row rather than evicting from
+    // the front of the window. Re-anchor to the nearest surviving predecessor.
+    const priorIndex = previousIds.indexOf(entry.anchorId);
+    let predecessor: string | undefined;
+    for (let index = priorIndex - 1; index >= 0; index -= 1) {
+      const candidate = previousIds[index]!;
+      if (retained.has(candidate)) {
+        predecessor = candidate;
+        break;
+      }
+    }
+    if (predecessor !== undefined) next.push({ ...entry, anchorId: predecessor });
+  }
   if (next.length !== entries.length || next.some((entry, index) => entry !== entries[index])) entries = next;
 }
 
@@ -76,7 +98,14 @@ export function createLiveSnapshotReplay<T>() {
   let cached: { rows: T; generation: number } | null = null;
   return {
     remember(rows: T) { cached = { rows, generation }; },
-    current(): T | null { return cached && cached.generation === generation ? cached.rows : null; },
+    current(): T | null {
+      if (!cached) return null;
+      if (cached.generation !== generation) {
+        cached = null;
+        return null;
+      }
+      return cached.rows;
+    },
     clear() { cached = null; },
   };
 }
@@ -97,7 +126,9 @@ function sameCorrection(a: StructuredCorrection, b: StructuredCorrection) {
 export function attachLiveCorrections(messages: readonly ChatMessage[], list: readonly LiveCorrectionEntry[] = entries): ChatMessage[] {
   const learnerIndexes = messages.flatMap((message, index) => message.role === 'you' ? [index] : []);
   const byMessage = new Map<number, StructuredCorrection[]>();
-  for (const { correction, anchorId } of list) {
+  const reanchored = list === entries ? new Map<LiveCorrectionEntry, string>() : null;
+  for (const entry of list) {
+    const { correction, anchorId } = entry;
     const start = anchorId === null ? -1 : learnerIndexes.findIndex((index) => messages[index]!.id === anchorId);
     if (start < 0) continue;
     const found = [start, start + 1, start - 1].find((position) => {
@@ -107,7 +138,14 @@ export function attachLiveCorrections(messages: readonly ChatMessage[], list: re
     const index = learnerIndexes[found ?? start]!;
     const attached = byMessage.get(index) ?? [];
     if (attached.length >= MAX_STRUCTURED_CORRECTIONS || attached.some((existing) => sameCorrection(existing, correction))) continue;
+    if (reanchored && found === start + 1) reanchored.set(entry, messages[index]!.id);
     byMessage.set(index, [...attached, correction]);
+  }
+  if (reanchored && reanchored.size > 0) {
+    entries = entries.map((entry) => {
+      const nextAnchorId = reanchored.get(entry);
+      return nextAnchorId ? { ...entry, anchorId: nextAnchorId } : entry;
+    });
   }
   return messages.map(({ corrections: _dropped, ...message }, index) => {
     const attached = byMessage.get(index);

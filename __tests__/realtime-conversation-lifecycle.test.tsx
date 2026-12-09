@@ -512,13 +512,24 @@ describe('GPT-Live conversation lifecycle', () => {
       const { result, unmount } = await mount({ liveSession: () => ({ mode: 'beginner', context, toolEnvironment: environment() }) });
       await act(async () => { await result.current.connect(); });
       await peerOptions.exchangeSdp('offer', new AbortController().signal);
-      expect(createLiveCall).toHaveBeenCalledWith({ clientId: 'client-12345678', offerSdp: 'offer', responseLanguage: 'en', history: undefined, mode: 'beginner', context, clientTools: true }, expect.anything());
+      expect(createLiveCall).toHaveBeenCalledWith({ clientId: 'client-12345678', offerSdp: 'offer', responseLanguage: 'en', history: undefined, mode: 'beginner', context, clientTools: true, inlineCorrections: false }, expect.anything());
       await act(async () => { emit(toolCall('call_1')); emit(toolCall('call_1')); await flush(); });
       const sent = jest.mocked(peer.send).mock.calls.map(([event]) => event);
       expect(sent).toHaveLength(2);
       expect(sent[0]).toMatchObject({ type: 'response.item.create', item: { type: 'function_call_output', call_id: 'call_1' } });
       expect(JSON.parse((sent[0] as { item: { output: string } }).item.output)).toMatchObject({ learnerLevel: 'beginner', primaryGoal: 'travel' });
       expect(sent[1]).toMatchObject({ type: 'response.create' });
+      await unmount();
+    });
+
+    it('enables inlineCorrections when toolEnvironment provides showCorrection', async () => {
+      const context = { learnerLevel: 'beginner', lessonId: 'chai' };
+      const { result, unmount } = await mount({
+        liveSession: () => ({ mode: 'beginner', context, toolEnvironment: { ...environment(), showCorrection: jest.fn(() => true) } }),
+      });
+      await act(async () => { await result.current.connect(); });
+      await peerOptions.exchangeSdp('offer', new AbortController().signal);
+      expect(createLiveCall).toHaveBeenCalledWith({ clientId: 'client-12345678', offerSdp: 'offer', responseLanguage: 'en', history: undefined, mode: 'beginner', context, clientTools: true, inlineCorrections: true }, expect.anything());
       await unmount();
     });
 

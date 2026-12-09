@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { FlatList, View } from 'react-native';
 
 import { AshaTypingRow, ChatMessageRow } from '@/components/chat-message-row';
@@ -14,6 +14,7 @@ export function LiveChatList(props: LiveScreenViewProps) {
     aiConsent,
     animatedFollowRef,
     busy,
+    clearingChat,
     discardReport,
     followTail,
     forgetSelectedChatText,
@@ -43,6 +44,11 @@ export function LiveChatList(props: LiveScreenViewProps) {
   } = props;
 
   const corrections = useCorrectionExpansion();
+  const firstMessageId = visibleMessages.length > 1 ? visibleMessages[1]!.id : null;
+  const collapseCorrections = corrections.collapseAll;
+  useEffect(() => {
+    collapseCorrections();
+  }, [clearingChat, collapseCorrections, firstMessageId]);
   // Repeat and Slower sit on Asha's most recent line only.
   const latestAshaId = useMemo(() => {
     for (let index = visibleMessages.length - 1; index >= 0; index -= 1) {
@@ -99,14 +105,14 @@ export function LiveChatList(props: LiveScreenViewProps) {
         const next = visibleMessages[index + 1];
         // Asha's corrections belong to the learner line right before her reply.
         // On a voice line they are stored on the line itself.
-        const voiceCorrections = item.role === 'you' ? item.corrections : undefined;
+        const voiceCorrections = item.role === 'you' && item.corrections?.length ? item.corrections : undefined;
         const inlineCorrections = voiceCorrections ?? (item.role === 'you' && next?.role === 'asha' ? next.structured?.corrections : undefined);
         return (
         <ChatMessageRow
           aiConsent={aiConsent}
           continuesNext={sharesSpeaker(item, next)}
           continuesPrevious={sharesSpeaker(previous, item)}
-          correctedLearnerText={item.role === 'asha' && item.structured?.corrections?.length && previous?.role === 'you' ? previous.text : undefined}
+          correctedLearnerText={item.role === 'asha' && item.structured?.corrections?.length && previous?.role === 'you' && !previous.corrections?.length ? previous.text : undefined}
           expandedCorrections={inlineCorrections?.length ? corrections.expanded : undefined}
           inlineCorrections={inlineCorrections}
           onToggleCorrection={corrections.toggle}

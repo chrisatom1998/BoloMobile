@@ -422,8 +422,12 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       accessibilityHint="Underlined words have a correction from Asha. Tap one to see it."
       accessibilityLabel={`You: ${legacy.accessibleText}`}
       onAccessibilityAction={(event) => {
-        const index = Number(event.nativeEvent.actionName.replace('correction-', ''));
-        if (Number.isInteger(index)) toggleCorrection(index);
+        const { actionName } = event.nativeEvent;
+        if (!actionName.startsWith('correction-')) return;
+        const rawIndex = actionName.slice('correction-'.length);
+        if (!rawIndex) return;
+        const index = Number(rawIndex);
+        if (Number.isInteger(index) && corrected.matched.includes(index)) toggleCorrection(index);
       }}
       style={[styles.messageText, styles.userText]}
       testID={`chat-corrected-line-${message.id}`}

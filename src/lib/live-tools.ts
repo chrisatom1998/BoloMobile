@@ -155,6 +155,29 @@ function hasDevanagari(text: string) {
   return /[ऀ-ॿ]/u.test(text);
 }
 
+function hasLatin(text: string) {
+  return /[A-Za-z]/u.test(text);
+}
+
+function parseYouSaid(text: string): { devanagari?: string; romanized?: string } {
+  const devanagari = hasDevanagari(text);
+  const latin = hasLatin(text);
+  if (devanagari && latin) {
+    // Split "<devanagari> (<latin>)" when the model provides both scripts together.
+    const parenthetical = /^([^(]+?)\s*\(([^()]+)\)$/u.exec(text);
+    if (parenthetical) {
+      const left = parenthetical[1]!.trim();
+      const right = parenthetical[2]!.trim();
+      if (hasDevanagari(left) && !hasLatin(left) && hasLatin(right) && !hasDevanagari(right)) {
+        return { devanagari: left, romanized: right };
+      }
+    }
+    // Hinglish mixed-script phrase: romanize Devanagari parts so it validates and matches Latin spans.
+    return { romanized: romanizeDevanagari(text) };
+  }
+  return devanagari ? { devanagari: text } : { romanized: text };
+}
+
 function validSavedPhrase(phrase: SavedPhrase | undefined | null): phrase is SavedPhrase {
   return Boolean(phrase
     && typeof phrase.hi === 'string' && hasDevanagari(phrase.hi) && phrase.hi.trim().length <= 500
@@ -385,11 +408,15 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
         note: { type: 'string', max: 300 },
       });
       if (!environment.showCorrection) return { error: 'display_unavailable' };
-      const youSaid = hasDevanagari(args.youSaid as string) ? { devanagari: args.youSaid } : { romanized: args.youSaid };
-      const say = { devanagari: args.sayDevanagari, romanized: args.sayRomanized, ...(args.sayEnglish ? { english: args.sayEnglish } : {}) };
-      // The note is optional colour. If it breaks the display rules, show the correction without it.
-      const correction = sanitizeStructuredCorrection({ youSaid, say, ...(args.note ? { note: args.note } : {}) })
-        ?? sanitizeStructuredCorrection({ youSaid, say });
+      const youSaid = parseYouSaid(args.youSaid as string);
+      const baseSay = { devanagari: args.sayDevanagari, romanized: args.sayRomanized };
+      const fullSay = args.sayEnglish ? { ...baseSay, english: args.sayEnglish } : baseSay;
+      const withNote = args.note ? { note: args.note } : {};
+      // Optional `sayEnglish` and `note` are display colour: drop either or both independently if they break display rules.
+      const correction = sanitizeStructuredCorrection({ youSaid, say: fullSay, ...withNote })
+        ?? (args.note ? sanitizeStructuredCorrection({ youSaid, say: fullSay }) : null)
+        ?? (args.sayEnglish && args.note ? sanitizeStructuredCorrection({ youSaid, say: baseSay, ...withNote }) : null)
+        ?? (args.sayEnglish ? sanitizeStructuredCorrection({ youSaid, say: baseSay }) : null);
       if (!correction) return { error: 'invalid_correction' };
       return environment.showCorrection(correction) ? { status: 'shown' } : { status: 'not_shown', reason: 'limit_reached' };
     },

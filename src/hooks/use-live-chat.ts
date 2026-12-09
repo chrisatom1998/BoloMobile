@@ -374,6 +374,7 @@ export function useLiveChat({
     requestRef.current = null;
     replySpeechRef.current?.abort();
     replySpeechRef.current = null;
+    void stopSpeaking();
     if (!mountedRef.current) return;
     setBusy(false);
     setPendingUserMessage(null);

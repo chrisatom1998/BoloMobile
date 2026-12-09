@@ -400,6 +400,20 @@ describe('ChatMessageRow inline corrections', () => {
     expect(onToggleCorrection).toHaveBeenCalledWith(inlineCorrectionKey('you-1', 1));
   });
 
+  it('ignores invalid or unmatched accessibility action names and toggles valid matched ones', async () => {
+    const onToggleCorrection = jest.fn();
+    const { view } = await renderRow(learner, 'both', { inlineCorrections: corrections, expandedCorrections: new Set(), onToggleCorrection });
+    const line = view.getByTestId('chat-corrected-line-you-1');
+    for (const actionName of ['', 'activate', 'correction-', 'correction-99', 'correction-abc', 'correction-0.5']) {
+      await fireEvent(line, 'accessibilityAction', { nativeEvent: { actionName } });
+    }
+    expect(onToggleCorrection).not.toHaveBeenCalled();
+
+    await fireEvent(line, 'accessibilityAction', { nativeEvent: { actionName: 'correction-1' } });
+    expect(onToggleCorrection).toHaveBeenCalledTimes(1);
+    expect(onToggleCorrection).toHaveBeenCalledWith(inlineCorrectionKey('you-1', 1));
+  });
+
   it('shows the said word, the corrected form and the note under the line when open', async () => {
     const onToggleCorrection = jest.fn();
     const { view } = await renderRow(learner, 'both', { inlineCorrections: corrections, expandedCorrections: new Set([inlineCorrectionKey('you-1', 0)]), onToggleCorrection });

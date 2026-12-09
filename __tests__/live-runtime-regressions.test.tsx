@@ -3413,4 +3413,59 @@ describe('live screen platform layout, chat mic guidance, and live call bar', ()
       await flushMicrotasks();
     }
   });
+
+  it('stops active Repeat/Slower playback when reopening another chat via subscribeAshaChatSwitch', async () => {
+    boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: 'Say paani.', language: 'en' });
+    const pendingPlayback = deferred<void>();
+    speech.speakText.mockReturnValueOnce(pendingPlayback.promise);
+    const view = await renderChat();
+    try {
+      await fireEvent.changeText(view.getByLabelText('Message Asha'), 'How do I say water?');
+      await fireEvent.press(view.getByLabelText('Send message'));
+      await flushMicrotasks();
+
+      const ashaId = appState.__appendChatMessagesMock.mock.calls.at(-1)?.[0]?.[1]?.id as string;
+      speech.stopSpeaking.mockClear();
+      await fireEvent.press(view.getByTestId(`chat-slower-${ashaId}`));
+      expect(speech.speakText).toHaveBeenCalled();
+
+      await act(async () => {
+        mockChatSwitchListeners.forEach((listener) => listener());
+      });
+      expect(speech.stopSpeaking).toHaveBeenCalled();
+    } finally {
+      pendingPlayback.resolve();
+      await view.unmount();
+      await flushMicrotasks();
+    }
+  });
+
+  it('clears live corrections on voice disconnect and on chat clear so no stale corrections survive', async () => {
+    const view = await render(<LiveScreen />);
+    try {
+      await fireEvent.press(view.getByLabelText('Mock realtime recording'));
+      await fireEvent.press(view.getByLabelText('Mock overlapping captions'));
+      await act(async () => {
+        liveCorrections.addLiveCorrection({ youSaid: { romanized: 'speak' }, say: { devanagari: 'बोलता', romanized: 'bolta', english: 'speak' } });
+      });
+      expect(liveCorrections.liveCorrectionEntries()).toHaveLength(1);
+
+      await fireEvent.press(view.getByLabelText('Mock realtime disconnected'));
+      expect(liveCorrections.liveCorrectionEntries()).toEqual([]);
+
+      // Adding a correction and then starting a new chat (which calls resetChat -> clearLiveVoiceState) also clears it.
+      await openChat(view);
+      await act(async () => {
+        liveCorrections.addLiveCorrection({ youSaid: { romanized: 'speak' }, say: { devanagari: 'बोलता', romanized: 'bolta', english: 'speak' } });
+      });
+      expect(liveCorrections.liveCorrectionEntries()).toHaveLength(1);
+      await fireEvent.press(view.getByLabelText('Start a new chat with Asha'));
+      await flushMicrotasks();
+      expect(liveCorrections.liveCorrectionEntries()).toEqual([]);
+    } finally {
+      liveCorrections.resetLiveCorrections();
+      await view.unmount();
+      await flushMicrotasks();
+    }
+  });
 });

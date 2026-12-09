@@ -86,12 +86,41 @@ describe('live corrections', () => {
     expect(attachLiveCorrections(attached, [])[2]!.corrections).toBeUndefined();
   });
 
-  it('never replays rows cached during an earlier call', () => {
+  it('re-anchors a correction to its surviving predecessor when a merged transcript row disappears', () => {
+    noteLiveLearnerRows(['y1', 'y2']);
+    addLiveCorrection(daalo);
+    expect(liveCorrectionEntries()).toEqual([{ correction: daalo, anchorId: 'y2' }]);
+
+    // The transcript store merged y2 into y1, leaving y1 intact.
+    noteLiveLearnerRows(['y1']);
+    expect(liveCorrectionEntries()).toEqual([{ correction: daalo, anchorId: 'y1' }]);
+    const merged: ChatMessage[] = [{ id: 'y1', role: 'you', text: 'tum kaise ho चाय में चीनी कम डालो' }];
+    expect(withLiveCorrections(merged)[0]!.corrections).toEqual([daalo]);
+  });
+
+  it('persists the resolved anchorId for a late Turn N+1 match so evicting Turn N keeps the correction', () => {
+    noteLiveLearnerRows(['y1']);
+    addLiveCorrection(daalo);
+    expect(liveCorrectionEntries()).toEqual([{ correction: daalo, anchorId: 'y1' }]);
+
+    // Turn N+1 (y2) lands after the correction and matches "डालो".
+    const matched = withLiveCorrections(rows);
+    expect(matched[2]!.corrections).toEqual([daalo]);
+    expect(liveCorrectionEntries()).toEqual([{ correction: daalo, anchorId: 'y2' }]);
+
+    // Later, Turn N (y1) is evicted from the retained transcript window.
+    const afterEviction = withLiveCorrections(rows.slice(2));
+    expect(afterEviction[0]!.corrections).toEqual([daalo]);
+    expect(liveCorrectionEntries()).toEqual([{ correction: daalo, anchorId: 'y2' }]);
+  });
+
+  it('never replays rows cached during an earlier call and releases stale rows after reset', () => {
     const replay = createLiveSnapshotReplay<string[]>();
     expect(replay.current()).toBeNull();
     replay.remember(['old call']);
     expect(replay.current()).toEqual(['old call']);
     resetLiveCorrections();
+    expect(replay.current()).toBeNull();
     expect(replay.current()).toBeNull();
     replay.remember(['new call']);
     expect(replay.current()).toEqual(['new call']);

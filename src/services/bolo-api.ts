@@ -107,6 +107,8 @@ export type LiveCallInput = {
   context?: LiveCallContext;
   /** Declares that this client executes Bolo function tools on the data channel. */
   clientTools?: boolean;
+  /** Declares that this client displays `show_learner_correction` results. Defaults to true when `clientTools` is true. */
+  inlineCorrections?: boolean;
 };
 
 export type LiveCallResponse = { answerSdp: string; sessionId: string };
@@ -495,7 +497,8 @@ export async function createLiveCall(input: LiveCallInput, signal?: AbortSignal)
     || (input.history !== undefined && (!Array.isArray(input.history)
       || input.history.some((row) => !isRecord(row) || !['you', 'asha'].includes(row.role) || typeof row.text !== 'string')))
     || (input.mode !== undefined && input.mode !== LIVE_TRANSLATE_MODE && !(LIVE_MODES as readonly string[]).includes(input.mode))
-    || (input.clientTools !== undefined && typeof input.clientTools !== 'boolean')) {
+    || (input.clientTools !== undefined && typeof input.clientTools !== 'boolean')
+    || (input.inlineCorrections !== undefined && typeof input.inlineCorrections !== 'boolean')) {
     return Promise.reject(new BoloApiError('Bolo could not start this live voice session.', { kind: 'invalid_payload' }));
   }
   const context = sanitizeLiveCallContext(input.context);
@@ -506,8 +509,10 @@ export async function createLiveCall(input: LiveCallInput, signal?: AbortSignal)
     history: input.history?.filter((row) => row.text.trim()).slice(-10).map(({ role, text }) => ({ role, text: text.trim().slice(0, 600) })),
     ...(input.mode ? { mode: input.mode } : {}),
     ...(context ? { context } : {}),
-    // A build that runs tools also runs `show_learner_correction`. Servers without it ignore the field.
-    ...(input.clientTools === true ? { clientTools: true, inlineCorrections: true } : {}),
+    // A build that runs tools also runs `show_learner_correction` unless the caller opts out. Servers without it ignore the field.
+    ...(input.clientTools === true
+      ? { clientTools: true, ...(input.inlineCorrections === false ? {} : { inlineCorrections: true }) }
+      : {}),
   }, isLiveCallResponse, signal, getBoloLiveApiUrl());
 }
 

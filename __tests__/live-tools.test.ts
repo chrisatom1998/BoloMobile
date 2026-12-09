@@ -359,6 +359,50 @@ describe('show_learner_correction', () => {
     expect(showCorrection).toHaveBeenCalledWith({ youSaid: { romanized: 'daalo' }, say: { devanagari: 'डालिए', romanized: 'daaliye', english: 'please put' } });
   });
 
+  it('drops an invalid optional sayEnglish while keeping the correction, with or without note', async () => {
+    const showCorrection = jest.fn(() => true);
+    const { call } = setup(snapshot(), { showCorrection });
+
+    expect((await call('show_learner_correction', { ...args, sayEnglish: 'कृपया डालिए' }))?.output).toEqual({ status: 'shown' });
+    expect(showCorrection).toHaveBeenLastCalledWith({
+      youSaid: { devanagari: 'डालो' },
+      say: { devanagari: 'डालिए', romanized: 'daaliye' },
+      note: 'Use the polite ending with a waiter.',
+    });
+
+    const { note: _omitted, ...withoutNote } = args;
+    expect((await call('show_learner_correction', { ...withoutNote, sayEnglish: 'कृपया डालिए' }))?.output).toEqual({ status: 'shown' });
+    expect(showCorrection).toHaveBeenLastCalledWith({
+      youSaid: { devanagari: 'डालो' },
+      say: { devanagari: 'डालिए', romanized: 'daaliye' },
+    });
+
+    expect((await call('show_learner_correction', { ...args, sayEnglish: 'कृपया डालिए', note: 'डालिए is polite.' }))?.output).toEqual({ status: 'shown' });
+    expect(showCorrection).toHaveBeenLastCalledWith({
+      youSaid: { devanagari: 'डालो' },
+      say: { devanagari: 'डालिए', romanized: 'daaliye' },
+    });
+  });
+
+  it('handles mixed-script Hinglish and parenthetical youSaid values', async () => {
+    const showCorrection = jest.fn(() => true);
+    const { call } = setup(snapshot(), { showCorrection });
+
+    expect((await call('show_learner_correction', { ...args, youSaid: 'office जाती हूँ' }))?.output).toEqual({ status: 'shown' });
+    expect(showCorrection).toHaveBeenLastCalledWith({
+      youSaid: { romanized: 'Office jaatee hoon' },
+      say: { devanagari: 'डालिए', romanized: 'daaliye', english: 'please put' },
+      note: 'Use the polite ending with a waiter.',
+    });
+
+    expect((await call('show_learner_correction', { ...args, youSaid: 'डालो (daalo)' }))?.output).toEqual({ status: 'shown' });
+    expect(showCorrection).toHaveBeenLastCalledWith({
+      youSaid: { devanagari: 'डालो', romanized: 'daalo' },
+      say: { devanagari: 'डालिए', romanized: 'daaliye', english: 'please put' },
+      note: 'Use the polite ending with a waiter.',
+    });
+  });
+
   it('rejects a malformed correction without showing anything', async () => {
     const showCorrection = jest.fn(() => true);
     const { call } = setup(snapshot(), { showCorrection });

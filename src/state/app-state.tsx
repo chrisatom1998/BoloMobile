@@ -6,6 +6,7 @@ import { showAppAlert } from '@/lib/app-alert';
 import { clearAiVoicePlaybackCache } from '@/lib/ai-voice-player';
 import { deleteAllAshaChats } from '@/lib/asha-chat-archive-store';
 import { deleteAllAshaSessions, endLiveCallForDataDeletion, startAshaSessionRetention } from '@/lib/asha-session-log-store';
+import { resetLiveCorrections } from '@/lib/live-corrections';
 import { deletePronunciationProgress } from '@/lib/pronunciation-progress-store';
 import { isSensitiveEnvelope, revealSensitiveValue, sealSensitiveValue } from '@/lib/sensitive-storage';
 import { duePhraseList, dueSavedPhrases, reviewIntervals } from '@/lib/learning';
@@ -539,6 +540,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, [enqueuePersistence, replaceState]);
 
   const clearChatHistory = useCallback(function clearHistory(): Promise<boolean> {
+    resetLiveCorrections();
     // Screens can remount while a clear is persisting. Share its result so a
     // second optimistic empty snapshot cannot race the first clear's rollback.
     // If a newer turn arrived meanwhile, clear it in a separate transaction
@@ -604,6 +606,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     // any await or identifier rotation. Late rows, tool callbacks, and queued
     // writes from before this point are discarded; stale flush loops stop.
     endLiveCallForDataDeletion();
+    resetLiveCorrections();
     // Chat history holds the same conversations, so it goes with the session log.
     const sessionDeletion = Promise.all([deleteAllAshaSessions(), deleteAllAshaChats()]).then(() => true, (error: unknown) => {
       console.warn('Bolo could not clear the Asha session log.', error);

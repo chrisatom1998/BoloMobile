@@ -29,7 +29,7 @@ function findWholeWord(text: string, needle: string, taken: readonly Range[], sp
   const haystack = caseInsensitive ? text.toLocaleLowerCase() : text;
   const target = caseInsensitive ? needle.toLocaleLowerCase() : needle;
   // Lower-casing can change a string's length in rare scripts; offsets would no longer line up.
-  if (!target || haystack.length !== text.length) return -1;
+  if (!target || haystack.length !== text.length || target.length !== needle.length) return -1;
   let from = 0;
   while (from <= haystack.length - target.length) {
     const start = haystack.indexOf(target, from);
@@ -53,16 +53,19 @@ export function learnerLineCorrections(
   corrections: readonly StructuredCorrection[] | undefined,
   scriptPreference: ScriptPreference,
 ): LearnerLineCorrections {
-  const spans = legacyTranscriptDisplay(text, { normalizeKnown: false, scriptPreference }).spans;
+  const spans = legacyTranscriptDisplay(text, { normalizeKnown: false, scriptPreference }).spans.map((span) => ({
+    ...span,
+    text: span.text.normalize('NFC'),
+  }));
   const ranges: Range[] = [];
   (corrections ?? []).forEach((correction, index) => {
     const needles: { script: 'latin' | 'devanagari'; value: string }[] = [];
-    const devanagari = correction.youSaid.devanagari?.trim();
-    const romanized = correction.youSaid.romanized?.trim();
+    const devanagari = correction.youSaid.devanagari?.trim().normalize('NFC');
+    const romanized = correction.youSaid.romanized?.trim().normalize('NFC');
     if (devanagari) needles.push({ script: 'devanagari', value: devanagari });
     if (romanized) needles.push({ script: 'latin', value: romanized });
     // A Latin-script learner sees Devanagari speech romanized by the app, so try the app's own spelling too.
-    const derived = devanagari ? romanizeDevanagari(devanagari).trim() : '';
+    const derived = devanagari ? romanizeDevanagari(devanagari).trim().normalize('NFC') : '';
     if (derived && derived !== romanized) needles.push({ script: 'latin', value: derived });
     for (const needle of needles) {
       for (let span = 0; span < spans.length; span += 1) {

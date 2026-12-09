@@ -111,7 +111,7 @@ export const BOLO_CORRECTION_TOOL = {
       youSaid: { type: 'string', description: 'Only the wrong word or short phrase, exactly as the learner said it, in the script they used.' },
       sayDevanagari: { type: 'string', description: 'The corrected word or phrase in Devanagari.' },
       sayRomanized: { type: 'string', description: 'The same corrected form in Latin letters.' },
-      sayEnglish: { type: 'string', description: 'A short English meaning of the corrected form.' },
+      sayEnglish: { type: 'string', description: 'A short English meaning of the corrected form. No Devanagari.' },
       note: { type: 'string', description: 'One short, kind English sentence on why. No Devanagari.' },
     },
     required: ['youSaid', 'sayDevanagari', 'sayRomanized'],

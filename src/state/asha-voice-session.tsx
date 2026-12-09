@@ -11,7 +11,7 @@ import { archiveAshaChat } from '@/lib/asha-chat-archive-store';
 import type { AshaSessionEndReason, AshaSessionEvent } from '@/lib/asha-session-log';
 import { ensureAshaSessionLogLoaded, logAshaSessionEvent, logAshaSessionSnapshot, registerLiveCallEnder } from '@/lib/asha-session-log-store';
 import { floatingAshaEnabled } from '@/lib/floating-asha';
-import { createLiveSnapshotReplay, subscribeLiveCorrections, withLiveCorrections } from '@/lib/live-corrections';
+import { createLiveSnapshotReplay, resetLiveCorrections, subscribeLiveCorrections, withLiveCorrections } from '@/lib/live-corrections';
 import { useAppState } from '@/state/app-state';
 import type { AshaResponseLanguage, ChatMessage } from '@/state/app-state-types';
 
@@ -217,6 +217,10 @@ function AshaVoiceSessionHost({
     const status = voice.status;
     const previous = previousStatusRef.current;
     previousStatusRef.current = status;
+    if (status === 'disconnected') {
+      snapshotReplay.clear();
+      if (previous !== 'disconnected') resetLiveCorrections();
+    }
     if (listenersRef.current) return;
     const ids = snapshotIdsRef.current;
     if (status === 'connecting' && previous === 'disconnected') {
@@ -229,7 +233,7 @@ function AshaVoiceSessionHost({
       observe('voice_connection_succeeded');
       void stopSpeaking();
     }
-  }, [listenersRef, observe, stopSpeaking, voice.status]);
+  }, [listenersRef, observe, snapshotReplay, stopSpeaking, voice.status]);
 
   return null;
 }
