@@ -4,6 +4,7 @@ import type { LiveSessionSetup } from '@/hooks/use-realtime-conversation';
 import { showAppAlert } from '@/lib/app-alert';
 import { logAshaSessionTool } from '@/lib/asha-session-log-store';
 import { addLiveCorrection, resetLiveCorrections } from '@/lib/live-corrections';
+import { startLiveLineChecks } from '@/lib/live-line-checks';
 import { buildLiveSessionContext, type LiveToolEnvironment, type LiveToolSnapshot } from '@/lib/live-tools';
 import { dateKey, SAVED_PHRASES_FULL_MESSAGE, SAVED_PHRASES_FULL_TITLE } from '@/lib/storage';
 import { prepareSavedPhraseFromText } from '@/services/bolo-api';
@@ -94,6 +95,8 @@ export function useAshaLiveSession() {
   return useCallback((): LiveSessionSetup => {
     // Each call starts with no corrections from the one before it.
     resetLiveCorrections();
+    // Asha does not always report a correction she gives aloud, so each spoken turn is also checked for one.
+    startLiveLineChecks({ clientId: stateRef.current.clientId });
     return {
       ...buildLiveSessionContext(liveToolSnapshot(stateRef.current)),
       toolEnvironment: createAshaToolEnvironment(stateRef),

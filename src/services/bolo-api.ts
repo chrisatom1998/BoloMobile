@@ -548,6 +548,41 @@ export function reportGeneratedMessage(input: { clientId: string; message: strin
   }, isReportResponse, signal);
 }
 
+/** The flat correction fields `/api/line-correction` returns, the same ones Asha's `show_learner_correction` tool sends. */
+export type LineCorrectionFields = {
+  youSaid: string;
+  sayDevanagari: string;
+  sayRomanized: string;
+  sayEnglish?: string;
+  note?: string;
+};
+
+function isLineCorrectionResponse(value: unknown): value is { correction: LineCorrectionFields | null } {
+  if (!isRecord(value)) return false;
+  const correction = value.correction;
+  if (correction === null) return true;
+  return isRecord(correction)
+    && typeof correction.youSaid === 'string' && typeof correction.sayDevanagari === 'string' && typeof correction.sayRomanized === 'string'
+    && (correction.sayEnglish === undefined || typeof correction.sayEnglish === 'string')
+    && (correction.note === undefined || typeof correction.note === 'string');
+}
+
+export const MAX_LINE_CORRECTION_LINE_CHARACTERS = 400;
+export const MAX_LINE_CORRECTION_REPLY_CHARACTERS = 1_200;
+
+/**
+ * Asks the live server whether Asha corrected the learner in one spoken turn:
+ * what the learner said, then what Asha replied. The server reports only a
+ * correction Asha gave; `correction` is null when she gave none.
+ */
+export function requestLineCorrection(input: { clientId: string; line: string; reply: string }, signal?: AbortSignal) {
+  return post('/api/line-correction', {
+    clientId: input.clientId,
+    line: input.line.slice(0, MAX_LINE_CORRECTION_LINE_CHARACTERS),
+    reply: input.reply.slice(0, MAX_LINE_CORRECTION_REPLY_CHARACTERS),
+  }, isLineCorrectionResponse, signal, getBoloLiveApiUrl());
+}
+
 export function deleteMobileData(clientId: string, signal?: AbortSignal) {
   return post('/api/delete-mobile-data', { clientId }, isDeleteMobileDataResponse, signal);
 }

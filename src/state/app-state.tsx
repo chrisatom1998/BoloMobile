@@ -7,6 +7,7 @@ import { clearAiVoicePlaybackCache } from '@/lib/ai-voice-player';
 import { deleteAllAshaChats } from '@/lib/asha-chat-archive-store';
 import { deleteAllAshaSessions, endLiveCallForDataDeletion, startAshaSessionRetention } from '@/lib/asha-session-log-store';
 import { resetLiveCorrections } from '@/lib/live-corrections';
+import { cancelFinishedLiveLineChecks, stopLiveLineChecks } from '@/lib/live-line-checks';
 import { deletePronunciationProgress } from '@/lib/pronunciation-progress-store';
 import { isSensitiveEnvelope, revealSensitiveValue, sealSensitiveValue } from '@/lib/sensitive-storage';
 import { duePhraseList, dueSavedPhrases, reviewIntervals } from '@/lib/learning';
@@ -513,6 +514,10 @@ export function AppStateProvider({ children }: PropsWithChildren) {
 
   const appendChatMessages = useCallback((messages: ChatMessage[]) => {
     if (messages.length === 0) return Promise.resolve(false);
+    // Typing or reopening messages after a voice call ends any pending post-disconnect
+    // correction replay so replacing prior voice rows cannot reorder them past new chat.
+    // During a call this does nothing: the call keeps the corrections it already has.
+    cancelFinishedLiveLineChecks();
     let added = false;
     return commit((current) => {
       const chatHistory = appendChatHistory(current.chatHistory, messages);
@@ -573,6 +578,12 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     if (clearingAllDataRef.current) return false;
     // Withdrawing consent drops every queued network operation (pending, in-flight,
     // and failed reports) before anything else can await; re-granting never resurrects them.
+    // That includes the per-line correction checks: a call that ends because consent
+    // was withdrawn must not send its last turn for one more check.
+    if (!aiConsent) {
+      stopLiveLineChecks();
+      resetLiveCorrections();
+    }
     const outboxCleared = aiConsent ? null : syncOutbox.clear().then(() => true, () => false);
     let nextConsent: PersistedState['aiConsent'];
     try {
@@ -613,6 +624,9 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     // never stored, then invalidate the session log and outbox generations before
     // any await or identifier rotation. Late rows, tool callbacks, and queued
     // writes from before this point are discarded; stale flush loops stop.
+    // Stop the per-line correction checks first, so the call ending below cannot
+    // send its last turn to the server with the identifier that is being deleted.
+    stopLiveLineChecks();
     endLiveCallForDataDeletion();
     resetLiveCorrections();
     // Chat history holds the same conversations, so it goes with the session log.

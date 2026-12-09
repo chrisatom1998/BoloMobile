@@ -13,6 +13,7 @@ import {
   OPENAI_LIVE_MODEL,
   prepareSavedPhraseFromText,
   requestAiVoiceAudio,
+  requestLineCorrection,
   sanitizeLiveCallContext,
   sendMobileChat,
 } from '../src/services/bolo-api';
@@ -499,6 +500,23 @@ describe('connected coaching contract', () => {
         method: 'POST',
         body: JSON.stringify({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'hi', history: history.slice(-10).map((row) => ({ ...row, text: row.text.slice(0, 600) })) }),
       }));
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
+  it('asks the live server about one spoken turn and accepts only a correction or null', async () => {
+    const originalFetch = globalThis.fetch;
+    const correction = { youSaid: 'tum', sayDevanagari: 'आप', sayRomanized: 'aap', note: 'More polite.' };
+    const answers: unknown[] = [{ correction }, { correction: null }, { correction: { youSaid: 'tum' } }, {}];
+    const fetchMock = jest.fn(async (_url: string, _init: RequestInit) => ({ ok: true, status: 200, json: async () => answers.shift() }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      const turn = { clientId: 'client-12345678', line: 'क'.repeat(500), reply: 'a'.repeat(1500) };
+      await expect(requestLineCorrection(turn)).resolves.toEqual({ correction });
+      expect(fetchMock.mock.calls[0]![0]).toBe('https://live.example.test/api/line-correction');
+      expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual({ clientId: 'client-12345678', line: 'क'.repeat(400), reply: 'a'.repeat(1200) });
+      await expect(requestLineCorrection(turn)).resolves.toEqual({ correction: null });
+      await expect(requestLineCorrection(turn)).rejects.toThrow('invalid response');
+      await expect(requestLineCorrection(turn)).rejects.toThrow('invalid response');
     } finally { globalThis.fetch = originalFetch; }
   });
 

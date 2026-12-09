@@ -47,10 +47,59 @@ export type LiveDiagnostics = {
   /** Corrections the app holds for this call, and how many learner lines carry one. */
   correctionsStored: number;
   correctionsShown: number;
+  /** Turns the app asked the server to check for a spoken correction, and how many checks produced one. */
+  lineChecks: number;
+  lineCorrections: number;
+  /** The last few content-free line-check outcomes, oldest first (e.g. "null", "stored", "drop:stale", "err:502"). */
+  lineCheckOutcomes: string[];
 };
+
+export type LiveLineCheckErrorCode =
+  | 'timeout'
+  | 'network'
+  | 'abort'
+  | 'config'
+  | 'invalid_payload'
+  | 'http'
+  | 'unknown'
+  | `${number}`;
+
+export type LiveLineCheckOutcome =
+  | 'sent'
+  | 'null'
+  | 'stored'
+  | 'drop:stale'
+  | 'drop:row_gone'
+  | 'drop:has_tool'
+  | 'drop:no_match'
+  | 'drop:invalid'
+  | 'drop:limit'
+  | `err:${LiveLineCheckErrorCode}`;
 
 const RECENT_EVENT_LIMIT = 5;
 const AUDIO_EVENT_LIMIT = 8;
+const LINE_CHECK_OUTCOME_LIMIT = 8;
+
+const ALLOWED_LINE_CHECK_OUTCOMES = new Set<string>([
+  'sent',
+  'null',
+  'stored',
+  'drop:stale',
+  'drop:row_gone',
+  'drop:has_tool',
+  'drop:no_match',
+  'drop:invalid',
+  'drop:limit',
+  'err:timeout',
+  'err:network',
+  'err:abort',
+  'err:config',
+  'err:invalid_payload',
+  'err:http',
+  'err:unknown',
+]);
+
+const HTTP_STATUS_ERROR_PATTERN = /^err:([1-5]\d{2})$/;
 
 const EMPTY: LiveDiagnostics = {
   permission: '?',
@@ -74,6 +123,9 @@ const EMPTY: LiveDiagnostics = {
   toolCalls: [],
   correctionsStored: 0,
   correctionsShown: 0,
+  lineChecks: 0,
+  lineCorrections: 0,
+  lineCheckOutcomes: [],
 };
 
 /** Preview and development builds only; app.config.js leaves this off for production. */
@@ -152,6 +204,42 @@ export function noteLiveToolCall(name: string, output: string | undefined) {
   saveLiveDiagnostics();
 }
 
+function sanitizeLineCheckOutcome(outcome: string): string {
+  const trimmed = outcome.trim();
+  if (trimmed === 'err:aborted') return 'err:abort';
+  if (ALLOWED_LINE_CHECK_OUTCOMES.has(trimmed) || HTTP_STATUS_ERROR_PATTERN.test(trimmed)) return trimmed;
+  return trimmed.startsWith('err:') ? 'err:unknown' : 'unknown';
+}
+
+/** Maps a failed line-check error to a content-free outcome code, never reading error messages or URLs. */
+export function liveLineCheckErrorOutcome(error: unknown): LiveLineCheckOutcome {
+  if (error && typeof error === 'object') {
+    const record = error as { kind?: unknown; status?: unknown; name?: unknown };
+    if (typeof record.status === 'number' && Number.isInteger(record.status) && record.status >= 100 && record.status <= 599) {
+      return `err:${record.status}`;
+    }
+    if (record.kind === 'timeout') return 'err:timeout';
+    if (record.kind === 'network') return 'err:network';
+    if (record.kind === 'aborted' || record.kind === 'abort') return 'err:abort';
+    if (record.kind === 'config') return 'err:config';
+    if (record.kind === 'invalid_payload') return 'err:invalid_payload';
+    if (record.kind === 'http') return 'err:http';
+    if (record.name === 'AbortError') return 'err:abort';
+    if (record.name === 'TimeoutError') return 'err:timeout';
+  }
+  return 'err:unknown';
+}
+
+/** Records one content-free line-check outcome (bounded to the last few) and persists diagnostics. */
+export function recordLiveLineCheckOutcome(outcome: LiveLineCheckOutcome) {
+  if (!liveDiagnosticsEnabled) return;
+  const code = sanitizeLineCheckOutcome(outcome);
+  updateLiveDiagnostics({
+    lineCheckOutcomes: [...current.lineCheckOutcomes, code].slice(-LINE_CHECK_OUTCOME_LIMIT),
+  });
+  saveLiveDiagnostics();
+}
+
 /** Stores a mic sample and keeps the loudest level seen since the call started. */
 export function recordLiveMicStats(mic: LiveMicStats) {
   if (!liveDiagnosticsEnabled) return;
@@ -180,6 +268,7 @@ export function formatLiveDiagnostics(value: LiveDiagnostics) {
     ...(value.recentEvents.length ? [`recent ${value.recentEvents.join(' > ')}`] : []),
     ...(value.audioEvents.length ? [`audio ${value.audioEvents.join(' > ')}`] : []),
     `tools ${value.toolsDeclared} | handoffs ${value.delegations} | corrections stored ${value.correctionsStored} shown ${value.correctionsShown}${value.toolCalls.length ? ` | calls ${value.toolCalls.join(' , ')}` : ''}`,
+    `line checks ${value.lineChecks} found ${value.lineCorrections}${value.lineCheckOutcomes?.length ? ` | outcomes ${value.lineCheckOutcomes.join(' , ')}` : ''}`,
     ...(value.lastError ? [`error ${value.lastError}`] : []),
   ].join('\n');
 }

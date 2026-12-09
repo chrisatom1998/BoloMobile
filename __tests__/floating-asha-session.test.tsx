@@ -3,6 +3,7 @@ import { useEffect, type ReactNode } from 'react';
 import { Pressable, Text } from 'react-native';
 
 import { addLiveCorrection, resetLiveCorrections } from '../src/lib/live-corrections';
+import { LINE_CHECK_SETTLE_MS, startLiveLineChecks, stopLiveLineChecks } from '../src/lib/live-line-checks';
 import { AshaVoiceSessionProvider, isFloatingAshaMinimized, useAshaVoiceSession } from '../src/state/asha-voice-session';
 
 const mockNavigate = jest.fn();
@@ -420,5 +421,115 @@ describe('Asha voice session above the navigator', () => {
     expect(mockReplaceLiveChatSnapshot).toHaveBeenCalledWith(['you-1', 'asha-1'], [
       { id: 'you-2', role: 'you', text: 'Phir se' },
     ]);
+  });
+
+  it('lands an in-flight line-check correction on saved chat when the call disconnects right after Asha finishes', async () => {
+    jest.useFakeTimers();
+    try {
+      resetLiveCorrections();
+      mockStatus = 'recording';
+      const turn2Correction = {
+        youSaid: 'khareedataa',
+        sayDevanagari: 'खरीदता हूँ',
+        sayRomanized: 'khareedataa hoon',
+        sayEnglish: 'buy (male)',
+      };
+      let resolveTurn2: ((value: { correction: typeof turn2Correction | null }) => void) | null = null;
+      const request = jest.fn(({ line }: { clientId: string; line: string; reply: string }, signal?: AbortSignal) => {
+        if (line === 'Mujhe chaay pasand hai') return Promise.resolve({ correction: null });
+        return new Promise<{ correction: typeof turn2Correction | null }>((resolve, reject) => {
+          resolveTurn2 = resolve;
+          signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { kind: 'aborted' })), { once: true });
+        });
+      });
+      startLiveLineChecks({ clientId: 'client-12345678', request });
+
+      const view = await renderSession();
+      const rows = [
+        { id: 'you-1', speaker: 'you' as const, text: 'Mujhe chaay pasand hai' },
+        { id: 'asha-1', speaker: 'asha' as const, text: 'Good! That means I like tea. Nice simple sentence. Do you like coffee too?' },
+        { id: 'you-2', speaker: 'you' as const, text: 'Main kitaab khareedataa' },
+        { id: 'asha-2', speaker: 'asha' as const, text: "I think you meant you buy a book. A more natural way to say that in Hindi is, 'main kitaab khareedataa hoon' if you're male, or 'main kitaab khareedatee hoon' if you're female." },
+        { id: 'asha-3', speaker: 'asha' as const, text: 'Try repeating one.' },
+      ];
+      mockTranscriptSnapshot?.(rows);
+      // Let Turn 2 settle and kick off its server check, then disconnect while the check is in flight.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(LINE_CHECK_SETTLE_MS);
+      });
+      expect(request).toHaveBeenCalledTimes(2);
+      mockReplaceLiveChatSnapshot.mockClear();
+
+      mockStatus = 'disconnected';
+      await act(async () => {
+        view.rerender(<AshaVoiceSessionProvider>{null}</AshaVoiceSessionProvider>);
+      });
+
+      // Server answers 2s after disconnect.
+      await act(async () => {
+        resolveTurn2?.({ correction: turn2Correction });
+        await jest.advanceTimersByTimeAsync(0);
+      });
+
+      expect(mockReplaceLiveChatSnapshot).toHaveBeenCalledWith(
+        ['you-1', 'asha-1', 'you-2', 'asha-2', 'asha-3'],
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'you-2',
+            role: 'you',
+            text: 'Main kitaab khareedataa',
+            corrections: [expect.objectContaining({ say: expect.objectContaining({ romanized: 'khareedataa hoon' }) })],
+          }),
+        ]),
+      );
+    } finally {
+      stopLiveLineChecks();
+      resetLiveCorrections();
+      jest.useRealTimers();
+    }
+  });
+
+  it('aborts a post-disconnect line check and never leaks its correction when a new call starts', async () => {
+    jest.useFakeTimers();
+    try {
+      resetLiveCorrections();
+      mockStatus = 'recording';
+      let resolveOldCall: ((value: { correction: { youSaid: string; sayDevanagari: string; sayRomanized: string } }) => void) | null = null;
+      let capturedSignal: AbortSignal | undefined;
+      const request = jest.fn((_input: { clientId: string; line: string; reply: string }, signal?: AbortSignal) => {
+        capturedSignal = signal;
+        return new Promise<{ correction: { youSaid: string; sayDevanagari: string; sayRomanized: string } }>((resolve) => {
+          resolveOldCall = resolve;
+        });
+      });
+      startLiveLineChecks({ clientId: 'client-12345678', request });
+
+      const view = await renderSession();
+      mockTranscriptSnapshot?.([
+        { id: 'you-1', speaker: 'you', text: 'Main kitaab khareedataa' },
+        { id: 'asha-1', speaker: 'asha', text: "Say 'main kitaab khareedataa hoon'." },
+      ]);
+      mockStatus = 'disconnected';
+      await act(async () => {
+        view.rerender(<AshaVoiceSessionProvider>{null}</AshaVoiceSessionProvider>);
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(capturedSignal?.aborted).toBe(false);
+
+      // Brand-new call starts before the old check returns.
+      mockReplaceLiveChatSnapshot.mockClear();
+      resetLiveCorrections();
+      expect(capturedSignal?.aborted).toBe(true);
+
+      await act(async () => {
+        resolveOldCall?.({ correction: { youSaid: 'khareedataa', sayDevanagari: 'खरीदता हूँ', sayRomanized: 'khareedataa hoon' } });
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(mockReplaceLiveChatSnapshot).not.toHaveBeenCalled();
+    } finally {
+      stopLiveLineChecks();
+      resetLiveCorrections();
+      jest.useRealTimers();
+    }
   });
 });

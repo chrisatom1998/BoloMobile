@@ -207,6 +207,33 @@ function cleanSayRomanized(text: string, devanagari: string): string {
   return text;
 }
 
+export type LearnerCorrectionFields = {
+  youSaid: string;
+  sayDevanagari: string;
+  sayRomanized: string;
+  sayEnglish?: string;
+  note?: string;
+};
+
+/**
+ * Turns the flat correction fields Asha's backend reports, through the
+ * `show_learner_correction` tool or the per-line correction check, into a
+ * correction the transcript can draw. Null when they break the display rules.
+ */
+export function learnerCorrectionFromFields(fields: LearnerCorrectionFields): StructuredCorrection | null {
+  const youSaid = parseYouSaid(fields.youSaid);
+  const sayDevanagari = cleanSayDevanagari(fields.sayDevanagari);
+  const sayRomanized = cleanSayRomanized(fields.sayRomanized, sayDevanagari);
+  const baseSay = { devanagari: sayDevanagari, romanized: sayRomanized };
+  const fullSay = fields.sayEnglish ? { ...baseSay, english: fields.sayEnglish } : baseSay;
+  const withNote = fields.note ? { note: fields.note } : {};
+  // Optional `sayEnglish` and `note` are display colour: drop either or both independently if they break display rules.
+  return sanitizeStructuredCorrection({ youSaid, say: fullSay, ...withNote })
+    ?? (fields.note ? sanitizeStructuredCorrection({ youSaid, say: fullSay }) : null)
+    ?? (fields.sayEnglish && fields.note ? sanitizeStructuredCorrection({ youSaid, say: baseSay, ...withNote }) : null)
+    ?? (fields.sayEnglish ? sanitizeStructuredCorrection({ youSaid, say: baseSay }) : null);
+}
+
 function validSavedPhrase(phrase: SavedPhrase | undefined | null): phrase is SavedPhrase {
   return Boolean(phrase
     && typeof phrase.hi === 'string' && hasDevanagari(phrase.hi) && phrase.hi.trim().length <= 500
@@ -437,17 +464,13 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
         note: { type: 'string', max: 300 },
       });
       if (!environment.showCorrection) return { error: 'display_unavailable' };
-      const youSaid = parseYouSaid(args.youSaid as string);
-      const sayDevanagari = cleanSayDevanagari(args.sayDevanagari as string);
-      const sayRomanized = cleanSayRomanized(args.sayRomanized as string, sayDevanagari);
-      const baseSay = { devanagari: sayDevanagari, romanized: sayRomanized };
-      const fullSay = args.sayEnglish ? { ...baseSay, english: args.sayEnglish } : baseSay;
-      const withNote = args.note ? { note: args.note } : {};
-      // Optional `sayEnglish` and `note` are display colour: drop either or both independently if they break display rules.
-      const correction = sanitizeStructuredCorrection({ youSaid, say: fullSay, ...withNote })
-        ?? (args.note ? sanitizeStructuredCorrection({ youSaid, say: fullSay }) : null)
-        ?? (args.sayEnglish && args.note ? sanitizeStructuredCorrection({ youSaid, say: baseSay, ...withNote }) : null)
-        ?? (args.sayEnglish ? sanitizeStructuredCorrection({ youSaid, say: baseSay }) : null);
+      const correction = learnerCorrectionFromFields({
+        youSaid: args.youSaid as string,
+        sayDevanagari: args.sayDevanagari as string,
+        sayRomanized: args.sayRomanized as string,
+        ...(args.sayEnglish ? { sayEnglish: args.sayEnglish as string } : {}),
+        ...(args.note ? { note: args.note as string } : {}),
+      });
       if (!correction) return { error: 'invalid_correction' };
       return environment.showCorrection(correction) ? { status: 'shown' } : { status: 'not_shown', reason: 'limit_reached' };
     },

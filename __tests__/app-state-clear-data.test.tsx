@@ -49,6 +49,8 @@ import { observe } from '../src/lib/observability';
 import { cancelPracticeReminder } from '../src/lib/practice-reminder';
 import { HISTORY_SEAL_ACCOUNT, revealSensitiveValue } from '../src/lib/sensitive-storage';
 import { createAiConsentRecord, dateKey, emptyPractice, MAX_DAILY_PRACTICE_SECONDS, storageKeys } from '../src/lib/storage';
+import { resetLiveCorrections, withLiveCorrections } from '../src/lib/live-corrections';
+import { finishLiveLineChecks, startLiveLineChecks, stopLiveLineChecks } from '../src/lib/live-line-checks';
 import { AppStateProvider, useAppState } from '../src/state/app-state';
 
 const asyncStorage = jest.requireMock('@react-native-async-storage/async-storage').default as {
@@ -446,6 +448,37 @@ describe('AppStateProvider clearAllData', () => {
     await act(async () => { await flushMicrotasks(); });
     expect(reportMock).not.toHaveBeenCalled();
     await view.unmount();
+  });
+
+  it.each([
+    ['consent is withdrawn', 'Withdraw AI consent'],
+    ['all data is deleted', 'Clear all provider data'],
+  ])('sends no last voice-line check when %s during a call', async (_name, label) => {
+    seedEveryStorageKey();
+    const request = jest.fn(async () => ({ correction: null }));
+    const turn = [
+      { id: 'y1', role: 'you' as const, text: 'Mujhe chai pasand hoon' },
+      { id: 'a1', role: 'asha' as const, text: 'Say mujhe chai pasand hai.', language: 'en' as const },
+    ];
+    const view = await render(<AppStateProvider><StateHarness /></AppStateProvider>);
+    await waitFor(() => expect(readSnapshot(view).clientId).toBe('client-old-12345'));
+    try {
+      resetLiveCorrections();
+      startLiveLineChecks({ clientId: 'client-old-12345', request });
+      withLiveCorrections(turn);
+
+      await fireEvent.press(view.getByLabelText(label));
+      // The call is still winding down: one more caption snapshot, then its disconnect,
+      // which would otherwise send the last turn for an immediate check.
+      withLiveCorrections(turn);
+      finishLiveLineChecks();
+      await act(async () => { await flushMicrotasks(); });
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      stopLiveLineChecks();
+      resetLiveCorrections();
+      await view.unmount();
+    }
   });
 
   it('announces a delivered report once for the whole app', async () => {

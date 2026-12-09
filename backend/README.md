@@ -58,6 +58,21 @@ Run `npx jest __tests__/live-backend.test.ts --runInBand` from the repository ro
 
 Contract references verified October 6, 2026: [Create Live session](https://developers.openai.com/api/reference/resources/live/methods/create), [WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live), [Delegation](https://developers.openai.com/api/docs/guides/live-delegation), [Prompting](https://developers.openai.com/api/docs/guides/live-prompting).
 
+## Voice calls: per-line corrections (`line-correction.ts`)
+
+`line-correction.ts` is a portable route, `POST /api/line-correction`. Adding the file does not deploy it. Asha's voice model sometimes corrects the learner aloud without handing off to her backend, so `show_learner_correction` never runs. After each spoken turn the app (`src/lib/live-line-checks.ts`) sends `{ clientId, line, reply }`: the learner's caption and what Asha said in reply. The route answers `{ correction: null }` or `{ correction: { youSaid, sayDevanagari, sayRomanized, sayEnglish?, note? } }`, the same fields the tool sends.
+
+- It reports only a correction Asha gave. `parseLineCorrection` drops anything whose wrong words are not in the learner line or whose corrected words are not in Asha's reply, so the model cannot add a correction of its own.
+- Model `gpt-4.1-mini` with strict JSON output, no tools, `store: false`, a 12-second overall timeout, and moderation of the turn and of the correction. The body must be exactly the three fields; `line` is at most 400 characters and `reply` 1,200.
+- It is called once or twice per spoken turn. Wire `allowMobileRequest` to **its own rate-limit table** (the shared table has a global hourly cap that chat, live and recap also draw on), with the id `clientId + '-correction'` and `LINE_CORRECTION_HOURLY_LIMIT` (240). Add that id and table to the data-deletion route and the rate-event cleanup.
+- `temperature: 0`. A request for a translation ("how do I say…") is not a correction: the instructions say so, and `parseLineCorrection` also drops a result whose wrong words are just the English meaning of Asha's phrase.
+- Deployed December 9, 2026 with the table `mobile-line-correction-rate-events` and a 2,400-per-hour cap across all phones. That helper reads the whole table on each request, so move to one counter record per phone before many learners are on calls at once.
+- Not yet on the live server: corrected words count as said when either their Devanagari or their Latin spelling is in Asha's reply (the deployed route compares only the Devanagari spelling when the reply has any Devanagari). Deploy needs Chris's yes.
+- A server without the route answers 404 and the app stops asking until it restarts. A `429` stops the checks for the rest of that call. Neither affects the call itself.
+- The captions of each voice turn pass through this route with the random app identifier. Check the privacy notice covers that before a release that includes it.
+
+Run `npx jest __tests__/line-correction-backend.test.ts --runInBand`.
+
 ## Typed chat: structured replies (`mobile-chat-structured.ts`)
 
 `mobile-chat-structured.ts` is an undeployed, portable reference for the `/api/mobile-chat` structured reply contract. The deployed mobile-chat server source is not in this repository, so this module must be integrated and deployed separately; nothing here changes `live.ts` or any deployed service.

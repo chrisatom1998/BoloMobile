@@ -5,8 +5,9 @@ import { MAX_STRUCTURED_CORRECTIONS } from '@/lib/structured-reply';
 import type { ChatMessage, StructuredCorrection } from '@/state/app-state-types';
 
 /**
- * Corrections Asha reported during the current voice call, through the
- * `show_learner_correction` tool. Voice transcript rows are rebuilt from scratch
+ * Corrections Asha gave during the current voice call: reported by her through
+ * the `show_learner_correction` tool, or found by the per-line check when she
+ * corrected aloud without reporting it. Voice transcript rows are rebuilt from scratch
  * on every snapshot, so the corrections are kept here and re-attached each time.
  * Module state, because the call may be owned by the floating Asha host or by
  * the Asha screen, and both must see the same list.
@@ -19,6 +20,14 @@ export type LiveCorrectionEntry = {
    * a long call drops its oldest rows.
    */
   anchorId: string | null;
+  /** `tool`: Asha reported it. `line`: the per-line check found it in what she said. */
+  source: 'tool' | 'line';
+};
+
+/** Told about every transcript snapshot of the call, after its corrections are attached, and about each reset. */
+export type LiveSnapshotObserver = {
+  onSnapshot: (messages: readonly ChatMessage[]) => void;
+  onReset: () => void;
 };
 
 export const MAX_LIVE_CORRECTIONS = 40;
@@ -28,11 +37,29 @@ let learnerRowIds: readonly string[] = [];
 /** Bumped for each new call, so rows cached from the call before are never replayed into it. */
 let generation = 0;
 const listeners = new Set<() => void>();
+let snapshotObserver: LiveSnapshotObserver | null = null;
 
-/** Returns false once the per-call limit is reached. */
-export function addLiveCorrection(correction: StructuredCorrection) {
+/** One observer at a time; it outlives resets, so it is set once per call owner and replaced by the next. */
+export function setLiveSnapshotObserver(observer: LiveSnapshotObserver | null) {
+  snapshotObserver = observer;
+}
+
+/** Changes whenever a call's corrections are reset, so late work for an earlier call can be recognised and dropped. */
+export function liveCorrectionGeneration() {
+  return generation;
+}
+
+/**
+ * Returns false once the per-call limit is reached. A tool correction takes the
+ * newest learner line. The per-line check names the exact line it was made for,
+ * and is refused when that line is no longer in the transcript.
+ */
+export function addLiveCorrection(correction: StructuredCorrection, line?: { anchorId: string }) {
   if (entries.length >= MAX_LIVE_CORRECTIONS) return false;
-  entries = [...entries, { correction, anchorId: learnerRowIds[learnerRowIds.length - 1] ?? null }];
+  if (line && !learnerRowIds.includes(line.anchorId)) return false;
+  entries = [...entries, line
+    ? { correction, anchorId: line.anchorId, source: 'line' }
+    : { correction, anchorId: learnerRowIds[learnerRowIds.length - 1] ?? null, source: 'tool' }];
   observe('live_correction_stored');
   listeners.forEach((listener) => listener());
   return true;
@@ -81,6 +108,7 @@ export function resetLiveCorrections() {
   entries = [];
   learnerRowIds = [];
   generation += 1;
+  snapshotObserver?.onReset();
 }
 
 export function liveCorrectionEntries(): readonly LiveCorrectionEntry[] {
@@ -125,24 +153,26 @@ function sameCorrection(a: StructuredCorrection, b: StructuredCorrection) {
  * transcript can land late), then the one before. A correction whose words are
  * in none of them stays on its own line. A correction whose line is no longer in
  * the transcript is left off rather than moved to a line Asha never corrected.
+ * A correction from the per-line check stays on the one line it was made for,
+ * and gives way when Asha reported a correction for that line herself.
  */
 export function attachLiveCorrections(messages: readonly ChatMessage[], list: readonly LiveCorrectionEntry[] = entries): ChatMessage[] {
   const learnerIndexes = messages.flatMap((message, index) => message.role === 'you' ? [index] : []);
-  const byMessage = new Map<number, StructuredCorrection[]>();
+  const byMessage = new Map<number, LiveCorrectionEntry[]>();
   const reanchored = list === entries ? new Map<LiveCorrectionEntry, string>() : null;
   for (const entry of list) {
     const { correction, anchorId } = entry;
     const start = anchorId === null ? -1 : learnerIndexes.findIndex((index) => messages[index]!.id === anchorId);
     if (start < 0) continue;
-    const found = [start, start + 1, start - 1].find((position) => {
+    const found = (entry.source === 'line' ? [start] : [start, start + 1, start - 1]).find((position) => {
       const index = learnerIndexes[position];
       return index !== undefined && learnerLineCorrections(messages[index]!.text, [correction], 'both').matched.length > 0;
     });
     const index = learnerIndexes[found ?? start]!;
     const attached = byMessage.get(index) ?? [];
-    if (attached.length >= MAX_STRUCTURED_CORRECTIONS || attached.some((existing) => sameCorrection(existing, correction))) continue;
+    if (attached.length >= MAX_STRUCTURED_CORRECTIONS || attached.some((existing) => sameCorrection(existing.correction, correction))) continue;
     if (reanchored && found === start + 1) reanchored.set(entry, messages[index]!.id);
-    byMessage.set(index, [...attached, correction]);
+    byMessage.set(index, [...attached, entry]);
   }
   if (reanchored && reanchored.size > 0) {
     entries = entries.map((entry) => {
@@ -152,7 +182,9 @@ export function attachLiveCorrections(messages: readonly ChatMessage[], list: re
   }
   return messages.map(({ corrections: _dropped, ...message }, index) => {
     const attached = byMessage.get(index);
-    return attached ? { ...message, corrections: attached } : message;
+    if (!attached) return message;
+    const reported = attached.filter((entry) => entry.source === 'tool');
+    return { ...message, corrections: (reported.length ? reported : attached).map((entry) => entry.correction) };
   });
 }
 
@@ -166,5 +198,6 @@ export function withLiveCorrections(messages: readonly ChatMessage[]): ChatMessa
     updateLiveDiagnostics({ correctionsStored: entries.length, correctionsShown: shown });
     saveLiveDiagnostics();
   }
+  snapshotObserver?.onSnapshot(attached);
   return attached;
 }
