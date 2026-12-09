@@ -16,6 +16,21 @@ jest.mock('@/theme', () => {
 
 const styles = {} as ReturnType<typeof createLiveStyles>;
 
+type FiberNode = {
+  memoizedProps?: Record<string, unknown>;
+  return: FiberNode | null;
+};
+
+function getOnPress(instance: unknown) {
+  let fiber: FiberNode | null | undefined = (instance as { unstable_fiber?: FiberNode }).unstable_fiber;
+  while (fiber) {
+    const onPress = fiber.memoizedProps?.onPress;
+    if (typeof onPress === 'function') return onPress as () => void;
+    fiber = fiber.return;
+  }
+  throw new Error('The rendered element does not have an onPress callback.');
+}
+
 function deferred() {
   let resolve!: (accepted: boolean) => void;
   let reject!: (reason: Error) => void;
@@ -68,10 +83,11 @@ describe('typed message draft acknowledgement', () => {
     const onSend = jest.fn(() => request.promise);
     const view = await render(<LiveComposer disabled={false} onSend={onSend} styles={styles} />);
     await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Send once.');
-    const sendButton = view.getByLabelText('Send message');
+    const onPress = getOnPress(view.getByLabelText('Send message'));
     await act(async () => {
-      void fireEvent.press(sendButton);
-      void fireEvent.press(sendButton);
+      onPress();
+      onPress();
+      await Promise.resolve();
     });
     expect(onSend).toHaveBeenCalledTimes(1);
     await act(async () => { request.resolve(true); });

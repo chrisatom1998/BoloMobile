@@ -71,6 +71,21 @@ function alertAction(text: string) {
   return buttons?.find((button) => button.text === text);
 }
 
+type FiberNode = {
+  memoizedProps?: Record<string, unknown>;
+  return: FiberNode | null;
+};
+
+function getOnPress(instance: unknown) {
+  let fiber: FiberNode | null | undefined = (instance as { unstable_fiber?: FiberNode }).unstable_fiber;
+  while (fiber) {
+    const onPress = fiber.memoizedProps?.onPress;
+    if (typeof onPress === 'function') return onPress as () => void;
+    fiber = fiber.return;
+  }
+  throw new Error('The rendered element does not have an onPress callback.');
+}
+
 describe('Chat history screen', () => {
   beforeEach(() => {
     mockScript = 'latin';
@@ -154,8 +169,8 @@ describe('Chat history screen', () => {
     mockParams = { chatId: typedChat.id };
     mockChatHistory = currentChat;
     const view = await render(<ChatHistoryScreen />);
+    await fireEvent.press(view.getByTestId('chat-history-continue'));
     await act(async () => {
-      fireEvent.press(view.getByTestId('chat-history-continue'));
       for (let index = 0; index < 10; index += 1) await Promise.resolve();
     });
     expect(mockArchive).toHaveBeenCalledWith(currentChat);
@@ -176,8 +191,8 @@ describe('Chat history screen', () => {
     mockChatHistory = currentChat;
     mockClearChatHistory.mockResolvedValueOnce(false);
     const view = await render(<ChatHistoryScreen />);
+    await fireEvent.press(view.getByTestId('chat-history-continue'));
     await act(async () => {
-      fireEvent.press(view.getByTestId('chat-history-continue'));
       for (let index = 0; index < 10; index += 1) await Promise.resolve();
     });
     expect(mockAppendChatMessages).not.toHaveBeenCalled();
@@ -190,8 +205,8 @@ describe('Chat history screen', () => {
     mockParams = { chatId: typedChat.id };
     mockAppendChatMessages.mockResolvedValueOnce(false);
     const view = await render(<ChatHistoryScreen />);
+    await fireEvent.press(view.getByTestId('chat-history-continue'));
     await act(async () => {
-      fireEvent.press(view.getByTestId('chat-history-continue'));
       for (let index = 0; index < 10; index += 1) await Promise.resolve();
     });
     expect(mockAppendChatMessages).toHaveBeenCalledWith(typedChat.messages);
@@ -204,8 +219,8 @@ describe('Chat history screen', () => {
     mockParams = { chatId: typedChat.id };
     mockChatHistory = [...typedChat.messages, { id: `you-${base + 5_000}`, role: 'you', text: 'A newer line' }];
     const view = await render(<ChatHistoryScreen />);
+    await fireEvent.press(view.getByTestId('chat-history-continue'));
     await act(async () => {
-      fireEvent.press(view.getByTestId('chat-history-continue'));
       for (let index = 0; index < 10; index += 1) await Promise.resolve();
     });
     expect(mockAnnounceSwitch).toHaveBeenCalledTimes(1);
@@ -223,9 +238,10 @@ describe('Chat history screen', () => {
     mockChatHistory = currentChat;
     const view = await render(<ChatHistoryScreen />);
     const button = view.getByTestId('chat-history-continue');
+    const onPress = getOnPress(button);
     await act(async () => {
-      fireEvent.press(button);
-      fireEvent.press(button);
+      onPress();
+      onPress();
     });
     expect(mockClearChatHistory).toHaveBeenCalledTimes(1);
     await act(async () => {
