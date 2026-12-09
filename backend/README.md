@@ -67,7 +67,7 @@ Contract references verified October 6, 2026: [Create Live session](https://deve
 - It is called once or twice per spoken turn. Wire `allowMobileRequest` to **its own rate-limit table** (the shared table has a global hourly cap that chat, live and recap also draw on), with the id `clientId + '-correction'` and `LINE_CORRECTION_HOURLY_LIMIT` (240). Add that id and table to the data-deletion route and the rate-event cleanup.
 - `temperature: 0`. A request for a translation ("how do I say…") is not a correction: the instructions say so, and `parseLineCorrection` also drops a result whose wrong words are just the English meaning of Asha's phrase.
 - Deployed December 9, 2026 with the table `mobile-line-correction-rate-events` and a 2,400-per-hour cap across all phones. That helper reads the whole table on each request, so move to one counter record per phone before many learners are on calls at once.
-- Not yet on the live server: corrected words count as said when either their Devanagari or their Latin spelling is in Asha's reply (the deployed route compares only the Devanagari spelling when the reply has any Devanagari). Deploy needs Chris's yes.
+- Corrected words count as said when either their Devanagari or their Latin spelling is in Asha's reply; a caption can spell them in Latin letters inside a reply that also has Devanagari. Deployed December 9, 2026.
 - A server without the route answers 404 and the app stops asking until it restarts. A `429` stops the checks for the rest of that call. Neither affects the call itself.
 - The captions of each voice turn pass through this route with the random app identifier. Check the privacy notice covers that before a release that includes it.
 
