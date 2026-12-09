@@ -15,7 +15,9 @@ jest.mock('react-native-safe-area-context', () => ({
 
 jest.mock('lucide-react-native', () => ({
   BookOpen: () => null,
+  ChevronRight: () => null,
   Leaf: () => null,
+  Mic: () => null,
   Search: () => null,
   Trash2: () => null,
   Volume2: () => null,

@@ -128,6 +128,17 @@ describe('Expo app configuration', () => {
     expect(appJson.expo.ios.infoPlist?.NSMicrophoneUsageDescription ?? expected).toBe(expected);
   });
 
+  it('gives the speech recognizer the same microphone copy and its own usage string', () => {
+    const appJson = require('../app.json') as { expo: { plugins: unknown[] } };
+    const find = (name: string) => appJson.expo.plugins.find((entry) => Array.isArray(entry) && entry[0] === name) as [string, Record<string, unknown>];
+    const speech = find('expo-speech-recognition');
+
+    // Both plugins write NSMicrophoneUsageDescription, so the strings must be identical.
+    expect(speech[1].microphonePermission).toBe(find('expo-audio')[1].microphonePermission);
+    expect(speech[1].speechRecognitionPermission).toMatch(/pronunciation/u);
+    expect(speech[1].speechRecognitionPermission).toMatch(/Apple/u);
+  });
+
   it('paints the native splash in the theme background so launch is one seamless screen', () => {
     const { lightColors } = require('../src/theme') as { lightColors: { background: string } };
     const appJson = require('../app.json') as { expo: { plugins: unknown[]; splash?: { backgroundColor?: string } } };

@@ -90,6 +90,8 @@ if (!/<key>UIApplicationSupportsMultipleScenes<\/key>\s*<false\s*\/>/.test(infoP
 const microphoneUsageDescription = "Asha, Bolo's AI Hindi tutor, listens through your microphone during live practice. Audio is sent to Bolo's voice service only while a session is on.";
 mustOccurExactlyOnce(infoPlist, '<key>NSMicrophoneUsageDescription</key>', infoPlistPath);
 mustOccurExactlyOnce(infoPlist, `<string>${microphoneUsageDescription}</string>`, infoPlistPath);
+// The Pronunciation Scorer uses iOS speech recognition, which needs its own usage string.
+mustOccurExactlyOnce(infoPlist, '<key>NSSpeechRecognitionUsageDescription</key>', infoPlistPath);
 mustOccurExactlyOnce(infoPlist, '<key>NSAllowsArbitraryLoads</key>', infoPlistPath);
 
 if (!/<key>NSAppTransportSecurity<\/key>\s*<dict>[\s\S]*?<key>NSAllowsArbitraryLoads<\/key>\s*<false\s*\/>[\s\S]*?<\/dict>/.test(infoPlist)) {

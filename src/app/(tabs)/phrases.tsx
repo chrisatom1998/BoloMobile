@@ -1,7 +1,7 @@
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
 import { SearchField } from 'heroui-native/search-field';
-import { BookOpen, Trash2, Volume2 } from 'lucide-react-native';
+import { BookOpen, ChevronRight, Mic, Trash2, Volume2 } from 'lucide-react-native';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Platform, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -139,6 +139,14 @@ export default function PhrasesScreen() {
         </View>
         <Text style={[styles.headerSubtitle, largeTextLayout && styles.headerSubtitleLarge]}>Words you want to keep.</Text>
       </View>
+      <Pressable accessibilityHint="Opens the pronunciation scorer" accessibilityLabel="Pronunciation practice. Say a phrase and get a word-by-word score" accessibilityRole="button" onPress={() => router.push('/pronunciation' as Href)} style={styles.pronunciationLink} testID="phrases-pronunciation-link">
+        <Mic color={colors.brandText} size={20} />
+        <View style={styles.pronunciationCopy}>
+          <Text style={styles.pronunciationTitle}>Pronunciation practice</Text>
+          <Text style={styles.pronunciationBody}>Say a phrase and get a word-by-word score.</Text>
+        </View>
+        <ChevronRight color={colors.mutedSoft} size={layout.chevronIconSize} />
+      </Pressable>
       {phrases.length > 0 ? (
         <>
           <PressableFeedback accessibilityLabel={due.length ? `Review ${due.length} phrase${due.length === 1 ? '' : 's'} due today` : 'All phrases reviewed for today. Practice them again'} accessibilityRole="button" onPress={() => router.push('/review' as Href)} style={[styles.dueCard, largeTextLayout && styles.dueCardLarge]} testID="phrases-due-card">
@@ -269,6 +277,10 @@ const useStyles = makeStyles((c) => ({
   header: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', alignItems: 'center', gap: spacing.lg, marginBottom: spacing.lg },
   headerHero: { width: '100%', alignItems: 'stretch', justifyContent: 'center', gap: spacing.xs, paddingTop: spacing.sm },
   headerHeroLarge: { alignItems: 'stretch' },
+  pronunciationLink: { width: '100%', minHeight: layout.nextRowMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: c.line, backgroundColor: c.paper, paddingVertical: spacing.md, paddingHorizontal: spacing.lg },
+  pronunciationCopy: { flex: 1, gap: spacing.xs },
+  pronunciationTitle: { ...type.label, color: c.ink },
+  pronunciationBody: { ...type.caption, color: c.muted },
   headerRow: { width: '100%', flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: spacing.md },
   headerRowLarge: { flexDirection: 'column', alignItems: 'flex-start' },
   headerTitle: { ...type.display },

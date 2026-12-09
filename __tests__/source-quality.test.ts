@@ -19,7 +19,9 @@ describe('shipping source guardrails', () => {
 
     expect(packageJson.dependencies).not.toHaveProperty('expo-speech');
     for (const file of sourceFiles('src')) {
-      expect(fileSystem.readFileSync(file, 'utf8')).not.toContain('expo-speech');
+      // expo-speech is the text-to-speech package. expo-speech-recognition (speech to text,
+      // used by the Pronunciation Scorer) is a different package and is allowed.
+      expect(fileSystem.readFileSync(file, 'utf8')).not.toMatch(/expo-speech(?!-recognition)/u);
     }
   });
 
