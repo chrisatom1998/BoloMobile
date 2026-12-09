@@ -274,9 +274,8 @@ export function createSharedStyles(c: ThemeColors) {
       backgroundColor: c.background,
     },
     card: {
-      backgroundColor: c.paper,
-      borderColor: c.line,
-      borderWidth: StyleSheet.hairlineWidth,
+      backgroundColor: c.paperRaised,
+      ...lift(c),
       borderRadius: radius.lg,
       borderCurve: 'continuous',
       padding: spacing.lg,
@@ -284,8 +283,7 @@ export function createSharedStyles(c: ThemeColors) {
     },
     elevatedCard: {
       backgroundColor: c.paperRaised,
-      borderColor: c.line,
-      borderWidth: 1,
+      ...lift(c),
       borderRadius: radius.lg,
       borderCurve: 'continuous',
     },

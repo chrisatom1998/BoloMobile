@@ -4,6 +4,17 @@ Rule one: keep the orange, serif, original look. Warm cream paper, rust brand, G
 
 Everything below lives in `src/theme.ts`. Screens use these tokens, never a raw size, weight or hex.
 
+## Layout patterns
+
+The structure follows a course-path app; the colours and type stay Bolo's.
+
+- **Surfaces are flat and lifted.** Cards, list rows and chips are `paperRaised` with `...lift(c)` (one soft shadow) and no outline. Outlines stay only on things you type in or pick from: text fields, answer choices, segmented controls and `secondary` buttons.
+- **One rust card per screen.** The current step (Today's open lesson, the week on Progress) is the only `brand` fill, with `...brandLift(c)`. Its button is white.
+- **Today is a path.** Plan chip and streak chip on top, the plan title with a thin progress bar, a compact Talk with Asha row, then the plan's lessons as staggered pills. The current step opens in place as the rust card. At accessibility text sizes the stagger is dropped.
+- **Badges.** A 28 pt circle marks a lesson: gold with a check when done, rust with a white numeral when current, `track` with a muted numeral otherwise.
+- **Chips** are white pills with the lift; the selected chip is ink.
+- **Progress** is shown as a thin 6 pt bar on `track`, filled in rust.
+
 ## Type roles (`type`)
 
 | Role | Face | Size / line | Weight | Use |
@@ -36,7 +47,7 @@ Selected means ink: an ink fill with white text on chips and segmented controls,
 | Variant | Look | Use |
 | --- | --- | --- |
 | `primary` | Rust fill, white `label`, 52 pt, radius `md` | The one main action on a cream screen |
-| `primaryOnBrand` | Gold fill, ink text | Only on rust surfaces |
+| `primaryOnBrand` | Gold fill, ink text (white fill on the Today card) | Only on rust surfaces |
 | `secondary` | Paper fill, 1 pt `lineStrong` border, ink text | Again, Hint, Record pronunciation, settings actions |
 | `quiet` | Text only, `brandText` | Links, Done, All plans |
 | `positive` | Forest fill, white text | Only the "Got it" grade |

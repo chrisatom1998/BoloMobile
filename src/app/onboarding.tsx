@@ -192,7 +192,19 @@ export default function OnboardingScreen() {
         <View style={styles.column}>
           <View style={styles.header}>
             <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.brandMark}>ब</Text>
-            <Text style={styles.stepLabel}>{recalibrating ? 'Tune your plan' : `Step ${stepNumber} of ${steps.length}`}</Text>
+            {recalibrating ? <Text style={styles.stepLabel}>Tune your plan</Text> : (
+              // A thin bar in place of a "Step 1 of 3" line; screen readers still hear the step.
+              <View
+                accessible
+                accessibilityLabel={`Step ${stepNumber} of ${steps.length}`}
+                accessibilityRole="progressbar"
+                accessibilityValue={{ min: 0, max: steps.length, now: stepNumber }}
+                style={styles.stepTrack}
+                testID="onboarding-progress"
+              >
+                <View style={[styles.stepFill, { width: `${Math.round(stepNumber / steps.length * 100)}%` }]} />
+              </View>
+            )}
             {recalibrating ? (
               <Pressable accessibilityLabel="Cancel recalibration" accessibilityRole="button" accessibilityState={{ disabled: saving }} disabled={saving} onPress={cancelRecalibration} style={styles.cancelButton}>
                 <Text style={styles.cancelText}>Cancel</Text>
@@ -298,12 +310,14 @@ const useStyles = makeStyles((c) => ({
     paddingHorizontal: spacing.xl,
     width: '100%',
   },
-  header: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', minHeight: 44 },
+  header: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', gap: spacing.lg, minHeight: 44 },
   brandMark: { ...hindiType(28), color: c.brand },
   stepLabel: { ...type.eyebrow, color: c.brandText },
+  stepTrack: { flex: 1, height: 6, overflow: 'hidden', borderRadius: radius.pill, backgroundColor: c.track },
+  stepFill: { height: '100%', borderRadius: radius.pill, backgroundColor: c.brand },
   cancelButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.sm },
   cancelText: { ...type.label, color: c.ink },
-  cancelSpacer: { width: 64 },
+  cancelSpacer: { width: 0 },
   body: { flex: 1, justifyContent: 'center' },
   stack: { gap: spacing.md },
   heading: { ...type.display, color: c.ink },
