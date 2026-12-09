@@ -25,5 +25,6 @@ appId: com.bolo.hindi
 - tapOn:
     id: "scene-close"
 - extendedWaitUntil:
-    visible: "Namaste"
+    visible:
+      id: "today-settings"
     timeout: 15000
