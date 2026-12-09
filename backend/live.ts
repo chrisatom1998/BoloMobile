@@ -118,8 +118,16 @@ export const BOLO_CORRECTION_TOOL = {
     additionalProperties: false,
   },
 };
-const TOOL_CORRECTION_INSTRUCTIONS = 'Whenever your answer corrects something the learner said in Hindi, also call show_learner_correction once for that correction so the app can show it under their line. Pass only the wrong word or short phrase as youSaid, not their whole sentence. The tool only displays it: still give the correction in your spoken answer. Do not call it when nothing was wrong, and if it returns an error or not_shown, carry on without mentioning it.';
-const TOOL_CORRECTION_DELEGATION_INSTRUCTIONS = 'The backend can also show a correction under the learner’s line in the app. When you correct the learner’s Hindi, delegate that correction to the backend so it appears there, and still say it aloud.';
+const TOOL_CORRECTION_INSTRUCTIONS = 'Whenever your answer corrects something the learner said in Hindi, or you are asked to show a correction, call show_learner_correction once for that correction before you write your answer, so the app can show it under their line. Pass only the wrong word or short phrase as youSaid, not their whole sentence. The tool only displays it: still give the correction in your spoken answer. Do not call it when nothing was wrong, and if it returns an error or not_shown, carry on without mentioning it.';
+// Written as a delegation policy with concrete conditions, as the GPT-Live prompting
+// guide asks: a soft "delegate corrections" line let the voice model correct the
+// learner by itself, so the backend never ran and no correction reached the app.
+const TOOL_CORRECTION_DELEGATION_INSTRUCTIONS = [
+  'Correction delegation policy: only the backend can show a correction under the learner’s line in the app, and the learner expects to see every correction there.',
+  'Delegate to the backend when the learner’s Hindi has a mistake you are going to correct. Delegate before you say the correction, and tell the backend the exact wrong word or phrase the learner said and the corrected form.',
+  'Then say the correction aloud as usual. Never correct the learner’s Hindi without delegating it first.',
+  'Do not delegate for this when the learner’s Hindi was fine, or when you are only replying to what they meant.',
+].join(' ');
 
 type LiveDependencies<TJson, TError> = {
   allowMobileRequest: (clientId: string, limit: number) => Promise<boolean>;

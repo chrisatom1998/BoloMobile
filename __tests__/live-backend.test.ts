@@ -485,6 +485,10 @@ describe('transcript correction tool', () => {
     expect(responses.instructions).toContain('show_learner_correction');
     expect(responses.instructions).toContain('still give the correction in your spoken answer');
     expect(request.session.instructions).toContain('show a correction under the learner’s line');
+    // A concrete hand-off rule: the voice model must not correct by itself, or nothing reaches the app.
+    expect(request.session.instructions).toContain('Delegate before you say the correction');
+    expect(request.session.instructions).toContain('Never correct the learner’s Hindi without delegating it first.');
+    expect(responses.instructions).toContain('before you write your answer');
   });
 
   it('leaves the request unchanged for builds that do not declare it', async () => {
