@@ -6,6 +6,7 @@ import { showAppAlert } from '@/lib/app-alert';
 import { clearAiVoicePlaybackCache } from '@/lib/ai-voice-player';
 import { deleteAllAshaChats } from '@/lib/asha-chat-archive-store';
 import { deleteAllAshaSessions, endLiveCallForDataDeletion, startAshaSessionRetention } from '@/lib/asha-session-log-store';
+import { deletePronunciationProgress } from '@/lib/pronunciation-progress-store';
 import { isSensitiveEnvelope, revealSensitiveValue, sealSensitiveValue } from '@/lib/sensitive-storage';
 import { duePhraseList, dueSavedPhrases, reviewIntervals } from '@/lib/learning';
 import { clearObservability, observe } from '@/lib/observability';
@@ -608,6 +609,11 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       console.warn('Bolo could not clear the Asha session log.', error);
       return false;
     });
+    // Pronunciation Scorer progress lives in its own key, so it is removed here too.
+    const pronunciationDeletion = deletePronunciationProgress().then(() => true, (error: unknown) => {
+      console.warn('Bolo could not clear pronunciation progress.', error);
+      return false;
+    });
     const outboxDeletion = syncOutbox.clear().then(() => true, (error: unknown) => {
       console.warn('Bolo could not clear queued reports.', error);
       return false;
@@ -652,6 +658,10 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     if (!sessionsCleared || !outboxCleared) {
       observe('runtime_error');
       throw new Error('Bolo cleared your progress but could not clear saved Asha sessions or queued reports. Try Delete Bolo data again.');
+    }
+    if (!await pronunciationDeletion) {
+      observe('runtime_error');
+      throw new Error('Bolo cleared your progress but could not clear pronunciation practice scores. Try Delete Bolo data again.');
     }
     try {
       await clearObservability();

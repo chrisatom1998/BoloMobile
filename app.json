@@ -103,6 +103,14 @@
           "enableBackgroundRecording": false
         }
       ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Asha, Bolo's AI Hindi tutor, listens through your microphone during live practice. Audio is sent to Bolo's voice service only while a session is on.",
+          "speechRecognitionPermission": "Bolo turns your spoken Hindi into text to score your pronunciation. iOS does this on your iPhone when Hindi is available there, otherwise through Apple's speech service.",
+          "androidSpeechServicePackages": ["com.google.android.googlequicksearchbox"]
+        }
+      ],
       "expo-asset",
       [
         "expo-secure-store",

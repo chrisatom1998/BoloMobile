@@ -143,6 +143,11 @@ export async function playOfflineSpeech(text: string, signal: AbortSignal, playb
   const lessonText = canonicalLessonAudioText(text);
   const source = lessonText ? offlineHindiAudio[lessonText] : undefined;
   if (source === undefined) return false;
+  return playBundledAudio(source, signal, playbackRate, audioMode);
+}
+
+/** Plays one bundled audio asset to completion. Resolves early, without an error, on abort. */
+export async function playBundledAudio(source: number, signal: AbortSignal, playbackRate = 1, audioMode: VoiceAudioMode = 'playback') {
   if (signal.aborted) return true;
   const player = createAudioPlayer(source, {
     updateInterval: 100,

@@ -98,6 +98,7 @@ function AppNavigator() {
           <Stack.Screen name="last-session" options={{ title: 'Last session' }} />
           <Stack.Screen name="live-translate" options={{ headerShown: false }} />
           <Stack.Screen name="scene/[id]" options={{ title: 'Lesson' }} />
+          <Stack.Screen name="pronunciation" options={{ title: 'Pronunciation' }} />
         </Stack>
       ) : (
         <View accessibilityLabel="Loading Bolo" accessibilityLiveRegion="polite" accessibilityRole="progressbar" style={styles.loading} testID="app-hydration-loading">

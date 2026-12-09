@@ -218,6 +218,18 @@ export function validateProductionConfig(root = defaultRoot) {
   if (audioOptions?.microphonePermission !== EXPECTED_MICROPHONE_USAGE) {
     throw new Error('The production microphone usage string does not match Bolo privacy copy.');
   }
+  // expo-speech-recognition writes the same Info.plist key. A different string here would
+  // silently replace the reviewed microphone copy, depending on plugin order.
+  const speechPlugin = resolvedConfig.plugins?.find(
+    (plugin) => Array.isArray(plugin) && plugin[0] === 'expo-speech-recognition',
+  );
+  const speechOptions = speechPlugin?.[1];
+  if (speechOptions?.microphonePermission !== EXPECTED_MICROPHONE_USAGE) {
+    throw new Error('The speech recognition plugin must use the same microphone usage string as expo-audio.');
+  }
+  if (typeof speechOptions?.speechRecognitionPermission !== 'string' || !speechOptions.speechRecognitionPermission.trim()) {
+    throw new Error('The speech recognition plugin must set a speech recognition usage string.');
+  }
   if (audioOptions?.enableBackgroundRecording !== false || audioOptions?.enableBackgroundPlayback !== false) {
     throw new Error('Production audio configuration must disable background recording and playback.');
   }

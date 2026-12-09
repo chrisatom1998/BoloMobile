@@ -34,7 +34,9 @@ const mockAppState = {
 
 jest.mock('lucide-react-native', () => ({
   BookOpen: () => null,
+  ChevronRight: () => null,
   Leaf: () => null,
+  Mic: () => null,
   Search: () => null,
   Trash2: () => null,
   Volume2: () => null,
@@ -102,6 +104,13 @@ describe('PhrasesScreen primary journey', () => {
       pathname: '/scene/[id]',
       params: { id: 'plan-essentials-01' },
     });
+  });
+
+  it('opens pronunciation practice from the Phrases header, with or without saved phrases', async () => {
+    const view = await render(<PhrasesScreen />);
+
+    await fireEvent.press(view.getByTestId('phrases-pronunciation-link'));
+    expect(mockRouterPush).toHaveBeenCalledWith('/pronunciation');
   });
 
   it('continues the learner’s in-progress lesson from the empty state', async () => {
