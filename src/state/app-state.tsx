@@ -10,6 +10,7 @@ import { resetLiveCorrections } from '@/lib/live-corrections';
 import { deletePronunciationProgress } from '@/lib/pronunciation-progress-store';
 import { isSensitiveEnvelope, revealSensitiveValue, sealSensitiveValue } from '@/lib/sensitive-storage';
 import { duePhraseList, dueSavedPhrases, reviewIntervals } from '@/lib/learning';
+import { clearSavedLiveDiagnostics } from '@/lib/live-diagnostics';
 import { clearObservability, observe } from '@/lib/observability';
 import { cancelPracticeReminder } from '@/lib/practice-reminder';
 import { restorableProgressKeys, type RestorableProgress } from '@/lib/progress-backup';
@@ -668,6 +669,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     }
     try {
       await clearObservability();
+      await clearSavedLiveDiagnostics();
     } catch (error) {
       console.warn('Bolo could not clear stored diagnostics.', error);
     }

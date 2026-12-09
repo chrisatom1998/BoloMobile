@@ -79,6 +79,9 @@ const EMPTY: LiveDiagnostics = {
 /** Preview and development builds only; app.config.js leaves this off for production. */
 export const liveDiagnosticsEnabled = Constants.expoConfig?.extra?.liveDiagnostics === true;
 
+/** Where the tool and correction counters of the latest call are kept on the device, for debugging a build without a debugger. */
+export const LIVE_DIAGNOSTICS_KEY = 'bolo-live-diagnostics-v1';
+
 let current: LiveDiagnostics = EMPTY;
 let startedAt = Date.now();
 
@@ -112,6 +115,29 @@ export function countLiveEvent(type: string | undefined, errorMessage?: string) 
     outputDeltas: current.outputDeltas + (type === 'session.output_transcript.delta' ? 1 : 0),
     delegations: current.delegations + (type === 'session.delegation.created' ? 1 : 0),
   });
+  if (type === 'session.delegation.created' || type === 'session.started' || type === 'error') saveLiveDiagnostics();
+}
+
+type DiagnosticsStorage = { removeItem(key: string): Promise<void>; setItem(key: string, value: string): Promise<void> };
+// Lazy for the same reason as observability: this module is imported before the native bridge is ready.
+function storage(): DiagnosticsStorage {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return (require('@react-native-async-storage/async-storage') as { default: DiagnosticsStorage }).default;
+}
+
+/**
+ * Saves this call's counters: event types, tool names and statuses, and counts.
+ * Never transcript text, tool arguments, or audio.
+ */
+export function saveLiveDiagnostics() {
+  if (!liveDiagnosticsEnabled) return;
+  const record = JSON.stringify({ savedAt: new Date().toISOString(), startedAt: new Date(startedAt).toISOString(), summary: formatLiveDiagnostics(current) });
+  try { void storage().setItem(LIVE_DIAGNOSTICS_KEY, record).catch(() => undefined); } catch { /* diagnostics must never break a call */ }
+}
+
+/** Part of Delete Bolo data. */
+export async function clearSavedLiveDiagnostics() {
+  try { await storage().removeItem(LIVE_DIAGNOSTICS_KEY); } catch { /* nothing saved */ }
 }
 
 /** Records one tool call the app answered and the status it returned. */
@@ -123,6 +149,7 @@ export function noteLiveToolCall(name: string, output: string | undefined) {
     status = typeof parsed.status === 'string' ? parsed.status : typeof parsed.error === 'string' ? `error:${parsed.error}` : 'ok';
   } catch { /* keep '?' */ }
   updateLiveDiagnostics({ toolCalls: [...current.toolCalls, `${name.slice(0, 40)}>${status.slice(0, 40)}`].slice(-RECENT_EVENT_LIMIT) });
+  saveLiveDiagnostics();
 }
 
 /** Stores a mic sample and keeps the loudest level seen since the call started. */

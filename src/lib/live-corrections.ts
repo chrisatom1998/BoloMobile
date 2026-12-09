@@ -1,5 +1,5 @@
 import { learnerLineCorrections } from '@/lib/inline-corrections';
-import { updateLiveDiagnostics } from '@/lib/live-diagnostics';
+import { getLiveDiagnostics, saveLiveDiagnostics, updateLiveDiagnostics } from '@/lib/live-diagnostics';
 import { MAX_STRUCTURED_CORRECTIONS } from '@/lib/structured-reply';
 import type { ChatMessage, StructuredCorrection } from '@/state/app-state-types';
 
@@ -158,6 +158,11 @@ export function attachLiveCorrections(messages: readonly ChatMessage[], list: re
 export function withLiveCorrections(messages: readonly ChatMessage[]): ChatMessage[] {
   noteLiveLearnerRows(messages.flatMap((message) => message.role === 'you' ? [message.id] : []));
   const attached = attachLiveCorrections(messages);
-  updateLiveDiagnostics({ correctionsStored: entries.length, correctionsShown: attached.filter((message) => message.corrections?.length).length });
+  const shown = attached.filter((message) => message.corrections?.length).length;
+  const before = getLiveDiagnostics();
+  if (before.correctionsStored !== entries.length || before.correctionsShown !== shown) {
+    updateLiveDiagnostics({ correctionsStored: entries.length, correctionsShown: shown });
+    saveLiveDiagnostics();
+  }
   return attached;
 }
