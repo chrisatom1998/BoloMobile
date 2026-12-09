@@ -12,6 +12,7 @@ import type { RealtimePeerSession } from '@/lib/realtime-peer.types';
 import { stopSpeaking } from '@/lib/speech';
 import { drainAudioSessionEvents, getVoiceAudioMode, getVoiceSessionStatus, reactivateRealtimeVoiceSession, readAudioSessionState, registerRealtimeVoiceOwner, resetVoiceAudioMode, setVoiceAudioMode } from '@/lib/voice';
 import { LIVE_MIC_PERMISSION_MESSAGE } from '@/lib/live-permission';
+import { observe } from '@/lib/observability';
 import { createLiveCall, type LiveCallContext, LIVE_TRANSLATE_MODE, type LiveCallMode } from '@/services/bolo-api';
 import type { AshaResponseLanguage } from '@/state/app-state-types';
 
@@ -164,11 +165,21 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     try { event = JSON.parse(raw) as LiveEvent; }
     catch { callbacksRef.current.onError('The live voice service returned an unreadable event.'); return; }
     if (!event || typeof event !== 'object') return;
+    if (event.type === 'session.delegation.created') observe('live_delegation_received');
+    if (event.type === 'response.event') observe('live_response_event_received');
     const executor = toolExecutorRef.current;
     const toolWork = executor?.handleEvent(event);
     if (toolWork) {
+      const callName = parseCompletedFunctionCall(event)?.name ?? '?';
+      observe('live_tool_call_received');
       void toolWork.then((outgoing) => {
-        if (liveDiagnosticsEnabled) noteLiveToolCall(parseCompletedFunctionCall(event)?.name ?? '?', outgoing[0]?.type === 'response.item.create' ? outgoing[0].item.output : undefined);
+        const output = outgoing[0]?.type === 'response.item.create' ? outgoing[0].item.output : undefined;
+        if (liveDiagnosticsEnabled) noteLiveToolCall(callName, output);
+        if (callName === 'show_learner_correction') {
+          let shown = false;
+          try { shown = (JSON.parse(output ?? '') as { status?: unknown }).status === 'shown'; } catch { /* leave false */ }
+          observe(shown ? 'live_correction_tool_executed' : 'live_correction_tool_rejected');
+        }
         if (toolExecutorRef.current !== executor) return;
         for (const command of outgoing) peerRef.current?.send(command);
       }).catch(() => {

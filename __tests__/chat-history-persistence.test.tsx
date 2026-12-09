@@ -355,4 +355,30 @@ describe('chat history provider persistence', () => {
     expect(asyncStorage.__store.get(storageKeys.clientId)).not.toBe(originalClientId);
     await view.unmount();
   }, 20_000);
+
+  it('preserves voice corrections in replaceLiveChatSnapshot and observes live_snapshot_with_corrections', async () => {
+    const wrapper = ({ children }: { children: ReactNode }) => <AppStateProvider>{children}</AppStateProvider>;
+    const { result, unmount } = await renderHook(() => useAppState(), { wrapper });
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    await act(async () => {
+      result.current.replaceLiveChatSnapshot([], [{
+        id: 'live-1-0',
+        role: 'you',
+        text: 'दो किताब खरीदा',
+        corrections: [{
+          youSaid: { devanagari: 'दो किताब खरीदा' },
+          say: { devanagari: 'दो किताबें खरीदीं', romanized: 'do kitaabein khareedeen' },
+        }],
+      }]);
+    });
+
+    expect(result.current.chatHistory[0]?.corrections).toHaveLength(1);
+    expect(observe).toHaveBeenCalledWith('live_snapshot_with_corrections');
+    await waitFor(async () => {
+      const saved = await storedChat() as { corrections?: unknown[] }[];
+      expect(saved[0]?.corrections).toHaveLength(1);
+    });
+    await unmount();
+  });
 });

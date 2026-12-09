@@ -23,6 +23,13 @@ const eventLabels: Record<ObservabilityEvent, string> = {
   retention_day_1: 'Came back the next day',
   retention_day_7: 'Came back a week later',
   runtime_error: 'App errors caught',
+  live_delegation_received: 'Live voice handoffs received',
+  live_response_event_received: 'Live voice delegated events received',
+  live_tool_call_received: 'Live voice tool calls received',
+  live_correction_tool_executed: 'Live voice corrections shown by tool',
+  live_correction_tool_rejected: 'Live voice corrections rejected by tool',
+  live_correction_stored: 'Live voice corrections stored',
+  live_snapshot_with_corrections: 'Live voice snapshots saved with corrections',
 };
 
 export default function DiagnosticsScreen() {

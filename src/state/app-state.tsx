@@ -526,6 +526,10 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     const current = stateRef.current;
     const chatHistory = replaceChatHistorySnapshot(current.chatHistory, previousIds, messages);
     if (chatHistory === current.chatHistory) return;
+    const incomingIds = new Set(messages.map((message) => message.id));
+    if (chatHistory.some((message) => incomingIds.has(message.id) && message.role === 'you' && Boolean(message.corrections?.length))) {
+      observe('live_snapshot_with_corrections');
+    }
     replaceState({ ...current, chatHistory });
     // A slow device can receive many deltas during one storage write. Queue at
     // most one follow-up snapshot, reading the newest state when it begins.

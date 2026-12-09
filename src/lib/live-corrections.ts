@@ -1,5 +1,6 @@
 import { learnerLineCorrections } from '@/lib/inline-corrections';
 import { getLiveDiagnostics, saveLiveDiagnostics, updateLiveDiagnostics } from '@/lib/live-diagnostics';
+import { observe } from '@/lib/observability';
 import { MAX_STRUCTURED_CORRECTIONS } from '@/lib/structured-reply';
 import type { ChatMessage, StructuredCorrection } from '@/state/app-state-types';
 
@@ -32,6 +33,7 @@ const listeners = new Set<() => void>();
 export function addLiveCorrection(correction: StructuredCorrection) {
   if (entries.length >= MAX_LIVE_CORRECTIONS) return false;
   entries = [...entries, { correction, anchorId: learnerRowIds[learnerRowIds.length - 1] ?? null }];
+  observe('live_correction_stored');
   listeners.forEach((listener) => listener());
   return true;
 }
