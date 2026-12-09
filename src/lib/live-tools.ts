@@ -14,7 +14,8 @@ import { romanizeDevanagari } from '@/lib/devanagari-romanization';
 import { knownHindiDisplayPhrase, knownSavedPhrase } from '@/lib/known-hindi-phrases';
 import { recommendedScenes } from '@/lib/learning';
 import type { LiveCallContext, LiveMode, LiveVocabularyItem } from '@/services/bolo-api';
-import type { LearnerProfile, SavedPhrase, SceneProgress } from '@/state/app-state-types';
+import { sanitizeStructuredCorrection } from '@/lib/structured-reply';
+import type { LearnerProfile, SavedPhrase, SceneProgress, StructuredCorrection } from '@/state/app-state-types';
 
 export const LIVE_TOOL_NAMES = [
   'read_active_lesson',
@@ -25,6 +26,7 @@ export const LIVE_TOOL_NAMES = [
   'save_confirmed_phrase',
   'update_completed_progress',
   'create_session_recap',
+  'show_learner_correction',
 ] as const;
 export type LiveToolName = (typeof LIVE_TOOL_NAMES)[number];
 
@@ -66,6 +68,11 @@ export type LiveToolEnvironment = {
   savePhrase: (phrase: SavedPhrase) => Promise<boolean>;
   /** Records conversation practice for an existing lesson id. */
   recordLessonPractice: (lessonId: string) => void;
+  /**
+   * Shows a correction under the learner's line in the transcript. Returns false
+   * when it could not be kept. Absent on hosts that have no transcript to show it in.
+   */
+  showCorrection?: (correction: StructuredCorrection) => boolean;
   maxOutputBytes?: number;
 };
 
@@ -368,6 +375,23 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
         progress.length ? `Recorded practice for ${progress.map((entry) => entry.title).join(', ')}.` : 'No lesson progress was recorded.',
       ];
       return { summary: parts.join(' '), savedPhrases: saved, progressUpdates: progress };
+    },
+    show_learner_correction(raw) {
+      const args = parseArguments(raw, {
+        youSaid: { type: 'string', max: 200, required: true },
+        sayDevanagari: { type: 'string', max: 200, required: true },
+        sayRomanized: { type: 'string', max: 200, required: true },
+        sayEnglish: { type: 'string', max: 200 },
+        note: { type: 'string', max: 300 },
+      });
+      if (!environment.showCorrection) return { error: 'display_unavailable' };
+      const youSaid = hasDevanagari(args.youSaid as string) ? { devanagari: args.youSaid } : { romanized: args.youSaid };
+      const say = { devanagari: args.sayDevanagari, romanized: args.sayRomanized, ...(args.sayEnglish ? { english: args.sayEnglish } : {}) };
+      // The note is optional colour. If it breaks the display rules, show the correction without it.
+      const correction = sanitizeStructuredCorrection({ youSaid, say, ...(args.note ? { note: args.note } : {}) })
+        ?? sanitizeStructuredCorrection({ youSaid, say });
+      if (!correction) return { error: 'invalid_correction' };
+      return environment.showCorrection(correction) ? { status: 'shown' } : { status: 'not_shown', reason: 'limit_reached' };
     },
   };
 

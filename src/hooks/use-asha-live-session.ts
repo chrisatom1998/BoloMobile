@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { LiveSessionSetup } from '@/hooks/use-realtime-conversation';
 import { showAppAlert } from '@/lib/app-alert';
 import { logAshaSessionTool } from '@/lib/asha-session-log-store';
+import { addLiveCorrection, resetLiveCorrections } from '@/lib/live-corrections';
 import { buildLiveSessionContext, type LiveToolEnvironment, type LiveToolSnapshot } from '@/lib/live-tools';
 import { dateKey, SAVED_PHRASES_FULL_MESSAGE, SAVED_PHRASES_FULL_TITLE } from '@/lib/storage';
 import { prepareSavedPhraseFromText } from '@/services/bolo-api';
@@ -81,6 +82,7 @@ export function createAshaToolEnvironment(stateRef: { readonly current: AppState
       current.markLiveTurn();
       logAshaSessionTool({ lessonId });
     },
+    showCorrection: addLiveCorrection,
   };
 }
 
@@ -89,8 +91,12 @@ export function useAshaLiveSession() {
   const state = useAppState();
   const stateRef = useRef(state);
   useEffect(() => { stateRef.current = state; });
-  return useCallback((): LiveSessionSetup => ({
-    ...buildLiveSessionContext(liveToolSnapshot(stateRef.current)),
-    toolEnvironment: createAshaToolEnvironment(stateRef),
-  }), []);
+  return useCallback((): LiveSessionSetup => {
+    // Each call starts with no corrections from the one before it.
+    resetLiveCorrections();
+    return {
+      ...buildLiveSessionContext(liveToolSnapshot(stateRef.current)),
+      toolEnvironment: createAshaToolEnvironment(stateRef),
+    };
+  }, []);
 }

@@ -460,3 +460,19 @@ it('drops attempt totals when the persisted checkpoint position is invalid', () 
     expect(progress.chai?.attempt).toBeUndefined();
   }
 });
+
+describe('corrections on a learner voice line', () => {
+  it('keeps valid corrections, drops malformed ones, and never keeps them on an Asha line', () => {
+    const correction = { youSaid: { devanagari: 'डालो' }, say: { devanagari: 'डालिए', romanized: 'daaliye' }, note: 'Polite form.' };
+    const history = sanitizeChatHistory(JSON.stringify([
+      { id: 'you-voice', role: 'you', text: 'चाय में चीनी कम डालो', corrections: [correction, { youSaid: {}, say: {} }] },
+      { id: 'you-bad', role: 'you', text: 'namaste', corrections: 'nope' },
+      { id: 'asha-voice', role: 'asha', text: 'Say डालिए.', language: 'en', corrections: [correction] },
+    ]));
+    expect(history).toEqual([
+      { id: 'you-voice', role: 'you', text: 'चाय में चीनी कम डालो', corrections: [correction] },
+      { id: 'you-bad', role: 'you', text: 'namaste' },
+      { id: 'asha-voice', role: 'asha', text: 'Say डालिए.', language: 'en' },
+    ]);
+  });
+});

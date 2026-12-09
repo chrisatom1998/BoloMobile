@@ -506,7 +506,8 @@ export async function createLiveCall(input: LiveCallInput, signal?: AbortSignal)
     history: input.history?.filter((row) => row.text.trim()).slice(-10).map(({ role, text }) => ({ role, text: text.trim().slice(0, 600) })),
     ...(input.mode ? { mode: input.mode } : {}),
     ...(context ? { context } : {}),
-    ...(input.clientTools === true ? { clientTools: true } : {}),
+    // A build that runs tools also runs `show_learner_correction`. Servers without it ignore the field.
+    ...(input.clientTools === true ? { clientTools: true, inlineCorrections: true } : {}),
   }, isLiveCallResponse, signal, getBoloLiveApiUrl());
 }
 

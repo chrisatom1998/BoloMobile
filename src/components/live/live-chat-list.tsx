@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { FlatList, View } from 'react-native';
 
 import { AshaTypingRow, ChatMessageRow } from '@/components/chat-message-row';
@@ -5,6 +6,7 @@ import { AskAshaSection } from '@/components/live/ask-asha-section';
 import { FeaturedPhrase } from '@/components/live/featured-phrase';
 import { sharesSpeaker, tailFollowThreshold, welcome } from '@/components/live/live-helpers';
 import type { LiveScreenViewProps } from '@/components/live/live-screen-types';
+import { useCorrectionExpansion } from '@/hooks/use-correction-expansion';
 import { layout, spacing } from '@/theme';
 
 export function LiveChatList(props: LiveScreenViewProps) {
@@ -40,9 +42,20 @@ export function LiveChatList(props: LiveScreenViewProps) {
     visibleMessages,
   } = props;
 
+  const corrections = useCorrectionExpansion();
+  // Repeat and Slower sit on Asha's most recent line only.
+  const latestAshaId = useMemo(() => {
+    for (let index = visibleMessages.length - 1; index >= 0; index -= 1) {
+      const message = visibleMessages[index]!;
+      if (message.role === 'asha') return message.id === welcome.id ? null : message.id;
+    }
+    return null;
+  }, [visibleMessages]);
+
   return (
     <FlatList
       ref={listRef}
+      {...corrections.touchHandlers}
       contentInsetAdjustmentBehavior="never"
       contentContainerStyle={styles.listContent}
       onScroll={(event) => {
@@ -80,11 +93,25 @@ export function LiveChatList(props: LiveScreenViewProps) {
       }}
       initialNumToRender={8}
       windowSize={7}
-      renderItem={({ item, index }) => (
+      extraData={corrections.expanded}
+      renderItem={({ item, index }) => {
+        const previous = visibleMessages[index - 1];
+        const next = visibleMessages[index + 1];
+        // Asha's corrections belong to the learner line right before her reply.
+        // On a voice line they are stored on the line itself.
+        const voiceCorrections = item.role === 'you' ? item.corrections : undefined;
+        const inlineCorrections = voiceCorrections ?? (item.role === 'you' && next?.role === 'asha' ? next.structured?.corrections : undefined);
+        return (
         <ChatMessageRow
           aiConsent={aiConsent}
-          continuesNext={sharesSpeaker(item, visibleMessages[index + 1])}
-          continuesPrevious={sharesSpeaker(visibleMessages[index - 1], item)}
+          continuesNext={sharesSpeaker(item, next)}
+          continuesPrevious={sharesSpeaker(previous, item)}
+          correctedLearnerText={item.role === 'asha' && item.structured?.corrections?.length && previous?.role === 'you' ? previous.text : undefined}
+          expandedCorrections={inlineCorrections?.length ? corrections.expanded : undefined}
+          inlineCorrections={inlineCorrections}
+          onToggleCorrection={corrections.toggle}
+          replayControls={item.id === latestAshaId}
+          showUnmatchedCorrections={Boolean(voiceCorrections)}
           isPending={item.id === pendingUserMessage?.id}
           hasSelectedText={hasSelectedChatText}
           isWelcome={item.id === welcome.id}
@@ -107,7 +134,8 @@ export function LiveChatList(props: LiveScreenViewProps) {
           scriptPreference={learnerProfile.scriptPreference}
           styles={styles}
         />
-      )}
+        );
+      }}
       ListFooterComponent={aiConsent ? (
         <>
           {busy && pendingUserMessage ? <AshaTypingRow reducedMotion={reducedMotion} styles={styles} /> : null}

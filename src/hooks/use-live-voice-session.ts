@@ -7,6 +7,7 @@ import type { LiveTranscriptRow, RealtimeTranscriptUpdate, RealtimeVoiceStatus }
 import type { AshaSessionEndReason, AshaSessionEvent } from '@/lib/asha-session-log';
 import { logAshaSessionEvent, logAshaSessionSnapshot, registerLiveCallEnder } from '@/lib/asha-session-log-store';
 import { romanizeDevanagari } from '@/lib/devanagari-romanization';
+import { attachLiveCorrections, noteLiveLearnerRows, subscribeLiveCorrections } from '@/lib/live-corrections';
 import type { LiveMicrophonePhase } from '@/lib/live-microphone';
 import { observe } from '@/lib/observability';
 import { liveVoiceConfigError } from '@/services/bolo-api';
@@ -139,14 +140,19 @@ export function useLiveVoiceSession({
     setInterruptedReason(null);
   }, []);
 
+  const lastSnapshotRowsRef = useRef<LiveTranscriptRow[] | null>(null);
   const recordLiveSnapshot = useCallback((rows: LiveTranscriptRow[]) => {
     if (!mountedRef.current) return;
-    const messages: ChatMessage[] = rows.filter((row) => row.text.trim()).map((row) => ({
+    lastSnapshotRowsRef.current = rows;
+    const spoken = rows.filter((row) => row.text.trim());
+    noteLiveLearnerRows(spoken.filter((row) => row.speaker === 'you').length);
+    // Corrections Asha reported on this call ride along on the learner line they belong to.
+    const messages = attachLiveCorrections(spoken.map((row): ChatMessage => ({
       id: row.id,
       role: row.speaker,
       text: row.text,
       ...(row.speaker === 'asha' ? { language: responseLanguage } : {}),
-    }));
+    })));
     // The whole snapshot is revisable: late timestamped deltas can merge two
     // provisional rows. Remove prior snapshot IDs so no stale row survives.
     const ids = snapshotIdsRef.current;
@@ -158,6 +164,11 @@ export function useLiveVoiceSession({
     // is not the line that just changed. The transcript event chooses the speaker.
     if (messages.some((row) => row.role === 'you')) onMarkPracticed();
   }, [onMarkPracticed, replaceLiveChatSnapshot, responseLanguage]);
+
+  // A correction can arrive after the line it belongs to; redraw the transcript when one does.
+  useEffect(() => subscribeLiveCorrections(() => {
+    if (lastSnapshotRowsRef.current) recordLiveSnapshot(lastSnapshotRowsRef.current);
+  }), [recordLiveSnapshot]);
 
   const updateRealtimeStatus = useCallback((status: RealtimeVoiceStatus) => {
     const previous = realtimeStatusRef.current;

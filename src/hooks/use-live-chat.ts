@@ -290,11 +290,12 @@ export function useLiveChat({
     onMarkPracticed();
   }, [appendChatMessages, onMarkPracticed]);
 
-  const playReply = useCallback((message: ChatMessage) => {
+  // `playbackRate` below 1 is the transcript's Slower button; Listen and Repeat use normal speed.
+  const playReply = useCallback((message: ChatMessage, playbackRate = 1) => {
     if (!aiConsent || replyPlaybackLocked) return;
     setError('');
-    if (message.language === 'hi') void speak(message.text, undefined, 1, 'hi', 'playback', true);
-    else void speak(message.text, undefined, 1, undefined, 'playback', true);
+    if (message.language === 'hi') void speak(message.text, undefined, playbackRate, 'hi', 'playback', true);
+    else void speak(message.text, undefined, playbackRate, undefined, 'playback', true);
   }, [aiConsent, replyPlaybackLocked, setError, speak]);
 
   // A phrase card's Listen speaks that phrase's Devanagari alone, as Hindi, never the English framing around it.

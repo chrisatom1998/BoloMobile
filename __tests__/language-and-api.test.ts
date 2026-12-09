@@ -510,7 +510,8 @@ describe('connected coaching contract', () => {
     try {
       const context = { learnerLevel: 'beginner', lessonId: 'chai', lessonTitle: 'The chai stop', learningObjective: 'Order tea', relevantVocabulary: [{ devanagari: 'चाय', romanization: 'chai', meaning: 'tea' }] };
       await createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', mode: 'beginner', context, clientTools: true });
-      expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', mode: 'beginner', context, clientTools: true });
+      // A build that runs tools also declares the transcript correction tool.
+      expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', mode: 'beginner', context, clientTools: true, inlineCorrections: true });
       await createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', clientTools: false, context: {} });
       expect(JSON.parse(fetchMock.mock.calls[1]![1].body as string)).toEqual({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en' });
       await expect(createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', mode: 'freestyle' as never })).rejects.toThrow('could not start');

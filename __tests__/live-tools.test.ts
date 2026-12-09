@@ -337,3 +337,41 @@ describe('live session context', () => {
     expect(buildLiveSessionContext(snapshot({ profile: { ...defaultLearnerProfile(), level: 'intermediate' } })).mode).toBe('conversation');
   });
 });
+
+describe('show_learner_correction', () => {
+  const args = { youSaid: 'डालो', sayDevanagari: 'डालिए', sayRomanized: 'daaliye', sayEnglish: 'please put', note: 'Use the polite ending with a waiter.' };
+
+  it('hands a validated correction to the app and reports it shown', async () => {
+    const showCorrection = jest.fn(() => true);
+    const { call } = setup(snapshot(), { showCorrection });
+    expect((await call('show_learner_correction', args))?.output).toEqual({ status: 'shown' });
+    expect(showCorrection).toHaveBeenCalledWith({
+      youSaid: { devanagari: 'डालो' },
+      say: { devanagari: 'डालिए', romanized: 'daaliye', english: 'please put' },
+      note: 'Use the polite ending with a waiter.',
+    });
+  });
+
+  it('keeps a romanized "you said" as Latin and drops a note that breaks the display rules', async () => {
+    const showCorrection = jest.fn(() => true);
+    const { call } = setup(snapshot(), { showCorrection });
+    await call('show_learner_correction', { ...args, youSaid: 'daalo', note: 'डालिए is polite.' });
+    expect(showCorrection).toHaveBeenCalledWith({ youSaid: { romanized: 'daalo' }, say: { devanagari: 'डालिए', romanized: 'daaliye', english: 'please put' } });
+  });
+
+  it('rejects a malformed correction without showing anything', async () => {
+    const showCorrection = jest.fn(() => true);
+    const { call } = setup(snapshot(), { showCorrection });
+    expect((await call('show_learner_correction', { ...args, sayDevanagari: 'daaliye' }))?.output).toEqual({ error: 'invalid_correction' });
+    expect((await call('show_learner_correction', { youSaid: 'daalo' }))?.output).toEqual({ error: 'missing_argument:sayDevanagari' });
+    expect((await call('show_learner_correction', { ...args, extra: 'x' }))?.output).toEqual({ error: 'unexpected_argument:extra' });
+    expect(showCorrection).not.toHaveBeenCalled();
+  });
+
+  it('says so when the app is at its limit or has nowhere to show it', async () => {
+    const full = setup(snapshot(), { showCorrection: () => false });
+    expect((await full.call('show_learner_correction', args))?.output).toEqual({ status: 'not_shown', reason: 'limit_reached' });
+    const none = setup();
+    expect((await none.call('show_learner_correction', args))?.output).toEqual({ error: 'display_unavailable' });
+  });
+});
