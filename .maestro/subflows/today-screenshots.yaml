@@ -4,17 +4,21 @@ appId: com.bolo.hindi
 # Every step is optional or a screenshot, so the smoke flow passes either way.
 - extendedWaitUntil:
     visible:
-      id: "today-next-step"
+      id: "today-next-row"
     timeout: 15000
     optional: true
 - takeScreenshot:
-    path: today/first-run-top
-- scrollUntilVisible:
-    element:
-      id: "today-all-lessons"
-    direction: DOWN
-    speed: 40
-    timeout: 20000
+    path: today/first-run-path
+- tapOn:
+    id: "today-next-row"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "today-next-step"
+    timeout: 8000
     optional: true
 - takeScreenshot:
-    path: today/first-run-path
+    path: today/first-run-step-open
+- tapOn:
+    id: "today-next-row"
+    optional: true

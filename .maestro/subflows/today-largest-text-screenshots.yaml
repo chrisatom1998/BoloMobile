@@ -20,7 +20,7 @@ appId: com.bolo.hindi
     path: today/largest-text-top
 - scrollUntilVisible:
     element:
-      id: "today-next-step"
+      id: "today-next-row"
     direction: DOWN
     speed: 40
     visibilityPercentage: 100
@@ -28,4 +28,4 @@ appId: com.bolo.hindi
     timeout: 20000
     optional: true
 - takeScreenshot:
-    path: today/largest-text-card
+    path: today/largest-text-path

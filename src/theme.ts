@@ -142,7 +142,9 @@ export const layout = {
   webTabBarInset: 64,
   /** Status pill on the Today hero (live sessions only): a readout, not a control, so it sits below the touch target. */
   statusPillMinHeight: 32,
-  /** Asha's small portrait on the Today row. */
+  /** Height of a lesson pill on the Today path, and the diameter of the round review button beside it. */
+  pathPillMinHeight: 76,
+  /** Asha's small portrait on a Today path pill. */
   ashaInvitePortraitSize: 48,
   /** Status dot inside the LISTENING/SPEAKING pill, same as the Asha screen's. */
   statusDotSize: 8,

@@ -1,7 +1,7 @@
 // Keep built-in journey fixtures independent of locally imported lessons.
 jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
 
-import { render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import { Platform, StyleSheet } from 'react-native';
 
 import { layout, spacing } from '../src/theme';
@@ -53,11 +53,13 @@ describe('home accessibility', () => {
 
   it('gives every control on Today a 44 point target and a button role', async () => {
     const view = await render(<HomeScreen />);
+    await fireEvent.press(view.getByTestId('today-next-row'));
 
-    for (const id of ['today-plan-catalog', 'today-streak', 'today-settings', 'today-talk-with-asha', 'today-next-step', 'today-path-lesson-1', 'today-all-lessons']) {
+    for (const id of ['today-plan-catalog', 'today-streak', 'today-settings', 'today-talk-with-asha', 'today-next-row', 'today-next-step', 'today-path-lesson-1', 'today-all-lessons', 'today-current-plan']) {
       const control = view.getByTestId(id);
+      const style = StyleSheet.flatten(control.props.style);
       expect(control.props.accessibilityRole).toBe('button');
-      expect(StyleSheet.flatten(control.props.style).minHeight).toBeGreaterThanOrEqual(layout.touchTarget);
+      expect(style.minHeight ?? style.height).toBeGreaterThanOrEqual(layout.touchTarget);
     }
     expect(view.getByTestId('today-path').props.accessibilityRole).toBe('list');
   });
@@ -74,7 +76,7 @@ describe('home accessibility', () => {
   it('caps the top bar chips so large text cannot push Settings off screen', async () => {
     const view = await render(<HomeScreen />);
 
-    expect(view.getByText('Plan 01').props.maxFontSizeMultiplier).toBe(layout.headerFontScaleCap);
+    expect(view.getByText('Plans').props.maxFontSizeMultiplier).toBe(layout.headerFontScaleCap);
     expect(StyleSheet.flatten(view.getByTestId('today-topbar').props.style).flexWrap).toBe('wrap');
   });
 
@@ -83,7 +85,7 @@ describe('home accessibility', () => {
     const view = await render(<HomeScreen />);
 
     for (const index of [1, 2, 3]) {
-      expect(StyleSheet.flatten(view.getByTestId(`today-path-lesson-${index}`).props.style).marginLeft).toBeUndefined();
+      expect(StyleSheet.flatten(view.getByTestId(`today-path-lesson-${index}`).props.style)).toMatchObject({ marginLeft: 0, width: '100%' });
     }
   });
 
@@ -99,7 +101,8 @@ describe('home accessibility', () => {
       const view = await render(<HomeScreen />);
       const listStyle = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.contentContainerStyle);
       expect(listStyle.paddingTop).toBe(spacing.lg + layout.webTabBarInset);
-      expect(listStyle.paddingBottom).toBe(spacing.xxl);
+      // Room for the floating Asha button under the last pill.
+      expect(listStyle.paddingBottom).toBeGreaterThan(spacing.xxl);
 
       const portrait = view.getByTestId('today-asha-portrait', { includeHiddenElements: true });
       expect(portrait.props.accessible).toBeUndefined();

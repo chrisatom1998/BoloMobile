@@ -1,8 +1,8 @@
 import { Redirect, useRouter, type Href } from 'expo-router';
 import { Image } from 'expo-image';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
-import { Check, ChevronDown, Flame, Mic, Play, Settings } from 'lucide-react-native';
-import { useCallback, useMemo } from 'react';
+import { BookOpen, Check, ChevronDown, Flame, Mic, Play, Settings } from 'lucide-react-native';
+import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Platform, StatusBar, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -10,7 +10,6 @@ import { JournalDisplay } from '@/components/journal-chrome';
 import { MotionReveal } from '@/components/motion';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { getScene } from '@/data/scenes';
-import { ashaStatusCopy } from '@/lib/asha-status-copy';
 import { lessonPlans } from '@/data/lesson-plans';
 import { selectNextLesson } from '@/lib/lesson-path';
 import { useCalendarDay } from '@/hooks/use-calendar-day';
@@ -25,9 +24,16 @@ import { useAshaVoiceSession } from '@/state/asha-voice-session';
 import { brandLift, createButtonStyles, hindiType, layout, lift, makeStyles, maxContentWidth, radius, spacing, type NamedStyles, type, useSharedStyles, useTheme } from '@/theme';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
-const ashaPortrait = require('../../../assets/images/asha-portrait.png');
+/** Three crops of Asha's portrait, so the pills down the path do not all show the same picture. */
+const ashaAvatars = [
+  require('../../../assets/images/asha-face.jpg'),
+  require('../../../assets/images/asha-bust.jpg'),
+  require('../../../assets/images/asha-scene.jpg'),
+] as const;
+/** Asha's floating button in Today's bottom corner. */
+const ashaBubbleSize = 68;
 /** Left insets that stagger the lesson pills into a winding path. */
-const pathOffsets = [0, 36, 72, 36] as const;
+const pathOffsets = [64, 32, 0, 32] as const;
 /** Due phrases previewed on the review step; the last one fades to hint at the rest. */
 const reviewPreviewLimit = 3;
 /** The lesson step's estimate in the steps list; the first-run row reads it as "about 4 min". */
@@ -66,6 +72,8 @@ export default function HomeScreen() {
   const { goal, learnerProfile, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews, phrases, practice, practiceHistory, reviewStreakDays, sceneProgress: savedSceneProgress, streak, streakDays } = state;
   const { mode: motionMode } = useMotionPreference(motionPreference);
   const sceneProgress = useMemo(() => savedSceneProgress ?? {}, [savedSceneProgress]);
+  // The current step's pill opens its details and start button in place.
+  const [stepOpen, setStepOpen] = useState(false);
   const openLesson = useCallback((lessonId: string) => router.push({ pathname: '/scene/[id]', params: { id: lessonId } }), [router]);
   const openPlan = useCallback((planId: string) => router.push({ pathname: '/lesson-plans', params: { planId } }), [router]);
   // A minimized session expands the way the floating bubble does, which also brings the Asha screen back.
@@ -93,8 +101,6 @@ export default function HomeScreen() {
     key: phrase.hi,
     text: showLatinPreview ? learnerPhraseLatin(phrase.hi, phrase.latin) : phrase.hi,
   })), [duePhraseList, showLatinPreview]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay is the only input to today's date line.
-  const dateLine = useMemo(() => new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }), [calendarDay]);
   const todayPlan = useMemo(
     () => buildTodayPlan({ dueCount, practice, practiceHistory, reviewStreakDays, sceneProgress }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay rolls the plan over at midnight.
@@ -206,20 +212,55 @@ export default function HomeScreen() {
 
   if (learnerProfile?.completed === false) return <Redirect href={'/onboarding' as Href} />;
 
-  const planNumber = String(currentPlan.order).padStart(2, '0');
   const planPercent = Math.round(planDetails.completed / currentPlan.lessonIds.length * 100);
-  const live = floatingAsha.status !== 'disconnected';
-  const ashaCopy = ashaStatusCopy(floatingAsha.status);
-  const ashaTitle = live ? ashaCopy.title : 'Talk with Asha';
-  const ashaCaption = live ? ashaCopy.kicker : firstRun ? 'Welcome to Bolo. Say hello any time.' : 'Ready when you are';
+  const lessonCount = currentPlan.lessonIds.length;
+  // A single lesson sits at the left edge; longer plans wind left and right.
+  const pillOffset = (index: number) => (largeTextLayout || lessonCount === 1 ? 0 : pathOffsets[index % pathOffsets.length]!);
+  // The review button sits in the free space beside the left-most pill near the top of the path.
+  const reviewRow = lessonCount > 2 ? 2 : lessonCount - 1;
+  // A minimized live session already shows its own floating Asha bubble, so Today's steps aside.
+  const showAshaBubble = !(floatingAsha.available && floatingAsha.minimized);
 
-  // The current step, opened up in place on the path: the one filled card on the screen.
-  const currentCard = (
-    <MotionReveal key="current" mode={motionMode} motionKey={currentStep ?? 'done'} style={styles.currentCard} testID="today-next-card">
-      <View style={styles.currentCopy} testID="today-next-practice">
-        <Text numberOfLines={2} style={styles.currentKicker}>{hero.kicker}</Text>
-        <JournalDisplay style={styles.currentTitle}>{hero.title}</JournalDisplay>
-        {hero.subtitle ? <Text style={styles.currentSubtitle}>{hero.subtitle}</Text> : null}
+  const ashaAvatar = (index: number, current = false) => (
+    <View style={[styles.avatarRing, current && styles.avatarRingCurrent]}>
+      <Image
+        accessible={Platform.OS === 'web' ? undefined : false}
+        aria-hidden={Platform.OS === 'web' ? true : undefined}
+        cachePolicy="memory-disk"
+        contentFit="cover"
+        importantForAccessibility="no"
+        source={ashaAvatars[index % ashaAvatars.length]}
+        style={styles.avatar}
+        transition={0}
+      />
+    </View>
+  );
+
+  // While review is the current step its own pill carries it, so the side button waits.
+  const reviewButton = dueCount > 0 && currentStep !== 'review' ? (
+    <Pressable
+      accessibilityHint="Starts the review"
+      accessibilityLabel={`Review ${plural(dueCount, 'phrase')}`}
+      accessibilityRole="button"
+      onPress={() => router.push('/review' as Href)}
+      style={[styles.sideButton, largeTextLayout && styles.sideButtonLarge]}
+      testID="today-review"
+    >
+      <BookOpen color={colors.brand} size={26} strokeWidth={2} />
+      {largeTextLayout ? <Text style={styles.pillTitle}>Review {plural(dueCount, 'phrase')}</Text> : (
+        <View style={styles.sideBadge}>
+          <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.sideBadgeText}>{dueCount > 9 ? '9+' : dueCount}</Text>
+        </View>
+      )}
+    </Pressable>
+  ) : null;
+
+  // The current step's details, opened under its pill: what it teaches and the button that starts it.
+  const stepCard = (
+    <MotionReveal mode={motionMode} motionKey={currentStep ?? 'done'} style={styles.stepCard} testID="today-next-card">
+      <View style={styles.stepCopy} testID="today-next-practice">
+        <Text numberOfLines={2} style={styles.stepKicker}>{hero.kicker}</Text>
+        {hero.subtitle ? <Text style={styles.stepSubtitle}>{hero.subtitle}</Text> : null}
       </View>
       {hero.chips.length > 0 ? (
         <View style={styles.heroWords} testID={currentStep === 'review' ? 'today-review-preview' : 'today-lesson-words'}>
@@ -235,11 +276,11 @@ export default function HomeScreen() {
         accessibilityLabel={`${hero.action}, ${hero.title}, ${rowMinutes}`}
         accessibilityRole="button"
         onPress={hero.onPress}
-        style={styles.currentButton}
+        style={styles.stepButton}
         testID="today-next-step"
       >
         <Play color={colors.ink} fill={colors.ink} size={layout.playIconSize} strokeWidth={2} />
-        <Text style={styles.currentButtonText}>{hero.action}</Text>
+        <Text style={styles.stepButtonText}>{hero.action}</Text>
       </PressableFeedback>
     </MotionReveal>
   );
@@ -248,7 +289,7 @@ export default function HomeScreen() {
     <View style={styles.headerContent}>
       <View style={styles.topbar} testID="today-topbar">
         <Pressable accessibilityHint="Opens the list of lesson plans" accessibilityLabel={`Plan ${currentPlan.order} of ${lessonPlans.length}, ${currentPlan.title}`} accessibilityRole="button" onPress={() => router.push('/lesson-plans' as Href)} style={styles.chip} testID="today-plan-catalog">
-          <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.chipText}>Plan {planNumber}</Text>
+          <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.chipText}>Plans</Text>
           <ChevronDown color={colors.muted} size={16} strokeWidth={2.4} />
         </Pressable>
         <View style={styles.topbarActions} testID="today-topbar-actions">
@@ -265,6 +306,11 @@ export default function HomeScreen() {
         </View>
       </View>
 
+      {/* The plan's progress as one thin bar under the top bar. */}
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.unitTrack} testID="today-plan-segments">
+        <View style={[styles.unitFill, { width: `${planPercent}%` }]} />
+      </View>
+
       <Pressable
         accessibilityLabel={`${currentPlan.title}, plan ${currentPlan.order} of ${lessonPlans.length}, ${planDetails.selectedLessonIsInProgress ? `${planDetails.planMeta.toLowerCase()}, ` : ''}${planDetails.completed} of ${currentPlan.lessonIds.length} lessons complete`}
         accessibilityRole="button"
@@ -272,60 +318,41 @@ export default function HomeScreen() {
         style={styles.unitHeader}
         testID="today-current-plan"
       >
-        <Text style={styles.unitKicker}>{dateLine}</Text>
+        <Text style={styles.unitKicker}>Plan {currentPlan.order}</Text>
         <JournalDisplay maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.unitTitle}>{currentPlan.title}</JournalDisplay>
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.unitTrack} testID="today-plan-segments">
-          <View style={[styles.unitFill, { width: `${planPercent}%` }]} />
-        </View>
         <Text style={styles.unitMeta} testID="today-goal-value">{planDetails.planMeta}{firstRun ? '' : ` · ${minutesLine}`}</Text>
       </Pressable>
 
-      {/* Asha stays one tap away at the top of the path, as a compact row instead of a full-height portrait. */}
-      <Pressable accessibilityHint="Opens the Asha screen" accessibilityLabel="Talk with Asha" accessibilityRole="button" onPress={openAsha} style={styles.ashaRow} testID="today-talk-with-asha">
-        <View style={[styles.ashaPortraitRing, live && styles.ashaPortraitRingLive]}>
-          <Image
-            accessible={Platform.OS === 'web' ? undefined : false}
-            aria-hidden={Platform.OS === 'web' ? true : undefined}
-            cachePolicy="memory-disk"
-            contentFit="cover"
-            importantForAccessibility="no"
-            source={ashaPortrait}
-            style={styles.ashaPortrait}
-            testID="today-asha-portrait"
-            transition={0}
-          />
-        </View>
-        <View style={styles.ashaCopy}>
-          <Text style={styles.ashaTitle}>{ashaTitle}</Text>
-          <Text style={styles.ashaCaption} testID={live ? 'today-asha-status' : undefined}>{ashaCaption}</Text>
-        </View>
-        <View style={styles.ashaMic}>
-          <Mic color={colors.white} size={20} strokeWidth={2.2} />
-        </View>
-      </Pressable>
-
       <View accessibilityLabel={`${currentPlan.title} lessons`} accessibilityRole="list" style={styles.path} testID="today-path">
+        {largeTextLayout ? reviewButton : null}
         {currentPlan.lessonIds.map((lessonId, index) => {
-          if (lessonId === lessonSelection.lessonId) return currentCard;
-          const done = planDetails.completedIds.includes(lessonId);
-          const title = getScene(lessonId)?.title ?? `Lesson ${index + 1}`;
+          const current = lessonId === lessonSelection.lessonId;
+          const done = !current && planDetails.completedIds.includes(lessonId);
+          const title = current ? hero.title : getScene(lessonId)?.title ?? `Lesson ${index + 1}`;
           return (
-            <Pressable
-              key={lessonId}
-              accessibilityHint={done ? 'Opens the lesson again' : 'Opens the lesson'}
-              accessibilityLabel={`Lesson ${index + 1}, ${title}, ${done ? 'done' : 'later'}`}
-              accessibilityRole="button"
-              onPress={() => openLesson(lessonId)}
-              style={[styles.node, !done && styles.nodeLater, !largeTextLayout && { marginLeft: pathOffsets[index % pathOffsets.length] }]}
-              testID={`today-path-lesson-${index}`}
-            >
-              <View style={[styles.nodeDot, done && styles.nodeDotDone]}>
-                {done
-                  ? <Check color={colors.ink} size={14} strokeWidth={3.2} />
-                  : <Text style={styles.nodeNumber}>{index + 1}</Text>}
+            <View key={lessonId} style={styles.pathStep}>
+              <View style={styles.pathRow} testID={`today-path-row-${index}`}>
+                <Pressable
+                  accessibilityHint={current ? (stepOpen ? 'Hides the details' : 'Shows the details and the start button') : done ? 'Opens the lesson again' : 'Opens the lesson'}
+                  accessibilityLabel={current ? `${hero.title}, up next` : `Lesson ${index + 1}, ${title}, ${done ? 'done' : 'later'}`}
+                  accessibilityRole="button"
+                  accessibilityState={current ? { expanded: stepOpen } : undefined}
+                  onPress={current ? () => setStepOpen((open) => !open) : () => openLesson(lessonId)}
+                  style={[styles.pill, current && styles.pillCurrent, largeTextLayout && styles.pillLarge, { marginLeft: pillOffset(index) }]}
+                  testID={current ? 'today-next-row' : `today-path-lesson-${index}`}
+                >
+                  {ashaAvatar(index, current)}
+                  <Text numberOfLines={2} style={[styles.pillTitle, current ? styles.pillTitleCurrent : !done && styles.pillTitleLater]}>{title}</Text>
+                  {done ? (
+                    <View style={styles.doneBadge} testID={`today-path-done-${index}`}>
+                      <Check color={colors.ink} size={12} strokeWidth={3.4} />
+                    </View>
+                  ) : null}
+                </Pressable>
+                {!largeTextLayout && index === reviewRow ? reviewButton : null}
               </View>
-              <Text numberOfLines={2} style={[styles.nodeTitle, !done && styles.nodeTitleLater]}>{title}</Text>
-            </Pressable>
+              {current && stepOpen ? stepCard : null}
+            </View>
           );
         })}
       </View>
@@ -338,18 +365,44 @@ export default function HomeScreen() {
   );
 
   return (
-    <>
+    <View style={sharedStyles.screen}>
       <FlatList
         contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={[styles.list, { paddingTop: contentTopPadding, paddingBottom: contentBottomPadding }]}
+        contentContainerStyle={[styles.list, { paddingTop: contentTopPadding, paddingBottom: contentBottomPadding + ashaBubbleSize }]}
         data={[]}
         renderItem={() => null}
         ListHeaderComponent={header}
         style={sharedStyles.screen}
         testID="today-guided-plan-list"
       />
+      {/* Asha floats over the path's bottom corner, one tap from a conversation. */}
+      {showAshaBubble ? (
+        <Pressable
+          accessibilityHint="Opens the Asha screen"
+          accessibilityLabel="Talk with Asha"
+          accessibilityRole="button"
+          onPress={openAsha}
+          style={[styles.ashaBubble, { bottom: contentBottomPadding - spacing.md }]}
+          testID="today-talk-with-asha"
+        >
+          <Image
+            accessible={Platform.OS === 'web' ? undefined : false}
+            aria-hidden={Platform.OS === 'web' ? true : undefined}
+            cachePolicy="memory-disk"
+            contentFit="cover"
+            importantForAccessibility="no"
+            source={ashaAvatars[0]}
+            style={styles.ashaBubbleImage}
+            testID="today-asha-portrait"
+            transition={0}
+          />
+          <View style={styles.ashaBubbleMic}>
+            <Mic color={colors.white} size={14} strokeWidth={2.4} />
+          </View>
+        </Pressable>
+      ) : null}
       <StatusBarScrim />
-    </>
+    </View>
   );
 }
 
@@ -365,43 +418,48 @@ const useStyles = makeStyles((c) => {
   chip: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingHorizontal: spacing.md, ...raised },
   chipText: { ...type.label, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
   settingsButton: { width: layout.touchTarget, height: layout.touchTarget, minWidth: layout.touchTarget, minHeight: layout.touchTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...raised },
-  unitHeader: { width: '100%', gap: spacing.sm },
-  unitKicker: { ...type.eyebrow, color: c.muted },
-  unitTitle: { ...type.display },
-  unitTrack: { height: 6, borderRadius: radius.pill, backgroundColor: c.track, overflow: 'hidden' },
+  unitTrack: { height: 4, borderRadius: radius.pill, backgroundColor: c.track, overflow: 'hidden' },
   unitFill: { height: '100%', borderRadius: radius.pill, backgroundColor: c.brand },
+  unitHeader: { width: '100%', minHeight: layout.touchTarget, gap: spacing.xs },
+  unitKicker: { ...type.eyebrow, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
+  unitTitle: { ...type.display },
   unitMeta: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
-  ashaRow: { width: '100%', minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingVertical: spacing.sm, paddingLeft: spacing.sm, paddingRight: spacing.md, ...raised },
-  ashaPortraitRing: { borderRadius: radius.pill, borderColor: c.gold, borderWidth: 2, padding: 2 },
-  ashaPortraitRingLive: { borderColor: c.brand },
-  ashaPortrait: { width: layout.ashaInvitePortraitSize, height: layout.ashaInvitePortraitSize, borderRadius: radius.pill, backgroundColor: c.brandSoft },
-  ashaCopy: { minWidth: 0, flex: 1 },
-  ashaTitle: { ...type.label, color: c.ink },
-  ashaCaption: { ...type.caption, color: c.muted },
-  ashaMic: { width: layout.touchTarget, height: layout.touchTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brand },
-  path: { width: '100%', gap: spacing.md },
-  node: { alignSelf: 'flex-start', maxWidth: '82%', minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingVertical: spacing.sm, paddingLeft: spacing.md, paddingRight: spacing.lg, ...raised },
-  // Later lessons sit back: no lift, on the page colour.
-  nodeLater: { backgroundColor: c.paper, boxShadow: undefined },
-  nodeDot: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.track },
-  nodeDotDone: { backgroundColor: c.gold },
-  nodeNumber: { ...type.caption, fontWeight: '600', color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
-  nodeTitle: { ...type.label, minWidth: 0, flexShrink: 1, color: c.ink },
-  nodeTitleLater: { color: c.muted },
-  currentCard: { width: '100%', gap: spacing.lg, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter, ...brandLift(c) },
-  currentCopy: { gap: spacing.xs },
-  currentKicker: { ...type.eyebrow, color: c.onBrandText },
-  currentTitle: { ...type.title, color: c.white },
-  currentSubtitle: { ...type.body, color: c.onBrandText },
+  path: { width: '100%', gap: spacing.lg, paddingTop: spacing.sm },
+  pathStep: { width: '100%', gap: spacing.md },
+  pathRow: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  // One width for every pill, so the stagger alone draws the winding path.
+  pill: { width: '62%', minHeight: layout.pathPillMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.xxl, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingVertical: spacing.md, paddingLeft: spacing.md, paddingRight: spacing.lg, ...raised },
+  pillCurrent: { backgroundColor: c.brand, ...brandLift(c) },
+  // Accessibility text sizes: full width, no stagger.
+  pillLarge: { width: '100%' },
+  pillTitle: { ...type.label, minWidth: 0, flex: 1, color: c.ink },
+  pillTitleLater: { color: c.muted },
+  pillTitleCurrent: { ...type.bodyLarge, fontWeight: '700', color: c.white },
+  avatarRing: { borderRadius: radius.pill, backgroundColor: c.brandSoft },
+  // The current step's portrait sits in a gold ring, the way the Asha screen frames her.
+  avatarRingCurrent: { borderColor: c.gold, borderWidth: 3 },
+  avatar: { width: layout.ashaInvitePortraitSize, height: layout.ashaInvitePortraitSize, borderRadius: radius.pill },
+  doneBadge: { position: 'absolute', top: -spacing.xs, right: -spacing.xs, width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.gold, borderColor: c.background, borderWidth: 2 },
+  sideButton: { width: layout.pathPillMinHeight, height: layout.pathPillMinHeight, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.paperRaised, ...raised },
+  sideButtonLarge: { width: '100%', height: undefined, minHeight: layout.pathPillMinHeight, flexDirection: 'row', justifyContent: 'flex-start', gap: spacing.md, borderRadius: radius.xxl, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+  sideBadge: { position: 'absolute', top: 0, right: 0, minWidth: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brand, paddingHorizontal: spacing.xs },
+  sideBadgeText: { ...type.caption, fontWeight: '700', color: c.white, fontVariant: ['lining-nums', 'tabular-nums'] },
+  stepCard: { width: '100%', gap: spacing.lg, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter, ...brandLift(c) },
+  stepCopy: { gap: spacing.xs },
+  stepKicker: { ...type.eyebrow, color: c.onBrandText },
+  stepSubtitle: { ...type.body, color: c.white },
   heroWords: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   heroWord: { maxWidth: '100%', borderRadius: radius.pill, backgroundColor: c.onBrandChip, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
   heroWordFaded: { opacity: 0.5 },
   heroWordText: { ...hindiType(17), color: c.white },
   heroWordLatin: { ...type.body, color: c.white },
   // White on rust, the way the reference keeps its Start button: the screen's single filled action.
-  currentButton: { ...button.primaryOnBrand, backgroundColor: c.white },
-  currentButtonText: button.primaryOnBrandText,
+  stepButton: { ...button.primaryOnBrand, backgroundColor: c.white },
+  stepButtonText: button.primaryOnBrandText,
   allLessons: { ...button.quiet, alignSelf: 'center' },
   allLessonsText: button.quietText,
+  ashaBubble: { position: 'absolute', right: spacing.gutter, width: ashaBubbleSize, height: ashaBubbleSize, borderRadius: radius.pill, backgroundColor: c.paperRaised, borderColor: c.gold, borderWidth: 3, ...brandLift(c) },
+  ashaBubbleImage: { width: '100%', height: '100%', borderRadius: radius.pill },
+  ashaBubbleMic: { position: 'absolute', right: -spacing.xs, bottom: -spacing.xs, width: 26, height: 26, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brand, borderColor: c.background, borderWidth: 2 },
   } satisfies NamedStyles;
 });
