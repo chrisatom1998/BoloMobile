@@ -29,6 +29,7 @@ jest.mock('@/lib/haptics', () => ({
 jest.mock('@/lib/speech', () => ({ stopSpeaking: jest.fn(async () => undefined) }));
 jest.mock('@/lib/voice', () => ({
   endRealtimeVoiceSession: jest.fn(),
+  isRealtimeVoiceSessionActive: () => mockVoiceState.liveCall,
   resetVoiceAudioMode: jest.fn(async () => undefined),
   setVoiceAudioMode: jest.fn(async () => undefined),
 }));
@@ -42,6 +43,7 @@ const mockSession = {
   finish: (_outcome: MockOutcome) => {},
   stop: jest.fn(),
 };
+const mockVoiceState = { liveCall: false };
 const mockRecognizer = {
   available: true,
   hasModule: true,
@@ -124,6 +126,7 @@ describe('pronunciation practice', () => {
     mockRecognizer.available = true;
     mockRecognizer.hasModule = true;
     mockRecognizer.permission = 'granted';
+    mockVoiceState.liveCall = false;
     mockParams = {};
     announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
   });
@@ -302,6 +305,62 @@ describe('pronunciation practice', () => {
     await waitFor(() => expect(recognizer.startRecognition).toHaveBeenCalledTimes(2));
     await view.unmount();
     expect(mockSession.abort).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels a start that is still waiting for permission when the app goes to the background', async () => {
+    const listeners: ((state: AppStateStatus) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      listeners.push(listener as (state: AppStateStatus) => void);
+      return { remove: jest.fn() } as never;
+    });
+    let answer: (permission: 'granted') => void = () => {};
+    recognizer.requestRecognitionPermission.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const { view } = await renderPractice();
+
+    await fireEvent.press(view.getByTestId('pronunciation-record'));
+    await waitFor(() => expect(recognizer.requestRecognitionPermission).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      listeners.forEach((listener) => listener('background'));
+    });
+    await act(async () => {
+      answer('granted');
+    });
+
+    // The pending start must not go on to take the microphone while the app is in the background.
+    expect(voice.endRealtimeVoiceSession).not.toHaveBeenCalled();
+    expect(voice.setVoiceAudioMode).not.toHaveBeenCalled();
+    expect(recognizer.startRecognition).not.toHaveBeenCalled();
+    expect(view.getByLabelText('Record')).toBeTruthy();
+    expect(view.queryByTestId('pronunciation-feedback')).toBeNull();
+  });
+
+  it('does not open the microphone if the app is already in the background when permission returns', async () => {
+    const original = AppState.currentState;
+    const { view } = await renderPractice();
+    recognizer.requestRecognitionPermission.mockImplementationOnce(async () => {
+      AppState.currentState = 'background';
+      return 'granted';
+    });
+    try {
+      await fireEvent.press(view.getByTestId('pronunciation-record'));
+      await waitFor(() => expect(view.getByLabelText('Record')).toBeTruthy());
+      expect(voice.setVoiceAudioMode).not.toHaveBeenCalled();
+      expect(recognizer.startRecognition).not.toHaveBeenCalled();
+    } finally {
+      AppState.currentState = original;
+    }
+  });
+
+  it('plays inside a minimized live call’s audio session instead of replacing it', async () => {
+    const { view } = await renderPractice();
+    await fireEvent.press(view.getByTestId('pronunciation-listen'));
+    await waitFor(() => expect(player.playBundledAudio).toHaveBeenCalledTimes(1));
+    expect(player.playBundledAudio.mock.calls[0]?.[3]).toBe('playback');
+
+    mockVoiceState.liveCall = true;
+    await fireEvent.press(view.getByTestId('pronunciation-listen-slow'));
+    await waitFor(() => expect(player.playBundledAudio).toHaveBeenCalledTimes(2));
+    expect(player.playBundledAudio.mock.calls[1]?.[3]).toBe('realtimePlayback');
   });
 
   it('plays the bundled native clip at normal and slow speed', async () => {

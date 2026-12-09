@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { pronunciationAudio } from '@/data/pronunciation-audio';
 import { playBundledAudio } from '@/lib/offline-voice-player';
 import { stopSpeaking } from '@/lib/speech';
+import { isRealtimeVoiceSessionActive } from '@/lib/voice';
 
 export const CLIP_RATES = { normal: 1, slow: 0.75 } as const;
 export type ClipSpeed = keyof typeof CLIP_RATES;
@@ -38,7 +39,10 @@ export function usePronunciationClip(phraseId: string) {
       // Another screen's Listen may still be speaking; hand the audio session over cleanly.
       await stopSpeaking();
       if (controller.signal.aborted) return false;
-      await playBundledAudio(source, controller.signal, CLIP_RATES[speed]);
+      // A minimized Asha live call owns the shared audio session. Play inside it, as the app's
+      // other Listen buttons do, so the call keeps its microphone.
+      const audioMode = isRealtimeVoiceSessionActive() ? 'realtimePlayback' : 'playback';
+      await playBundledAudio(source, controller.signal, CLIP_RATES[speed], audioMode);
       return !controller.signal.aborted;
     } catch (cause) {
       if (mountedRef.current && !controller.signal.aborted) {

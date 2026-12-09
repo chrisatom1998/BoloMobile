@@ -165,6 +165,46 @@ describe('pronunciation progress store', () => {
     expect(Object.keys(JSON.parse(asyncStorage.__store.get(PRONUNCIATION_PROGRESS_KEY) ?? '{}').phrases).sort()).toEqual(['g1', 'g2']);
   });
 
+  it('keeps a phrase’s saved best and attempt count when a score lands before the load finishes', async () => {
+    asyncStorage.__store.set(PRONUNCIATION_PROGRESS_KEY, JSON.stringify({ v: 1, phrases: { g1: { best: 95, kind: 'auto', attempts: 12, last: 1, lastScore: 95 } } }));
+    // Recorded against the still-empty in-memory record.
+    const base = store.recordPronunciationScore('g1', 50, 'self', null, 20);
+    expect(store.getPronunciationProgress().g1).toMatchObject({ best: 50, attempts: 1 });
+
+    await store.hydratePronunciationProgress();
+    expect(store.getPronunciationProgress().g1).toEqual({ best: 95, kind: 'auto', attempts: 13, last: 20, lastScore: 50 });
+    // The base the caller holds now describes the stored record, so re-marking stays correct.
+    expect(base).toEqual({ best: 95, kind: 'auto' });
+    store.recordPronunciationScore('g1', 25, 'self', base, 30);
+    expect(store.getPronunciationProgress().g1).toEqual({ best: 95, kind: 'auto', attempts: 13, last: 30, lastScore: 25 });
+    store.recordPronunciationScore('g1', 100, 'self', base, 40);
+    expect(store.getPronunciationProgress().g1).toEqual({ best: 100, kind: 'self', attempts: 13, last: 40, lastScore: 100 });
+
+    await settle();
+    expect(JSON.parse(asyncStorage.__store.get(PRONUNCIATION_PROGRESS_KEY) ?? '{}').phrases.g1).toMatchObject({ best: 100, attempts: 13 });
+  });
+
+  it('replays an early re-mark and a set-aside score on top of stored progress', async () => {
+    asyncStorage.__store.set(PRONUNCIATION_PROGRESS_KEY, JSON.stringify({
+      v: 1,
+      phrases: {
+        g1: { best: 60, kind: 'auto', attempts: 2, last: 1, lastScore: 60 },
+        g2: { best: 70, kind: 'self', attempts: 4, last: 1, lastScore: 70 },
+      },
+    }));
+    // g1: an automatic score the learner sets aside. g2: a self-check marked, then re-marked lower.
+    const autoBase = store.recordPronunciationScore('g1', 80, 'auto', null, 10);
+    store.revertPronunciationScore('g1', autoBase);
+    const selfBase = store.recordPronunciationScore('g2', 90, 'self', null, 11);
+    store.recordPronunciationScore('g2', 40, 'self', selfBase, 12);
+
+    await store.hydratePronunciationProgress();
+    expect(store.getPronunciationProgress()).toEqual({
+      g1: { best: 60, kind: 'auto', attempts: 3, last: 10, lastScore: null },
+      g2: { best: 70, kind: 'self', attempts: 5, last: 12, lastScore: 40 },
+    });
+  });
+
   it('coalesces several marks into one follow-up write', async () => {
     store.recordPronunciationScore('g1', 50, 'self', null, 1);
     store.recordPronunciationScore('g2', 60, 'self', null, 2);

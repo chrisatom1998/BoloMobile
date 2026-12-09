@@ -105,6 +105,8 @@ export function usePronunciationAttempt(phrase: PronunciationPhrase, onBeforeRec
   const tokenRef = useRef(0);
   const sessionRef = useRef<RecognitionSession | null>(null);
   const ownsAudioRef = useRef(false);
+  /** Token of a start that has not reached the recognizer yet (permission, audio session). */
+  const startingTokenRef = useRef<number | null>(null);
   const baseRef = useRef<AttemptBase | null>(null);
   // Mirrors `attempt` so marking a word can save progress outside a state updater.
   const attemptRef = useRef<PronunciationAttempt | null>(null);
@@ -177,6 +179,7 @@ export function usePronunciationAttempt(phrase: PronunciationPhrase, onBeforeRec
     }
 
     setPhase('requesting');
+    startingTokenRef.current = token;
     try {
       onBeforeRecordRef.current?.();
       await stopSpeaking();
@@ -186,6 +189,12 @@ export function usePronunciationAttempt(phrase: PronunciationPhrase, onBeforeRec
       if (permission !== 'granted') {
         hapticWarning();
         setMicrophoneBlock(permission);
+        setPhase('idle');
+        return;
+      }
+      // The microphone never opens in the background, even if the background event was missed
+      // while the permission sheet or audio hand-off was still pending.
+      if (AppState.currentState === 'background') {
         setPhase('idle');
         return;
       }
@@ -203,6 +212,8 @@ export function usePronunciationAttempt(phrase: PronunciationPhrase, onBeforeRec
       hapticWarning();
       showSelfAttempt(selfAttempt(current, 'no-transcript', { recognitionError: 'start-failed' }));
       return;
+    } finally {
+      if (startingTokenRef.current === token) startingTokenRef.current = null;
     }
 
     const session = startRecognition({
@@ -319,7 +330,10 @@ export function usePronunciationAttempt(phrase: PronunciationPhrase, onBeforeRec
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
       if (next !== 'background') return;
-      if (!sessionRef.current && !ownsAudioRef.current) return;
+      // A start still waiting on permission or the audio session has no recognizer session yet.
+      // It is cancelled too, so it cannot go on to open the microphone in the background.
+      if (!sessionRef.current && !ownsAudioRef.current && startingTokenRef.current === null) return;
+      startingTokenRef.current = null;
       cancelInFlight();
       setLiveLevels([]);
       setPartial('');
