@@ -15,6 +15,7 @@ type WebRtcAudioSession = typeof import('react-native-webrtc')['RTCAudioSession'
 /** Loaded lazily: offline voice also uses this file, and react-native-webrtc throws on import when its native module is missing. */
 function webRtcAudioSession(): WebRtcAudioSession | null {
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { RTCAudioSession } = require('react-native-webrtc') as typeof import('react-native-webrtc');
     return RTCAudioSession ?? null;
   } catch {

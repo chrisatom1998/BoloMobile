@@ -9,6 +9,7 @@ Users choose whether Asha replies in English or Hindi from the visible language 
 Use Node.js 22.23.2, pinned in `.nvmrc`, and npm. With nvm or nvm-windows, run `nvm install 22.23.2` followed by `nvm use 22.23.2`. The IPA inspection tests also require Python 3 (`python3`) and Bash (`bash`) on `PATH`; on Windows, run verification from Git Bash.
 
 ```powershell
+npm run toolchain:check
 npm ci
 # Replace with your trusted Live server before building or connecting the app
 $env:BOLO_LIVE_API_URL = 'https://your-live-server.example'
@@ -16,7 +17,9 @@ npm run verify
 npx expo start --dev-client
 ```
 
-`npm run verify` includes production configuration validation and requires an explicit `BOLO_LIVE_API_URL`. For static checks only, `https://live.example.test` is a non-deployed fixture; never use it in a shipping build. URL validation does not contact the server or establish Live-session readiness.
+`npm run toolchain:check` confirms the active Node.js version matches `.nvmrc`. `npm run verify` includes production configuration validation and requires an explicit `BOLO_LIVE_API_URL`. For static checks only, `https://live.example.test` is a non-deployed fixture; never use it in a shipping build. URL validation does not contact the server or establish Live-session readiness.
+
+The marketing site in `website/` is a separate package. Install its dependencies and run its checks with `npm ci --prefix website`, `npm run lint --prefix website`, and `npm test --prefix website`.
 
 Install a development build on your device before connecting to the local server. To create one with the checked-in EAS development profile, run `node scripts/run-eas-from-app-root.mjs build --platform android --profile development` (use `--platform ios` for iOS), then install the resulting build. Expo Go cannot load the app's custom WebRTC native module.
 
@@ -26,7 +29,7 @@ The portable backend reference in `backend/live.ts` implements `POST /api/live-c
 
 GPT-Live is a continuous bidirectional conversation. The orb mutes or unmutes the microphone; it does not commit audio or request a generated turn. Microphone and assistant playback states are independent. Input and output captions can update simultaneously, and revisable timestamped transcript rows are saved without inventing response-completion events. Live transcript deltas never trigger separate TTS requests. Typed coaching and replay are disabled until the live session ends.
 
-Before distributing this iOS update, configure a trusted server implementing `/api/live-call` and `/api/live-status`. Set `BOLO_LIVE_API_URL=https://your-live-server.example` in the EAS build environment; Expo embeds this public base URL as `extra.boloLiveApiUrl`. The Live client never falls back to the existing typed-coaching backend. Production builds and `npm run production:validate` reject an unset or blank URL. Development and preview configuration may omit it, in which case the app shows a visible configuration error. The reference backend is not deployed by this iOS migration. On that server, configure an OpenAI key with `gpt-live-1` access, then run the non-session capability check and a real WebRTC smoke test from an EAS development build on a device. Verify microphone mute/unmute, overlapping speech, Romanized captions, language selection, disconnect/reconnect, interruption/background cleanup, and transcript persistence. A passing capability check does not establish successful SDP negotiation or native audio playback. No native device or production GPT-Live session verification is implied by the source migration. Consent version 9 re-discloses continuous microphone behavior and history sent during live startup.
+Before distributing this iOS update, configure a trusted server implementing `/api/live-call` and `/api/live-status`. Set `BOLO_LIVE_API_URL=https://your-live-server.example` in the EAS build environment; Expo embeds this public base URL as `extra.boloLiveApiUrl`. The Live client never falls back to the existing typed-coaching backend. Production builds and `npm run production:validate` reject an unset or blank URL. Development and preview configuration may omit it, in which case the app shows a visible configuration error. The reference backend is not deployed by this iOS migration. On that server, configure an OpenAI key with `gpt-live-1` access, then run the non-session capability check and a real WebRTC smoke test from an EAS development build on a device. Verify microphone mute/unmute, overlapping speech, Romanized captions, language selection, disconnect/reconnect, interruption/background cleanup, and transcript persistence. A passing capability check does not establish successful SDP negotiation or native audio playback. No native device or production GPT-Live session verification is implied by the source migration. Consent version 10 covers continuous microphone behavior, history sent during live startup, and live voice sharing of learner level, suggested lesson, and a few saved phrases (including Asha reading lesson progress, requesting in-app approval before saving phrases, and recording lesson practice).
 
 To refresh bundled lesson audio after an intentional Asha voice-profile change, run `node scripts/generate-offline-hindi-audio.mjs`. It sends only the app's checked-in lesson phrases to the reviewed endpoint, writes content-addressed AAC/M4A assets, and is safe to rerun after an interrupted generation.
 
