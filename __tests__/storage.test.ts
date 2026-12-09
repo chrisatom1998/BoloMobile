@@ -206,11 +206,13 @@ describe('local progress storage', () => {
   it('requires the current versioned AI consent record', () => {
     const current = createAiConsentRecord(new Date('2026-07-13T20:00:00.000Z'));
 
-    expect(AI_CONSENT_VERSION).toBe(10);
+    expect(AI_CONSENT_VERSION).toBe(11);
     expect(current).toEqual({ version: AI_CONSENT_VERSION, acceptedAt: '2026-07-13T20:00:00.000Z' });
     expect(sanitizeAiConsent(JSON.stringify(current))).toEqual(current);
     expect(sanitizeAiConsent('true')).toBeNull();
     expect(sanitizeAiConsent(JSON.stringify({ ...current, version: 8 }))).toBeNull();
+    // Version 10 did not cover the per-turn caption check on live voice calls.
+    expect(sanitizeAiConsent(JSON.stringify({ ...current, version: 10 }))).toBeNull();
     expect(sanitizeAiConsent('{"version":0,"acceptedAt":"2026-07-13T20:00:00.000Z"}')).toBeNull();
     expect(sanitizeAiConsent('{"version":1,"acceptedAt":"not-a-date"}')).toBeNull();
   });
