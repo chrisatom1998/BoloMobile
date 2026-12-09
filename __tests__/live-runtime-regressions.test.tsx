@@ -608,20 +608,20 @@ async function flushMicrotasks() {
   });
 }
 
-function scrollLiveChat(view: { getByTestId: (id: string) => { props: Record<string, unknown> } }, offsetY: number, options?: { drag?: boolean }) {
+async function scrollLiveChat(view: { getByTestId: (id: string) => { props: Record<string, unknown> } }, offsetY: number, options?: { drag?: boolean }) {
   const list = view.getByTestId('live-chat-list');
-  if (options?.drag !== false) {
-    const beginDrag = list.props.onScrollBeginDrag;
-    if (typeof beginDrag === 'function') beginDrag();
-  }
+  const beginDrag = options?.drag !== false ? list.props.onScrollBeginDrag : undefined;
   const onScroll = list.props.onScroll;
   if (typeof onScroll !== 'function') throw new Error('Expected the live chat list to handle scroll.');
-  onScroll({
-    nativeEvent: {
-      contentOffset: { x: 0, y: offsetY },
-      contentSize: { height: 2000, width: 390 },
-      layoutMeasurement: { height: 800, width: 390 },
-    },
+  await act(async () => {
+    if (typeof beginDrag === 'function') beginDrag();
+    onScroll({
+      nativeEvent: {
+        contentOffset: { x: 0, y: offsetY },
+        contentSize: { height: 2000, width: 390 },
+        layoutMeasurement: { height: 800, width: 390 },
+      },
+    });
   });
 }
 
@@ -1108,7 +1108,7 @@ describe('immersive live conversation design', () => {
       tailHadNewTurn.push(list.queryByLabelText('You: Show this turn.') != null && list.queryByTestId('asha-typing-indicator') != null);
     });
     try {
-      scrollLiveChat(view, 0);
+      await scrollLiveChat(view, 0);
       scrollToEnd.mockClear();
       await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Show this turn.');
       await fireEvent.press(view.getByLabelText('Send message'));
@@ -1139,14 +1139,14 @@ describe('immersive live conversation design', () => {
     const view = await renderChat();
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd').mockImplementation(() => undefined);
     try {
-      scrollLiveChat(view, 0);
+      await scrollLiveChat(view, 0);
       scrollToEnd.mockClear();
       await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Watch the animation.');
       await fireEvent.press(view.getByLabelText('Send message'));
       await flushScrollFrames();
       scrollToEnd.mockClear();
 
-      scrollLiveChat(view, 0, { drag: false });
+      await scrollLiveChat(view, 0, { drag: false });
       await act(async () => {
         request.resolve({ transcript: '', reply: 'Still following.', language: 'en' });
         for (let index = 0; index < 12; index += 1) await Promise.resolve();
@@ -1159,7 +1159,7 @@ describe('immersive live conversation design', () => {
       const end = view.getByTestId('live-chat-list').props.onMomentumScrollEnd;
       if (typeof end !== 'function') throw new Error('Expected the live chat list to end momentum.');
       end();
-      scrollLiveChat(view, 0, { drag: false });
+      await scrollLiveChat(view, 0, { drag: false });
       await act(async () => {
         view.getByTestId('live-chat-list').props.onContentSizeChange();
       });
@@ -1181,7 +1181,7 @@ describe('immersive live conversation design', () => {
       rowVisibleAtScroll.push(within(view.getByTestId('live-chat-list')).queryByLabelText('You: Quiet send.') != null);
     });
     try {
-      scrollLiveChat(view, 0);
+      await scrollLiveChat(view, 0);
       scrollToEnd.mockClear();
       await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Quiet send.');
       await fireEvent.press(view.getByLabelText('Send message'));
@@ -1212,7 +1212,7 @@ describe('immersive live conversation design', () => {
       chipVisibleAtScroll.push(within(view.getByTestId('live-chat-list')).queryByLabelText('You: Order tea') != null);
     });
     try {
-      scrollLiveChat(view, 0);
+      await scrollLiveChat(view, 0);
       scrollToEnd.mockClear();
       await fireEvent.press(view.getByRole('button', { name: 'Order tea' }));
 
@@ -1240,13 +1240,13 @@ describe('immersive live conversation design', () => {
     const view = await renderChat();
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
     try {
-      scrollLiveChat(view, 0);
+      await scrollLiveChat(view, 0);
       await fireEvent.changeText(view.getByLabelText('Message Asha'), 'Ask from the top.');
       await fireEvent.press(view.getByLabelText('Send message'));
       await flushScrollFrames();
       scrollToEnd.mockClear();
 
-      scrollLiveChat(view, 0);
+      await scrollLiveChat(view, 0);
       await act(async () => {
         request.resolve({ transcript: '', reply: 'Reply below the fold.', language: 'en' });
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1265,7 +1265,7 @@ describe('immersive live conversation design', () => {
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
     const view = await renderChat();
     try {
-      scrollLiveChat(view, 0);
+      await scrollLiveChat(view, 0);
       scrollToEnd.mockClear();
       await fireVoiceMock(view, 'Create Asha reply');
       await flushScrollFrames();
@@ -1286,7 +1286,7 @@ describe('immersive live conversation design', () => {
     const view = await renderChat();
     const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
     try {
-      scrollLiveChat(view, 0);
+      await scrollLiveChat(view, 0);
       scrollToEnd.mockClear();
       await fireEvent.changeText(view.getByLabelText('Message Asha'), 'This send fails.');
       await fireEvent.press(view.getByLabelText('Send message'));
@@ -1296,7 +1296,7 @@ describe('immersive live conversation design', () => {
       expect(list.queryByLabelText('You: This send fails.')).toBeNull();
       expect(view.getByText('Asha is unavailable.')).toBeTruthy();
       scrollToEnd.mockClear();
-      scrollLiveChat(view, 0);
+      await scrollLiveChat(view, 0);
 
       await fireVoiceMock(view, 'Create Asha reply');
       await flushScrollFrames();
@@ -1315,7 +1315,7 @@ describe('immersive live conversation design', () => {
     const view = await renderChat();
     try {
       await fireVoiceMock(view, 'Mock realtime ready');
-      scrollLiveChat(view, 0);
+      await scrollLiveChat(view, 0);
       scrollToEnd.mockClear();
       await act(async () => {
         getOnPress(view.getByRole('button', { name: 'Order tea' }))();
