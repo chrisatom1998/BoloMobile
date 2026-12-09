@@ -38,6 +38,15 @@ export type LiveDiagnostics = {
    * audio-mode transition and activation, and native route changes, interruptions and resets.
    */
   audioEvents: string[];
+  /** What this call told the server about app tools, e.g. "tools+corrections". */
+  toolsDeclared: string;
+  /** Times Asha's voice model handed work to her backend model this call. */
+  delegations: number;
+  /** The last few tool calls the app answered, oldest first, as "name>status". */
+  toolCalls: string[];
+  /** Corrections the app holds for this call, and how many learner lines carry one. */
+  correctionsStored: number;
+  correctionsShown: number;
 };
 
 const RECENT_EVENT_LIMIT = 5;
@@ -60,6 +69,11 @@ const EMPTY: LiveDiagnostics = {
   sdpAudio: '',
   sessionNow: '',
   audioEvents: [],
+  toolsDeclared: '-',
+  delegations: 0,
+  toolCalls: [],
+  correctionsStored: 0,
+  correctionsShown: 0,
 };
 
 /** Preview and development builds only; app.config.js leaves this off for production. */
@@ -96,7 +110,19 @@ export function countLiveEvent(type: string | undefined, errorMessage?: string) 
     recentEvents: [...current.recentEvents, label].slice(-RECENT_EVENT_LIMIT),
     inputDeltas: current.inputDeltas + (type === 'session.input_transcript.delta' ? 1 : 0),
     outputDeltas: current.outputDeltas + (type === 'session.output_transcript.delta' ? 1 : 0),
+    delegations: current.delegations + (type === 'session.delegation.created' ? 1 : 0),
   });
+}
+
+/** Records one tool call the app answered and the status it returned. */
+export function noteLiveToolCall(name: string, output: string | undefined) {
+  if (!liveDiagnosticsEnabled) return;
+  let status = '?';
+  try {
+    const parsed = JSON.parse(output ?? '') as { status?: unknown; error?: unknown };
+    status = typeof parsed.status === 'string' ? parsed.status : typeof parsed.error === 'string' ? `error:${parsed.error}` : 'ok';
+  } catch { /* keep '?' */ }
+  updateLiveDiagnostics({ toolCalls: [...current.toolCalls, `${name.slice(0, 40)}>${status.slice(0, 40)}`].slice(-RECENT_EVENT_LIMIT) });
 }
 
 /** Stores a mic sample and keeps the loudest level seen since the call started. */
@@ -126,6 +152,7 @@ export function formatLiveDiagnostics(value: LiveDiagnostics) {
     `events ${value.events} (you ${value.inputDeltas} / asha ${value.outputDeltas}) last ${value.lastEvent}`,
     ...(value.recentEvents.length ? [`recent ${value.recentEvents.join(' > ')}`] : []),
     ...(value.audioEvents.length ? [`audio ${value.audioEvents.join(' > ')}`] : []),
+    `tools ${value.toolsDeclared} | handoffs ${value.delegations} | corrections stored ${value.correctionsStored} shown ${value.correctionsShown}${value.toolCalls.length ? ` | calls ${value.toolCalls.join(' , ')}` : ''}`,
     ...(value.lastError ? [`error ${value.lastError}`] : []),
   ].join('\n');
 }

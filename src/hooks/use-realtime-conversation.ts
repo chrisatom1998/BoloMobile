@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { isAshaSessionEndReason, type AshaSessionEndReason, type AshaSessionEvent } from '@/lib/asha-session-log';
-import { countLiveEvent, liveDiagnosticsEnabled, noteLiveAudioEvent, recordLiveMicStats, resetLiveDiagnostics, updateLiveDiagnostics } from '@/lib/live-diagnostics';
-import { createLiveToolExecutor,type LiveToolEnvironment, type LiveToolExecutor } from '@/lib/live-tools';
+import { countLiveEvent, liveDiagnosticsEnabled, noteLiveAudioEvent, noteLiveToolCall, recordLiveMicStats, resetLiveDiagnostics, updateLiveDiagnostics } from '@/lib/live-diagnostics';
+import { createLiveToolExecutor, parseCompletedFunctionCall, type LiveToolEnvironment, type LiveToolExecutor } from '@/lib/live-tools';
 import { createLiveTranscriptStore, type LiveTranscriptRow } from '@/lib/live-transcripts';
 import { createRealtimePeerSession } from '@/lib/realtime-peer';
 import type { RealtimePeerSession } from '@/lib/realtime-peer.types';
@@ -168,6 +168,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     const toolWork = executor?.handleEvent(event);
     if (toolWork) {
       void toolWork.then((outgoing) => {
+        if (liveDiagnosticsEnabled) noteLiveToolCall(parseCompletedFunctionCall(event)?.name ?? '?', outgoing[0]?.type === 'response.item.create' ? outgoing[0].item.output : undefined);
         if (toolExecutorRef.current !== executor) return;
         for (const command of outgoing) peerRef.current?.send(command);
       }).catch(() => {
@@ -229,6 +230,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     toolExecutorRef.current?.dispose();
     const executor = setup?.toolEnvironment ? createLiveToolExecutor(setup.toolEnvironment) : null;
     toolExecutorRef.current = executor;
+    updateLiveDiagnostics({ toolsDeclared: !executor ? 'none' : setup?.toolEnvironment?.showCorrection ? 'tools+corrections' : 'tools only' });
     let serverSessionId: string | undefined;
     sessionOpenRef.current = true;
     callbacksRef.current.onSessionEvent?.({ type: 'starting', mode: setup?.mode === LIVE_TRANSLATE_MODE ? undefined : setup?.mode, lessonId: setup?.context?.lessonId });

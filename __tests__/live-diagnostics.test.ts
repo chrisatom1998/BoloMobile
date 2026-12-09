@@ -84,7 +84,9 @@ describe('live voice diagnostics', () => {
       permission: 'granted', audioMode: 'realtime', audioModeError: '', audioSession: '', peerState: 'recording',
       mic: { trackEnabled: false, trackMuted: true, trackState: 'ended' }, events: 0, inputDeltas: 0, outputDeltas: 0,
       lastEvent: '-', recentEvents: [], lastError: 'boom', micPeak: 0, sdpAudio: 'sendrecv/sendrecv', sessionNow: '', audioEvents: [],
+      toolsDeclared: 'tools+corrections', delegations: 2, toolCalls: ['show_learner_correction>shown'], correctionsStored: 1, correctionsShown: 1,
     });
+    expect(text).toContain('tools tools+corrections | handoffs 2 | corrections stored 1 shown 1 | calls show_learner_correction>shown');
     expect(text).toContain('peer recording | sdp sendrecv/sendrecv');
     expect(text).toContain('track off/ended/muted | sent ?pkt ?B lvl ? peak 0.000 energy ?');
     expect(text).toContain('error boom');
@@ -128,5 +130,16 @@ describe('live voice diagnostics', () => {
 
     expect(diagnostics.getLiveDiagnostics().audioEvents).toEqual(['+0s mode:realtime']);
     jest.useRealTimers();
+  });
+
+  it('counts hand-offs and records the status each tool call returned', () => {
+    const diagnostics = load(true);
+    diagnostics.countLiveEvent('session.delegation.created');
+    diagnostics.noteLiveToolCall('show_learner_correction', '{"status":"shown"}');
+    diagnostics.noteLiveToolCall('save_confirmed_phrase', '{"error":"not_confirmed"}');
+    diagnostics.noteLiveToolCall('read_active_lesson', undefined);
+
+    const text = formatLiveDiagnostics(diagnostics.getLiveDiagnostics());
+    expect(text).toContain('tools - | handoffs 1 | corrections stored 0 shown 0 | calls show_learner_correction>shown , save_confirmed_phrase>error:not_confirmed , read_active_lesson>?');
   });
 });

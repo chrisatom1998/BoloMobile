@@ -1,4 +1,5 @@
 import { learnerLineCorrections } from '@/lib/inline-corrections';
+import { updateLiveDiagnostics } from '@/lib/live-diagnostics';
 import { MAX_STRUCTURED_CORRECTIONS } from '@/lib/structured-reply';
 import type { ChatMessage, StructuredCorrection } from '@/state/app-state-types';
 
@@ -156,5 +157,7 @@ export function attachLiveCorrections(messages: readonly ChatMessage[], list: re
 /** One transcript snapshot, as chat messages, with this call's corrections on the lines they belong to. */
 export function withLiveCorrections(messages: readonly ChatMessage[]): ChatMessage[] {
   noteLiveLearnerRows(messages.flatMap((message) => message.role === 'you' ? [message.id] : []));
-  return attachLiveCorrections(messages);
+  const attached = attachLiveCorrections(messages);
+  updateLiveDiagnostics({ correctionsStored: entries.length, correctionsShown: attached.filter((message) => message.corrections?.length).length });
+  return attached;
 }
