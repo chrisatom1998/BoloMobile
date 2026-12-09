@@ -7,7 +7,7 @@ import type { LiveTranscriptRow, RealtimeTranscriptUpdate, RealtimeVoiceStatus }
 import type { AshaSessionEndReason, AshaSessionEvent } from '@/lib/asha-session-log';
 import { logAshaSessionEvent, logAshaSessionSnapshot, registerLiveCallEnder } from '@/lib/asha-session-log-store';
 import { romanizeDevanagari } from '@/lib/devanagari-romanization';
-import { attachLiveCorrections, noteLiveLearnerRows, subscribeLiveCorrections } from '@/lib/live-corrections';
+import { createLiveSnapshotReplay, subscribeLiveCorrections, withLiveCorrections } from '@/lib/live-corrections';
 import type { LiveMicrophonePhase } from '@/lib/live-microphone';
 import { observe } from '@/lib/observability';
 import { liveVoiceConfigError } from '@/services/bolo-api';
@@ -132,22 +132,20 @@ export function useLiveVoiceSession({
     setInterruptedReason(null);
   }, []);
 
+  const [snapshotReplay] = useState(() => createLiveSnapshotReplay<LiveTranscriptRow[]>());
   const clearLiveVoiceState = useCallback(() => {
     snapshotIdsRef.current.current = [];
+    snapshotReplay.clear();
     setLiveUserTranscript('');
     setLiveAshaTranscript('');
     setLatestCaptionSpeaker(null);
     setInterruptedReason(null);
-  }, []);
+  }, [snapshotReplay]);
 
-  const lastSnapshotRowsRef = useRef<LiveTranscriptRow[] | null>(null);
   const recordLiveSnapshot = useCallback((rows: LiveTranscriptRow[]) => {
     if (!mountedRef.current) return;
-    lastSnapshotRowsRef.current = rows;
-    const spoken = rows.filter((row) => row.text.trim());
-    noteLiveLearnerRows(spoken.filter((row) => row.speaker === 'you').length);
     // Corrections Asha reported on this call ride along on the learner line they belong to.
-    const messages = attachLiveCorrections(spoken.map((row): ChatMessage => ({
+    const messages = withLiveCorrections(rows.filter((row) => row.text.trim()).map((row): ChatMessage => ({
       id: row.id,
       role: row.speaker,
       text: row.text,
@@ -166,9 +164,14 @@ export function useLiveVoiceSession({
   }, [onMarkPracticed, replaceLiveChatSnapshot, responseLanguage]);
 
   // A correction can arrive after the line it belongs to; redraw the transcript when one does.
-  useEffect(() => subscribeLiveCorrections(() => {
-    if (lastSnapshotRowsRef.current) recordLiveSnapshot(lastSnapshotRowsRef.current);
-  }), [recordLiveSnapshot]);
+  // The floating host does this itself when it owns the call, whether or not this screen is open.
+  useEffect(() => {
+    if (floatingAvailable) return undefined;
+    return subscribeLiveCorrections(() => {
+      const rows = snapshotReplay.current();
+      if (rows) recordLiveSnapshot(rows);
+    });
+  }, [floatingAvailable, recordLiveSnapshot, snapshotReplay]);
 
   const updateRealtimeStatus = useCallback((status: RealtimeVoiceStatus) => {
     const previous = realtimeStatusRef.current;
@@ -205,8 +208,9 @@ export function useLiveVoiceSession({
   // When this screen owns the voice hook (no floating host), it is the one writer of the session log.
   const recordOwnedSnapshot = useCallback((rows: LiveTranscriptRow[]) => {
     logAshaSessionSnapshot(rows);
+    snapshotReplay.remember(rows);
     recordLiveSnapshot(rows);
-  }, [recordLiveSnapshot]);
+  }, [recordLiveSnapshot, snapshotReplay]);
 
   const recordOwnedSessionEvent = useCallback((event: AshaSessionEvent) => {
     logAshaSessionEvent(event, responseLanguage);

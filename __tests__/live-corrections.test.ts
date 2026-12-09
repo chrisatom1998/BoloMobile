@@ -1,11 +1,13 @@
 import {
   addLiveCorrection,
   attachLiveCorrections,
+  createLiveSnapshotReplay,
   liveCorrectionEntries,
   MAX_LIVE_CORRECTIONS,
   noteLiveLearnerRows,
   resetLiveCorrections,
   subscribeLiveCorrections,
+  withLiveCorrections,
 } from '../src/lib/live-corrections';
 import type { ChatMessage, StructuredCorrection } from '../src/state/app-state-types';
 
@@ -23,16 +25,24 @@ const rows: ChatMessage[] = [
 describe('live corrections', () => {
   beforeEach(() => resetLiveCorrections());
 
-  it('remembers which learner line was newest when a correction arrived and tells listeners', () => {
+  it('anchors a correction to the newest learner line by id and tells listeners', () => {
     const listener = jest.fn();
     const unsubscribe = subscribeLiveCorrections(listener);
-    noteLiveLearnerRows(2);
+    noteLiveLearnerRows(['y1', 'y2']);
     expect(addLiveCorrection(daalo)).toBe(true);
-    expect(liveCorrectionEntries()).toEqual([{ correction: daalo, anchor: 1 }]);
+    expect(liveCorrectionEntries()).toEqual([{ correction: daalo, anchorId: 'y2' }]);
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
     addLiveCorrection(tum);
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a correction that arrived before any learner line the first line of the call', () => {
+    addLiveCorrection(tum);
+    expect(liveCorrectionEntries()).toEqual([{ correction: tum, anchorId: null }]);
+    expect(attachLiveCorrections(rows)[0]!.corrections).toBeUndefined();
+    expect(withLiveCorrections(rows)[0]!.corrections).toEqual([tum]);
+    expect(liveCorrectionEntries()).toEqual([{ correction: tum, anchorId: 'y1' }]);
   });
 
   it('stops at the per-call limit and clears for a new call', () => {
@@ -42,29 +52,50 @@ describe('live corrections', () => {
     expect(liveCorrectionEntries()).toEqual([]);
   });
 
-  it('puts each correction on the line that contains its words', () => {
-    const attached = attachLiveCorrections(rows, [{ correction: daalo, anchor: 1 }, { correction: tum, anchor: 1 }]);
+  it('puts each correction on the nearby line that contains its words', () => {
+    const attached = attachLiveCorrections(rows, [{ correction: daalo, anchorId: 'y2' }, { correction: tum, anchorId: 'y2' }]);
     expect(attached[2]!.corrections).toEqual([daalo]);
-    // "tum" is not in the newest line, so it falls back to the earlier one that has it.
+    // "tum" is not in the anchored line, so it goes to the line before, which has it.
     expect(attached[0]!.corrections).toEqual([tum]);
     expect(attached[1]).toEqual(rows[1]);
   });
 
   it('finds a line whose transcript landed after the correction did', () => {
-    const attached = attachLiveCorrections(rows, [{ correction: daalo, anchor: 0 }]);
+    const attached = attachLiveCorrections(rows, [{ correction: daalo, anchorId: 'y1' }]);
     expect(attached[0]!.corrections).toBeUndefined();
     expect(attached[2]!.corrections).toEqual([daalo]);
   });
 
-  it('keeps a correction the transcript did not catch, on the line that was newest', () => {
-    expect(attachLiveCorrections(rows, [{ correction: unheard, anchor: 1 }])[2]!.corrections).toEqual([unheard]);
-    expect(attachLiveCorrections(rows, [{ correction: unheard, anchor: 9 }])[2]!.corrections).toEqual([unheard]);
+  it('keeps a correction the transcript did not catch on its own line', () => {
+    expect(attachLiveCorrections(rows, [{ correction: unheard, anchorId: 'y2' }])[2]!.corrections).toEqual([unheard]);
+  });
+
+  it('expires a correction once its line leaves the retained transcript, instead of moving it', () => {
+    noteLiveLearnerRows(['y1']);
+    addLiveCorrection(unheard);
+    // A long call dropped y1; only later lines remain.
+    const later = withLiveCorrections(rows.slice(2));
+    expect(later.every((message) => message.corrections === undefined)).toBe(true);
+    expect(liveCorrectionEntries()).toEqual([]);
+    expect(attachLiveCorrections(rows.slice(2), [{ correction: unheard, anchorId: 'y1' }]).every((message) => message.corrections === undefined)).toBe(true);
   });
 
   it('does not repeat the same correction on a line, and clears stale ones', () => {
-    const attached = attachLiveCorrections(rows, [{ correction: daalo, anchor: 1 }, { correction: daalo, anchor: 1 }]);
+    const attached = attachLiveCorrections(rows, [{ correction: daalo, anchorId: 'y2' }, { correction: daalo, anchorId: 'y2' }]);
     expect(attached[2]!.corrections).toEqual([daalo]);
     expect(attachLiveCorrections(attached, [])[2]!.corrections).toBeUndefined();
-    expect(attachLiveCorrections([rows[1]!], [{ correction: daalo, anchor: 0 }])).toEqual([rows[1]]);
+  });
+
+  it('never replays rows cached during an earlier call', () => {
+    const replay = createLiveSnapshotReplay<string[]>();
+    expect(replay.current()).toBeNull();
+    replay.remember(['old call']);
+    expect(replay.current()).toEqual(['old call']);
+    resetLiveCorrections();
+    expect(replay.current()).toBeNull();
+    replay.remember(['new call']);
+    expect(replay.current()).toEqual(['new call']);
+    replay.clear();
+    expect(replay.current()).toBeNull();
   });
 });

@@ -2,6 +2,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import { useEffect, type ReactNode } from 'react';
 import { Pressable, Text } from 'react-native';
 
+import { addLiveCorrection, resetLiveCorrections } from '../src/lib/live-corrections';
 import { AshaVoiceSessionProvider, isFloatingAshaMinimized, useAshaVoiceSession } from '../src/state/asha-voice-session';
 
 const mockNavigate = jest.fn();
@@ -338,6 +339,37 @@ describe('Asha voice session above the navigator', () => {
       { id: 'asha-1', role: 'asha', text: 'Hello', language: 'en' },
     ]);
     expect(mockMarkLiveTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves a correction that arrives while the conversation screen is closed, on the line it belongs to', async () => {
+    resetLiveCorrections();
+    await renderSession();
+    mockTranscriptSnapshot?.([
+      { id: 'you-1', speaker: 'you', text: 'tum kaise ho' },
+      { id: 'asha-1', speaker: 'asha', text: 'Say aap.' },
+    ]);
+    mockReplaceLiveChatSnapshot.mockClear();
+    const correction = { youSaid: { romanized: 'tum' }, say: { devanagari: 'आप', romanized: 'aap' } };
+    // No further transcript change follows: the host must save the correction itself.
+    await act(async () => { addLiveCorrection(correction); });
+    expect(mockReplaceLiveChatSnapshot).toHaveBeenCalledTimes(1);
+    expect(mockReplaceLiveChatSnapshot).toHaveBeenCalledWith(['you-1', 'asha-1'], [
+      { id: 'you-1', role: 'you', text: 'tum kaise ho', corrections: [correction] },
+      { id: 'asha-1', role: 'asha', text: 'Say aap.', language: 'en' },
+    ]);
+    resetLiveCorrections();
+  });
+
+  it('does not replay the previous call\u2019s rows when a correction arrives before the new call has a transcript', async () => {
+    resetLiveCorrections();
+    await renderSession();
+    mockTranscriptSnapshot?.([{ id: 'old-you', speaker: 'you', text: 'tum kaise ho' }]);
+    mockReplaceLiveChatSnapshot.mockClear();
+    // A new call starts: its setup clears the corrections of the call before.
+    resetLiveCorrections();
+    await act(async () => { addLiveCorrection({ youSaid: { romanized: 'tum' }, say: { devanagari: 'आप', romanized: 'aap' } }); });
+    expect(mockReplaceLiveChatSnapshot).not.toHaveBeenCalled();
+    resetLiveCorrections();
   });
 
   it('runs the conversation screen reset before the shared voice session connects', async () => {
