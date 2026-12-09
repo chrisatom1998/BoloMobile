@@ -10,7 +10,7 @@ import { romanizeDevanagari } from '@/lib/devanagari-romanization';
 import { alignedHindiWordLabels, displayHindiTranscript } from '@/lib/learner-phrase-display';
 import { getContextualWordDefinition } from '@/services/bolo-api';
 import type { ScriptPreference } from '@/state/app-state-types';
-import { hindiType, makeStyles, radius, spacing, type, buttons } from '@/theme';
+import { hindiType, makeStyles, radius, spacing, type, buttons, lift } from '@/theme';
 
 type DefinitionState = {
   explanation?: string;
@@ -223,7 +223,7 @@ const useStyles = makeStyles((c) => ({
   closeButton: { ...buttons.quiet, minWidth: 52 },
   closeText: buttons.quietText,
   content: { gap: spacing.lg, padding: spacing.lg, paddingBottom: spacing.xxl },
-  sourceCard: { gap: spacing.xs, borderRadius: radius.lg, borderCurve: 'continuous', borderColor: c.line, borderWidth: 1, backgroundColor: c.paperRaised, padding: spacing.lg },
+  sourceCard: { gap: spacing.xs, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), padding: spacing.lg },
   excerptEditor: { gap: spacing.sm },
   excerptInput: { ...type.body, minHeight: 120, maxHeight: 240, borderWidth: 1, borderColor: c.inputBorder, borderRadius: radius.md, color: c.ink, padding: spacing.sm },
   sourceLabel: { ...type.eyebrow, color: c.brandText },

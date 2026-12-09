@@ -5,7 +5,7 @@ import { Alert, Dimensions, Platform, ScrollView, StyleSheet } from 'react-nativ
 import { lessonHindiLabel } from '../src/lib/lesson-display';
 import type { SceneAttempt, ScriptPreference } from '../src/state/app-state-types';
 import { romanizeDevanagari } from '../src/lib/devanagari-romanization';
-import { lightColors } from '../src/theme';
+import { lift, lightColors } from '../src/theme';
 
 let mockSceneId = 'chai';
 const mockRouterReplace = jest.fn();
@@ -714,7 +714,7 @@ describe('SceneScreen primary journey', () => {
     }
   });
 
-  it('presents Asha’s prompt in a clean editorial card and answers as outlined white cards with distinct correct and wrong states', async () => {
+  it('presents Asha’s prompt in a flat lifted card and answers as outlined white cards with distinct correct and wrong states', async () => {
     const beat = getScene('chai')!.beats[0]!;
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
@@ -722,10 +722,10 @@ describe('SceneScreen primary journey', () => {
     try {
       const view = await render(<SceneScreen />);
       expect(StyleSheet.flatten(view.getByTestId('scene-asha-row').props.style)).toMatchObject({ alignItems: 'center', flexDirection: 'row' });
-      expect(StyleSheet.flatten(view.getByTestId('scene-asha-card').props.style)).toMatchObject({
-        backgroundColor: lightColors.paperRaised,
-        borderColor: lightColors.line,
-      });
+      // A flat white card lifted by a soft shadow, with no outline.
+      const ashaCard = StyleSheet.flatten(view.getByTestId('scene-asha-card').props.style);
+      expect(ashaCard).toMatchObject({ backgroundColor: lightColors.paperRaised, boxShadow: lift(lightColors).boxShadow });
+      expect(ashaCard.borderWidth).toBeUndefined();
     } finally {
       await act(async () => Dimensions.set({ screen, window }));
     }

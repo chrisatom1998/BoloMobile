@@ -22,7 +22,7 @@ import { DEFAULT_MOTION_PREFERENCE } from '@/lib/storage';
 import { buildTodayPlan, completedLessonIds, isFirstRun, type TodayStep } from '@/lib/today-plan';
 import { useAppState } from '@/state/app-state';
 import { useAshaVoiceSession } from '@/state/asha-voice-session';
-import { createButtonStyles, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type NamedStyles, type, useSharedStyles, useTheme } from '@/theme';
+import { brandLift, createButtonStyles, hindiType, layout, lift, makeStyles, maxContentWidth, radius, spacing, type NamedStyles, type, useSharedStyles, useTheme } from '@/theme';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
 const ashaPortrait = require('../../../assets/images/asha-portrait.png');
@@ -355,24 +355,23 @@ export default function HomeScreen() {
 
 const useStyles = makeStyles((c) => {
   const button = createButtonStyles(c);
-  // Flat white surfaces lifted by one soft shadow, in place of outlined cards.
-  const lift = { boxShadow: `0 2px 10px ${c.shadow}` } as const;
+  const raised = lift(c);
   return {
   list: { width: '100%', alignItems: 'stretch', paddingHorizontal: spacing.gutter, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
   headerContent: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', minWidth: 0, alignItems: 'stretch', gap: spacing.lg, marginBottom: spacing.lg },
   // Wraps, so chips that no longer fit on one row at large text drop below instead of overlapping.
   topbar: { width: '100%', minHeight: layout.touchTarget, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   topbarActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  chip: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingHorizontal: spacing.md, ...lift },
+  chip: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingHorizontal: spacing.md, ...raised },
   chipText: { ...type.label, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
-  settingsButton: { width: layout.touchTarget, height: layout.touchTarget, minWidth: layout.touchTarget, minHeight: layout.touchTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift },
+  settingsButton: { width: layout.touchTarget, height: layout.touchTarget, minWidth: layout.touchTarget, minHeight: layout.touchTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...raised },
   unitHeader: { width: '100%', gap: spacing.sm },
   unitKicker: { ...type.eyebrow, color: c.muted },
   unitTitle: { ...type.display },
   unitTrack: { height: 6, borderRadius: radius.pill, backgroundColor: c.track, overflow: 'hidden' },
   unitFill: { height: '100%', borderRadius: radius.pill, backgroundColor: c.brand },
   unitMeta: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
-  ashaRow: { width: '100%', minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingVertical: spacing.sm, paddingLeft: spacing.sm, paddingRight: spacing.md, ...lift },
+  ashaRow: { width: '100%', minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingVertical: spacing.sm, paddingLeft: spacing.sm, paddingRight: spacing.md, ...raised },
   ashaPortraitRing: { borderRadius: radius.pill, borderColor: c.gold, borderWidth: 2, padding: 2 },
   ashaPortraitRingLive: { borderColor: c.brand },
   ashaPortrait: { width: layout.ashaInvitePortraitSize, height: layout.ashaInvitePortraitSize, borderRadius: radius.pill, backgroundColor: c.brandSoft },
@@ -381,7 +380,7 @@ const useStyles = makeStyles((c) => {
   ashaCaption: { ...type.caption, color: c.muted },
   ashaMic: { width: layout.touchTarget, height: layout.touchTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brand },
   path: { width: '100%', gap: spacing.md },
-  node: { alignSelf: 'flex-start', maxWidth: '82%', minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingVertical: spacing.sm, paddingLeft: spacing.md, paddingRight: spacing.lg, ...lift },
+  node: { alignSelf: 'flex-start', maxWidth: '82%', minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingVertical: spacing.sm, paddingLeft: spacing.md, paddingRight: spacing.lg, ...raised },
   // Later lessons sit back: no lift, on the page colour.
   nodeLater: { backgroundColor: c.paper, boxShadow: undefined },
   nodeDot: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.track },
@@ -389,7 +388,7 @@ const useStyles = makeStyles((c) => {
   nodeNumber: { ...type.caption, fontWeight: '600', color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
   nodeTitle: { ...type.label, minWidth: 0, flexShrink: 1, color: c.ink },
   nodeTitleLater: { color: c.muted },
-  currentCard: { width: '100%', gap: spacing.lg, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter, boxShadow: `0 10px 24px ${c.brandShadow}` },
+  currentCard: { width: '100%', gap: spacing.lg, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter, ...brandLift(c) },
   currentCopy: { gap: spacing.xs },
   currentKicker: { ...type.eyebrow, color: c.onBrandText },
   currentTitle: { ...type.title, color: c.white },

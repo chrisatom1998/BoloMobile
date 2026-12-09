@@ -1,6 +1,6 @@
 import { StyleSheet } from 'react-native';
 
-import { hindiType, layout, maxContentWidth, radius, spacing, type, useTheme } from '@/theme';
+import { hindiType, layout, lift, maxContentWidth, radius, spacing, type, useTheme } from '@/theme';
 
 export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   screen: { flex: 1, backgroundColor: c.background },
@@ -49,8 +49,7 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
     borderRadius: radius.pill,
     borderCurve: 'continuous',
     backgroundColor: c.paperRaised,
-    borderColor: c.line,
-    borderWidth: 1,
+    ...lift(c),
   },
   voiceHeroLarge: { overflow: 'visible' },
   topbar: { minHeight: 48, width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
@@ -80,8 +79,7 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
     borderRadius: radius.pill,
     borderCurve: 'continuous',
     backgroundColor: c.paperRaised,
-    borderColor: c.line,
-    borderWidth: 1,
+    ...lift(c),
   },
   modeToggleTab: {
     minHeight: layout.touchTarget,
@@ -202,7 +200,7 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   },
   voiceDockOrbActive: { backgroundColor: c.orbRecording },
   voiceDockHint: { ...type.caption, color: c.muted, textAlign: 'center' },
-  studioPhrase: { alignSelf: 'center', gap: spacing.sm, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, padding: spacing.lg },
+  studioPhrase: { alignSelf: 'center', gap: spacing.sm, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), padding: spacing.lg },
   studioPhraseHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   studioPhraseCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
   studioPhraseEyebrow: { ...type.eyebrow, color: c.brandText },

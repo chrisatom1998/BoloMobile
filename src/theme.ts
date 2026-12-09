@@ -254,6 +254,19 @@ export function makeStyles<T extends NamedStyles>(factory: (colors: ThemeColors)
   };
 }
 
+/**
+ * The soft lift under a flat white surface (card, list row, chip). Surfaces carry this
+ * instead of an outline; spread it into a style whose background is `paperRaised`.
+ */
+export function lift(c: ThemeColors) {
+  return { boxShadow: `0 2px 10px ${c.shadow}` } as const;
+}
+
+/** The deeper lift under the one rust card on a screen. */
+export function brandLift(c: ThemeColors) {
+  return { boxShadow: `0 10px 24px ${c.brandShadow}` } as const;
+}
+
 export function createSharedStyles(c: ThemeColors) {
   return {
     screen: {

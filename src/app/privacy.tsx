@@ -6,7 +6,7 @@ import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { showAppAlert } from '@/lib/app-alert';
 import { openPublicPage, type PublicPage } from '@/lib/public-pages';
 import { AI_CONSENT_VERSION } from '@/lib/storage';
-import { makeStyles, radius, spacing, useSharedStyles, useTheme, type } from '@/theme';
+import { makeStyles, radius, spacing, useSharedStyles, useTheme, type, lift } from '@/theme';
 
 export default function PrivacyScreen() {
   const styles = useStyles();
@@ -82,6 +82,6 @@ const useStyles = makeStyles((c) => ({
   title: { ...type.label, color: c.ink, fontWeight: '700' },
   body: { ...type.body, color: c.muted },
   links: { gap: spacing.sm, paddingTop: spacing.sm },
-  link: { minHeight: 48, borderRadius: radius.md, borderCurve: 'continuous', borderWidth: 1, borderColor: c.line, backgroundColor: c.paper, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  link: { minHeight: 48, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   linkText: { ...type.label, flex: 1, color: c.brandText, fontWeight: '700' },
 }));

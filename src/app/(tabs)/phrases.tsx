@@ -20,7 +20,7 @@ import { hasOfflineSpeech, stopSpeaking } from '@/lib/speech';
 import { defaultLearnerProfile } from '@/lib/storage';
 import { useAppState } from '@/state/app-state';
 import type { SavedPhrase } from '@/state/app-state-types';
-import { displayFont, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
+import { displayFont, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, useSharedStyles, useTheme, type, buttons, lift } from '@/theme';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
 type Filter = 'All' | SceneCategory;
@@ -277,7 +277,7 @@ const useStyles = makeStyles((c) => ({
   header: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', alignItems: 'center', gap: spacing.lg, marginBottom: spacing.lg },
   headerHero: { width: '100%', alignItems: 'stretch', justifyContent: 'center', gap: spacing.xs, paddingTop: spacing.sm },
   headerHeroLarge: { alignItems: 'stretch' },
-  pronunciationLink: { width: '100%', minHeight: layout.nextRowMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: c.line, backgroundColor: c.paper, paddingVertical: spacing.md, paddingHorizontal: spacing.lg },
+  pronunciationLink: { width: '100%', minHeight: layout.nextRowMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), paddingVertical: spacing.md, paddingHorizontal: spacing.lg },
   pronunciationCopy: { flex: 1, gap: spacing.xs },
   pronunciationTitle: { ...type.label, color: c.ink },
   pronunciationBody: { ...type.caption, color: c.muted },
@@ -300,7 +300,7 @@ const useStyles = makeStyles((c) => ({
   searchRow: { width: '100%', minHeight: 48 },
   search: { ...type.body, minWidth: 0, flex: 1, minHeight: 48, borderRadius: radius.md, borderCurve: 'continuous', borderWidth: 1, borderColor: c.inputBorder, backgroundColor: c.paperRaised, color: c.ink, paddingVertical: spacing.sm },
   error: { ...type.caption, color: c.danger },
-  card: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', alignItems: 'stretch', backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', gap: spacing.md, paddingVertical: spacing.lg, paddingLeft: spacing.lg, paddingRight: spacing.lg },
+  card: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', alignItems: 'stretch', backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', gap: spacing.md, paddingVertical: spacing.lg, paddingLeft: spacing.lg, paddingRight: spacing.lg, ...lift(c) },
   cardLarge: { gap: spacing.md },
   cardMain: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   cardMainLarge: { flexDirection: 'column', alignItems: 'stretch' },
@@ -325,8 +325,8 @@ const useStyles = makeStyles((c) => ({
   speedButtonText: { ...buttons.secondaryText, ...type.caption, fontWeight: '600' },
   chipRow: { width: '100%', flexGrow: 0 },
   chips: { gap: spacing.sm, paddingRight: spacing.lg },
-  chip: { minHeight: layout.touchTarget, justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', borderWidth: 1, borderColor: c.lineStrong, backgroundColor: c.paper, paddingHorizontal: spacing.md },
-  chipSelected: { backgroundColor: c.ink, borderColor: c.ink },
+  chip: { minHeight: layout.touchTarget, justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingHorizontal: spacing.lg, ...lift(c) },
+  chipSelected: { backgroundColor: c.ink },
   chipText: { ...type.label, color: c.ink },
   chipTextSelected: { color: c.white },
   disabled: { opacity: 0.4 },

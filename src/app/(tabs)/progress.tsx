@@ -1,5 +1,5 @@
 import { useRouter, type Href } from 'expo-router';
-import { Share2 } from 'lucide-react-native';
+import { BookOpen, Bookmark, Flame, Share2, Target, type LucideIcon } from 'lucide-react-native';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Share, ScrollView, Text, View } from 'react-native';
@@ -15,7 +15,7 @@ import { showAppAlert } from '@/lib/app-alert';
 import { completedLessonCount, learningAccuracy, milestoneProgress, weeklyPractice } from '@/lib/learning';
 import { dateKey } from '@/lib/storage';
 import { useAppStateValue } from '@/state/app-state';
-import { createButtonStyles, displayFont, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type, useSharedStyles, useTheme, type NamedStyles, type ThemeColors } from '@/theme';
+import { createButtonStyles, displayFont, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type, useSharedStyles, useTheme, type NamedStyles, type ThemeColors, lift } from '@/theme';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
 function isShareAbortError(error: unknown) {
@@ -89,6 +89,8 @@ export default function ProgressScreen() {
     ? `${minutesThisWeek} minute${minutesThisWeek === 1 ? '' : 's'} across ${activeDaysThisWeek} day${activeDaysThisWeek === 1 ? '' : 's'} this week.`
     : 'Your first practice minutes will show here.';
 
+  // One strip of four figures, each under its own icon, the way a profile summary reads.
+  const statIcons: Record<string, LucideIcon> = { accuracy: Target, phrases: Bookmark, scenes: BookOpen, streak: Flame };
   const stats = [
     { accessibilityLabel: `${streak} day practice streak`, key: 'streak', label: 'day streak', value: String(streak) },
     { accessibilityLabel: `${phrases.length} phrase${phrases.length === 1 ? '' : 's'} saved`, key: 'phrases', label: phrases.length === 1 ? 'phrase' : 'phrases', value: String(phrases.length) },
@@ -235,6 +237,14 @@ export default function ProgressScreen() {
               style={[styles.stat, largeTextLayout && styles.statLarge]}
               testID={`progress-stat-${stat.key}`}
             >
+              {largeTextLayout ? null : (() => {
+                const Icon = statIcons[stat.key] ?? Target;
+                return (
+                  <View style={[styles.statIcon, stat.key === 'streak' && styles.statIconStreak]}>
+                    <Icon color={stat.key === 'streak' ? colors.goldIcon : colors.brand} size={18} strokeWidth={2.2} />
+                  </View>
+                );
+              })()}
               <Text style={styles.statValue}>{stat.value}</Text>
               <Text style={styles.statLabel}>{stat.label}</Text>
             </View>
@@ -305,9 +315,9 @@ export const createProgressStyles = (c: ThemeColors) => {
   pageTitle: { ...type.display },
   pageSubtitle: { ...type.body, maxWidth: 300, color: c.muted, fontFamily: displayFont, textAlign: 'left' },
   pageSubtitleLarge: { maxWidth: '100%' },
-  shareButton: { width: 44, height: 44, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  shareButton: { width: 44, height: 44, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), alignItems: 'center', justifyContent: 'center' },
   shareFeedback: { ...type.caption, color: c.forestText, width: '100%', textAlign: 'left' },
-  weekCard: { width: '100%', overflow: 'hidden', borderRadius: radius.xxl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter, gap: spacing.lg },
+  weekCard: { width: '100%', overflow: 'hidden', borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter, gap: spacing.lg },
   // Tucked into the top-right corner, small and faint, so it never sits behind the bars.
   weekWatermark: { ...hindiType(64), position: 'absolute', top: -14, right: -6, color: c.onBrandWatermark },
   weekHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md },
@@ -330,13 +340,15 @@ export const createProgressStyles = (c: ThemeColors) => {
   day: { ...type.caption, color: c.brandSoft, fontWeight: '600' },
   dayToday: { color: c.white },
   weekSummary: { ...type.caption, color: c.onBrandText },
-  stats: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  statsLarge: { flexDirection: 'column', flexWrap: 'nowrap' },
-  stat: { minWidth: 0, flexBasis: '47%', flexGrow: 1, gap: spacing.xs, backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg },
-  statLarge: { flexBasis: 'auto', flexGrow: 0, flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
-  statValue: { ...type.title, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
-  statLabel: { ...type.caption, color: c.muted },
-  hero: { width: '100%', alignItems: 'flex-start', borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, padding: spacing.lg, gap: spacing.sm },
+  stats: { width: '100%', flexDirection: 'row', backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', paddingVertical: spacing.lg, paddingHorizontal: spacing.sm, ...lift(c) },
+  statsLarge: { flexDirection: 'column', gap: spacing.sm, paddingHorizontal: spacing.lg },
+  stat: { minWidth: 0, flex: 1, alignItems: 'center', gap: spacing.xs },
+  statLarge: { flex: 0, flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
+  statIcon: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brandSoft, marginBottom: spacing.xs },
+  statIconStreak: { backgroundColor: c.goldSoft },
+  statValue: { ...type.headline, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
+  statLabel: { ...type.caption, color: c.muted, textAlign: 'center' },
+  hero: { width: '100%', alignItems: 'flex-start', borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, padding: spacing.lg, gap: spacing.sm, ...lift(c) },
   heroEyebrow: { ...type.eyebrow, color: c.brandText },
   heroTitle: { ...type.headline, color: c.ink, textAlign: 'left' },
   heroBody: { ...type.caption, color: c.muted, textAlign: 'left', fontVariant: ['lining-nums', 'tabular-nums'] },
@@ -345,7 +357,7 @@ export const createProgressStyles = (c: ThemeColors) => {
   heroFootnoteForestText: { color: c.forestText, fontWeight: '600' },
   heroAction: { ...button.primary, alignSelf: 'stretch', marginTop: spacing.xs },
   heroActionText: button.primaryText,
-  card: { width: '100%', backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.md },
+  card: { width: '100%', backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.md, ...lift(c) },
   cardTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   title: { ...type.headline, color: c.ink },
   seeAll: button.quiet,

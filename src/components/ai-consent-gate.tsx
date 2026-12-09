@@ -9,7 +9,7 @@ import { openPublicPage } from '@/lib/public-pages';
 import { observe, observeOncePerSession } from '@/lib/observability';
 import { AI_CONSENT_VERSION } from '@/lib/storage';
 import { useAppState } from '@/state/app-state';
-import { makeStyles, radius, spacing, useTheme, type, buttons } from '@/theme';
+import { makeStyles, radius, spacing, useTheme, type, buttons, lift } from '@/theme';
 
 type AiConsentPresentation = 'card' | 'sheet';
 
@@ -176,7 +176,7 @@ function ConsentNoticeSheet({ children, onClose, reducedMotion }: { children: Re
 }
 
 const useStyles = makeStyles((c) => ({
-  card: { backgroundColor: c.paper, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.xl, gap: spacing.md },
+  card: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.xl, gap: spacing.md },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   title: { ...type.headline, minWidth: 0, flex: 1, color: c.ink },
   summary: { gap: spacing.sm },
@@ -195,7 +195,7 @@ const useStyles = makeStyles((c) => ({
   buttonText: buttons.primaryText,
   version: { ...type.caption, color: c.mutedSoft },
   disabled: { opacity: 0.5 },
-  compactCard: { backgroundColor: c.paper, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.md, gap: spacing.sm },
+  compactCard: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.md, gap: spacing.sm },
   compactBody: { ...type.caption, color: c.muted },
   compactButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   compactButtonText: { ...type.label, color: c.brandText, fontWeight: '700' },

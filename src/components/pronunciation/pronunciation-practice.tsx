@@ -10,7 +10,7 @@ import { usePronunciationClip } from '@/hooks/use-pronunciation-clip';
 import { relativeDay, type PhraseProgress } from '@/lib/pronunciation-progress';
 import { attemptTips, countStatuses, phraseWords, statusForSimilarity, type WordStatus } from '@/lib/pronunciation-score';
 import { RECOGNITION_ERROR_COPY } from '@/lib/speech-recognizer';
-import { buttons, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type, useTheme } from '@/theme';
+import { buttons, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type, useTheme, lift } from '@/theme';
 
 const STATUS_MARK: Record<WordStatus, string> = { good: '✓', close: '~', missed: '✗' };
 const STATUS_WORD: Record<WordStatus, string> = { good: 'good', close: 'close', missed: 'missed' };
@@ -294,8 +294,8 @@ const useStyles = makeStyles((c) => {
   return {
     content: { paddingHorizontal: spacing.gutter, paddingTop: spacing.md, paddingBottom: spacing.xxl },
     inner: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', gap: spacing.lg },
-    phraseCard: { backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.md },
-    card: { backgroundColor: c.paper, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.md },
+    phraseCard: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.md },
+    card: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.md },
     eyebrow: { ...type.eyebrow, color: c.brandText },
     wordRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.md, rowGap: spacing.sm },
     wordCell: { alignItems: 'flex-start', gap: spacing.xs },

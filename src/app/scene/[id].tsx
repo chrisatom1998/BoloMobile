@@ -36,7 +36,7 @@ import { shuffleChoices } from '@/lib/shuffle-choices';
 import { trimTerminalPunctuation } from '@/lib/text';
 import { DEFAULT_MOTION_PREFERENCE, defaultReminderSettings, SAVED_PHRASES_FULL_MESSAGE, SAVED_PHRASES_FULL_TITLE } from '@/lib/storage';
 import { useAppState } from '@/state/app-state';
-import { hindiType, makeStyles, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
+import { buttons, hindiType, lift, makeStyles, radius, spacing, type, useSharedStyles, useTheme } from '@/theme';
 
 export { RouteErrorBoundary as ErrorBoundary } from '@/components/app-error-boundary';
 
@@ -1213,7 +1213,7 @@ const useStyles = makeStyles((c) => ({
   center: { flex: 1, backgroundColor: c.background, alignItems: 'center', justifyContent: 'center', gap: spacing.xl, padding: spacing.xl },
   progressHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   progressHeaderLarge: { alignItems: 'flex-start', flexDirection: 'column', gap: spacing.sm },
-  closeButton: { width: 44, height: 44, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' },
+  closeButton: { width: 44, height: 44, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), alignItems: 'center', justifyContent: 'center' },
   beatSegments: { minWidth: 0, flex: 1, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   beatSegment: { minWidth: 0, flex: 1, height: 6, borderRadius: radius.pill, backgroundColor: c.line },
   beatSegmentFilled: { backgroundColor: c.brand },
@@ -1227,8 +1227,7 @@ const useStyles = makeStyles((c) => ({
   // Option A — Calm Editorial Card: raised white paper card with quiet lesson subtitle and single audio cluster.
   ashaCard: {
     backgroundColor: c.paperRaised,
-    borderColor: c.line,
-    borderWidth: 1,
+    ...lift(c),
     borderRadius: radius.xl,
     borderCurve: 'continuous',
     padding: spacing.lg,
@@ -1260,9 +1259,8 @@ const useStyles = makeStyles((c) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: c.paper,
-    borderColor: c.line,
-    borderWidth: 1,
+    backgroundColor: c.paperRaised,
+    ...lift(c),
     borderRadius: radius.lg,
     borderCurve: 'continuous',
     paddingLeft: spacing.md,
@@ -1343,7 +1341,7 @@ const useStyles = makeStyles((c) => ({
   nextText: buttons.primaryText,
   phraseAudio: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
   learned: { gap: spacing.sm },
-  learnedRow: { backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.sm },
+  learnedRow: { backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.sm, ...lift(c) },
   learnedCopy: { gap: spacing.xs },
   learnedHindi: { ...hindiType(20), color: c.ink },
   learnedLatin: { ...type.caption, color: c.brandText },
@@ -1373,7 +1371,7 @@ const useStyles = makeStyles((c) => ({
   finishTitle: { ...type.title, color: c.ink, textAlign: 'center' },
   notFoundBody: { ...type.body, color: c.muted, textAlign: 'center', maxWidth: 320 },
   finishStats: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  finishStat: { minWidth: 96, flexGrow: 1, flexBasis: 96, backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.md, alignItems: 'center', gap: spacing.xs },
+  finishStat: { minWidth: 96, flexGrow: 1, flexBasis: 96, backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.md, alignItems: 'center', gap: spacing.xs, ...lift(c) },
   finishValue: { ...type.title, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
   finishLabel: { ...type.caption, color: c.muted, textAlign: 'center' },
   secondaryButton: { minHeight: 52, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderWidth: 1, borderColor: c.lineStrong, flexDirection: 'row', gap: spacing.sm, alignItems: 'center', justifyContent: 'center' },
