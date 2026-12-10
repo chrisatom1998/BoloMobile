@@ -25,11 +25,21 @@ import { brandLift, createButtonStyles, hindiType, layout, lift, makeStyles, max
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
 /** Three crops of Asha's portrait, so the pills down the path do not all show the same picture. */
-const ashaAvatars = [
-  require('../../../assets/images/asha-face.jpg'),
-  require('../../../assets/images/asha-bust.jpg'),
-  require('../../../assets/images/asha-scene.jpg'),
+/** One pose per lesson in a plan, in lesson order: she waves on the first pill and folds her hands on the last. */
+const ashaPoses = [
+  require('../../../assets/images/asha-pose-01-greetings.jpg'),
+  require('../../../assets/images/asha-pose-02-introductions.jpg'),
+  require('../../../assets/images/asha-pose-03-food-and-drink.jpg'),
+  require('../../../assets/images/asha-pose-04-market-bargaining.jpg'),
+  require('../../../assets/images/asha-pose-05-directions.jpg'),
+  require('../../../assets/images/asha-pose-06-travel.jpg'),
+  require('../../../assets/images/asha-pose-07-family.jpg'),
+  require('../../../assets/images/asha-pose-08-everyday-conversation.jpg'),
+  require('../../../assets/images/asha-pose-09-celebrations.jpg'),
+  require('../../../assets/images/asha-pose-10-goodbyes-and-thanks.jpg'),
 ] as const;
+/** The floating button keeps the face from the portrait on the Asha screen it opens. */
+const ashaFace = require('../../../assets/images/asha-face.jpg');
 /** Asha's floating button in Today's bottom corner. */
 const ashaBubbleSize = 68;
 /** Left insets that stagger the lesson pills into a winding path. */
@@ -229,7 +239,7 @@ export default function HomeScreen() {
         cachePolicy="memory-disk"
         contentFit="cover"
         importantForAccessibility="no"
-        source={ashaAvatars[index % ashaAvatars.length]}
+        source={ashaPoses[index % ashaPoses.length]}
         style={styles.avatar}
         transition={0}
       />
@@ -391,7 +401,7 @@ export default function HomeScreen() {
             cachePolicy="memory-disk"
             contentFit="cover"
             importantForAccessibility="no"
-            source={ashaAvatars[0]}
+            source={ashaFace}
             style={styles.ashaBubbleImage}
             testID="today-asha-portrait"
             transition={0}
