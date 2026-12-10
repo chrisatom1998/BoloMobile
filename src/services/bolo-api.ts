@@ -107,6 +107,8 @@ export type LiveCallInput = {
   context?: LiveCallContext;
   /** Declares that this client executes Bolo function tools on the data channel. */
   clientTools?: boolean;
+  /** Declares that this client displays `show_learner_correction` results. Defaults to true when `clientTools` is true. */
+  inlineCorrections?: boolean;
 };
 
 export type LiveCallResponse = { answerSdp: string; sessionId: string };
@@ -495,7 +497,8 @@ export async function createLiveCall(input: LiveCallInput, signal?: AbortSignal)
     || (input.history !== undefined && (!Array.isArray(input.history)
       || input.history.some((row) => !isRecord(row) || !['you', 'asha'].includes(row.role) || typeof row.text !== 'string')))
     || (input.mode !== undefined && input.mode !== LIVE_TRANSLATE_MODE && !(LIVE_MODES as readonly string[]).includes(input.mode))
-    || (input.clientTools !== undefined && typeof input.clientTools !== 'boolean')) {
+    || (input.clientTools !== undefined && typeof input.clientTools !== 'boolean')
+    || (input.inlineCorrections !== undefined && typeof input.inlineCorrections !== 'boolean')) {
     return Promise.reject(new BoloApiError('Bolo could not start this live voice session.', { kind: 'invalid_payload' }));
   }
   const context = sanitizeLiveCallContext(input.context);
@@ -506,7 +509,10 @@ export async function createLiveCall(input: LiveCallInput, signal?: AbortSignal)
     history: input.history?.filter((row) => row.text.trim()).slice(-10).map(({ role, text }) => ({ role, text: text.trim().slice(0, 600) })),
     ...(input.mode ? { mode: input.mode } : {}),
     ...(context ? { context } : {}),
-    ...(input.clientTools === true ? { clientTools: true } : {}),
+    // A build that runs tools also runs `show_learner_correction` unless the caller opts out. Servers without it ignore the field.
+    ...(input.clientTools === true
+      ? { clientTools: true, ...(input.inlineCorrections === false ? {} : { inlineCorrections: true }) }
+      : {}),
   }, isLiveCallResponse, signal, getBoloLiveApiUrl());
 }
 
@@ -540,6 +546,41 @@ export function reportGeneratedMessage(input: { clientId: string; message: strin
     message: input.message.trim().slice(0, 1200),
     reason: input.reason.trim().slice(0, 200),
   }, isReportResponse, signal);
+}
+
+/** The flat correction fields `/api/line-correction` returns, the same ones Asha's `show_learner_correction` tool sends. */
+export type LineCorrectionFields = {
+  youSaid: string;
+  sayDevanagari: string;
+  sayRomanized: string;
+  sayEnglish?: string;
+  note?: string;
+};
+
+function isLineCorrectionResponse(value: unknown): value is { correction: LineCorrectionFields | null } {
+  if (!isRecord(value)) return false;
+  const correction = value.correction;
+  if (correction === null) return true;
+  return isRecord(correction)
+    && typeof correction.youSaid === 'string' && typeof correction.sayDevanagari === 'string' && typeof correction.sayRomanized === 'string'
+    && (correction.sayEnglish === undefined || typeof correction.sayEnglish === 'string')
+    && (correction.note === undefined || typeof correction.note === 'string');
+}
+
+export const MAX_LINE_CORRECTION_LINE_CHARACTERS = 400;
+export const MAX_LINE_CORRECTION_REPLY_CHARACTERS = 1_200;
+
+/**
+ * Asks the live server whether Asha corrected the learner in one spoken turn:
+ * what the learner said, then what Asha replied. The server reports only a
+ * correction Asha gave; `correction` is null when she gave none.
+ */
+export function requestLineCorrection(input: { clientId: string; line: string; reply: string }, signal?: AbortSignal) {
+  return post('/api/line-correction', {
+    clientId: input.clientId,
+    line: input.line.slice(0, MAX_LINE_CORRECTION_LINE_CHARACTERS),
+    reply: input.reply.slice(0, MAX_LINE_CORRECTION_REPLY_CHARACTERS),
+  }, isLineCorrectionResponse, signal, getBoloLiveApiUrl());
 }
 
 export function deleteMobileData(clientId: string, signal?: AbortSignal) {

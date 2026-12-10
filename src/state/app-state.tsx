@@ -6,9 +6,12 @@ import { showAppAlert } from '@/lib/app-alert';
 import { clearAiVoicePlaybackCache } from '@/lib/ai-voice-player';
 import { deleteAllAshaChats } from '@/lib/asha-chat-archive-store';
 import { deleteAllAshaSessions, endLiveCallForDataDeletion, startAshaSessionRetention } from '@/lib/asha-session-log-store';
+import { resetLiveCorrections } from '@/lib/live-corrections';
+import { cancelFinishedLiveLineChecks, stopLiveLineChecks } from '@/lib/live-line-checks';
 import { deletePronunciationProgress } from '@/lib/pronunciation-progress-store';
 import { isSensitiveEnvelope, revealSensitiveValue, sealSensitiveValue } from '@/lib/sensitive-storage';
 import { duePhraseList, dueSavedPhrases, reviewIntervals } from '@/lib/learning';
+import { clearSavedLiveDiagnostics } from '@/lib/live-diagnostics';
 import { clearObservability, observe } from '@/lib/observability';
 import { cancelPracticeReminder } from '@/lib/practice-reminder';
 import { restorableProgressKeys, type RestorableProgress } from '@/lib/progress-backup';
@@ -511,6 +514,10 @@ export function AppStateProvider({ children }: PropsWithChildren) {
 
   const appendChatMessages = useCallback((messages: ChatMessage[]) => {
     if (messages.length === 0) return Promise.resolve(false);
+    // Typing or reopening messages after a voice call ends any pending post-disconnect
+    // correction replay so replacing prior voice rows cannot reorder them past new chat.
+    // During a call this does nothing: the call keeps the corrections it already has.
+    cancelFinishedLiveLineChecks();
     let added = false;
     return commit((current) => {
       const chatHistory = appendChatHistory(current.chatHistory, messages);
@@ -524,6 +531,13 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     const current = stateRef.current;
     const chatHistory = replaceChatHistorySnapshot(current.chatHistory, previousIds, messages);
     if (chatHistory === current.chatHistory) return;
+    const countVoiceCorrections = (list: ChatMessage[]) => list.reduce(
+      (total, message) => total + (message.role === 'you' ? (message.corrections?.length ?? 0) : 0),
+      0,
+    );
+    if (countVoiceCorrections(chatHistory) > countVoiceCorrections(current.chatHistory)) {
+      observe('live_snapshot_with_corrections');
+    }
     replaceState({ ...current, chatHistory });
     // A slow device can receive many deltas during one storage write. Queue at
     // most one follow-up snapshot, reading the newest state when it begins.
@@ -539,6 +553,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, [enqueuePersistence, replaceState]);
 
   const clearChatHistory = useCallback(function clearHistory(): Promise<boolean> {
+    resetLiveCorrections();
     // Screens can remount while a clear is persisting. Share its result so a
     // second optimistic empty snapshot cannot race the first clear's rollback.
     // If a newer turn arrived meanwhile, clear it in a separate transaction
@@ -563,6 +578,12 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     if (clearingAllDataRef.current) return false;
     // Withdrawing consent drops every queued network operation (pending, in-flight,
     // and failed reports) before anything else can await; re-granting never resurrects them.
+    // That includes the per-line correction checks: a call that ends because consent
+    // was withdrawn must not send its last turn for one more check.
+    if (!aiConsent) {
+      stopLiveLineChecks();
+      resetLiveCorrections();
+    }
     const outboxCleared = aiConsent ? null : syncOutbox.clear().then(() => true, () => false);
     let nextConsent: PersistedState['aiConsent'];
     try {
@@ -603,7 +624,11 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     // never stored, then invalidate the session log and outbox generations before
     // any await or identifier rotation. Late rows, tool callbacks, and queued
     // writes from before this point are discarded; stale flush loops stop.
+    // Stop the per-line correction checks first, so the call ending below cannot
+    // send its last turn to the server with the identifier that is being deleted.
+    stopLiveLineChecks();
     endLiveCallForDataDeletion();
+    resetLiveCorrections();
     // Chat history holds the same conversations, so it goes with the session log.
     const sessionDeletion = Promise.all([deleteAllAshaSessions(), deleteAllAshaChats()]).then(() => true, (error: unknown) => {
       console.warn('Bolo could not clear the Asha session log.', error);
@@ -665,6 +690,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     }
     try {
       await clearObservability();
+      await clearSavedLiveDiagnostics();
     } catch (error) {
       console.warn('Bolo could not clear stored diagnostics.', error);
     }

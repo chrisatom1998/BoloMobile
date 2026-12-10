@@ -60,6 +60,7 @@ const requiredPrivacyFacts = [
   'microphone stays on continuously until you mute it',
   'speak while Asha is speaking',
   'does not create a recording file',
+  'after each spoken turn Bolo also sends the caption text',
   'Support requests contain the name, email',
   'up to 100 recent typed and transcribed Asha chat messages',
   'unencrypted storage on this device',

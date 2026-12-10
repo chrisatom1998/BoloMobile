@@ -7,6 +7,8 @@ import type { LiveTranscriptRow, RealtimeTranscriptUpdate, RealtimeVoiceStatus }
 import type { AshaSessionEndReason, AshaSessionEvent } from '@/lib/asha-session-log';
 import { logAshaSessionEvent, logAshaSessionSnapshot, registerLiveCallEnder } from '@/lib/asha-session-log-store';
 import { romanizeDevanagari } from '@/lib/devanagari-romanization';
+import { createLiveSnapshotReplay, resetLiveCorrections, subscribeLiveCorrections, withLiveCorrections } from '@/lib/live-corrections';
+import { finishLiveLineChecks } from '@/lib/live-line-checks';
 import type { LiveMicrophonePhase } from '@/lib/live-microphone';
 import { observe } from '@/lib/observability';
 import { liveVoiceConfigError } from '@/services/bolo-api';
@@ -66,10 +68,15 @@ export function useLiveVoiceSession({
 
   const liveSession = useAshaLiveSession();
   const mountedRef = useRef(true);
+  const floatingAvailableRef = useRef(floatingAsha.available);
+  useEffect(() => {
+    floatingAvailableRef.current = floatingAsha.available;
+  }, [floatingAsha.available]);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (!floatingAvailableRef.current) resetLiveCorrections();
     };
   }, []);
 
@@ -131,22 +138,26 @@ export function useLiveVoiceSession({
     setInterruptedReason(null);
   }, []);
 
+  const [snapshotReplay] = useState(() => createLiveSnapshotReplay<LiveTranscriptRow[]>());
   const clearLiveVoiceState = useCallback(() => {
     snapshotIdsRef.current.current = [];
+    snapshotReplay.clear();
+    resetLiveCorrections();
     setLiveUserTranscript('');
     setLiveAshaTranscript('');
     setLatestCaptionSpeaker(null);
     setInterruptedReason(null);
-  }, []);
+  }, [snapshotReplay]);
 
   const recordLiveSnapshot = useCallback((rows: LiveTranscriptRow[]) => {
     if (!mountedRef.current) return;
-    const messages: ChatMessage[] = rows.filter((row) => row.text.trim()).map((row) => ({
+    // Corrections Asha reported on this call ride along on the learner line they belong to.
+    const messages = withLiveCorrections(rows.filter((row) => row.text.trim()).map((row): ChatMessage => ({
       id: row.id,
       role: row.speaker,
       text: row.text,
       ...(row.speaker === 'asha' ? { language: responseLanguage } : {}),
-    }));
+    })));
     // The whole snapshot is revisable: late timestamped deltas can merge two
     // provisional rows. Remove prior snapshot IDs so no stale row survives.
     const ids = snapshotIdsRef.current;
@@ -159,10 +170,23 @@ export function useLiveVoiceSession({
     if (messages.some((row) => row.role === 'you')) onMarkPracticed();
   }, [onMarkPracticed, replaceLiveChatSnapshot, responseLanguage]);
 
+  // A correction can arrive after the line it belongs to; redraw the transcript when one does.
+  // The floating host does this itself when it owns the call, whether or not this screen is open.
+  useEffect(() => {
+    if (floatingAvailable) return undefined;
+    return subscribeLiveCorrections(() => {
+      const rows = snapshotReplay.current();
+      if (rows) recordLiveSnapshot(rows);
+    });
+  }, [floatingAvailable, recordLiveSnapshot, snapshotReplay]);
+
   const updateRealtimeStatus = useCallback((status: RealtimeVoiceStatus) => {
     const previous = realtimeStatusRef.current;
     realtimeStatusRef.current = status;
     setRealtimeStatus(status);
+    if (status === 'disconnected' && previous !== 'disconnected') {
+      finishLiveLineChecks();
+    }
     if (status === 'recording') setError('');
     if (status === 'connecting' && previous === 'disconnected') {
       setError('');
@@ -194,8 +218,9 @@ export function useLiveVoiceSession({
   // When this screen owns the voice hook (no floating host), it is the one writer of the session log.
   const recordOwnedSnapshot = useCallback((rows: LiveTranscriptRow[]) => {
     logAshaSessionSnapshot(rows);
+    snapshotReplay.remember(rows);
     recordLiveSnapshot(rows);
-  }, [recordLiveSnapshot]);
+  }, [recordLiveSnapshot, snapshotReplay]);
 
   const recordOwnedSessionEvent = useCallback((event: AshaSessionEvent) => {
     logAshaSessionEvent(event, responseLanguage);

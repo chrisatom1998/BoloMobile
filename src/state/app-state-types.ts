@@ -106,4 +106,6 @@ export type ChatMessage = {
   language?: AshaResponseLanguage;
   /** Present only on Asha replies that arrived with a valid structured block. */
   structured?: StructuredReply;
+  /** Present only on a learner's voice line that Asha corrected during a live call. */
+  corrections?: StructuredCorrection[];
 };

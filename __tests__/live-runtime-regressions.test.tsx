@@ -1,5 +1,7 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import * as mockReact from 'react';
+
+import * as liveCorrections from '../src/lib/live-corrections';
 import { Alert, Animated, AppState, Dimensions, FlatList, Keyboard, Linking, Platform, Pressable as MockPressable, StyleSheet, Text as MockText, TextInput, View as MockView, type StyleProp, type TextStyle } from 'react-native';
 
 import LiveScreen, { createLiveStyles, visibleChipRowWidth } from '../src/app/(tabs)/live';
@@ -1476,6 +1478,26 @@ describe('immersive live conversation design', () => {
     await flushMicrotasks();
   });
 
+  it('underlines a word Asha corrected during a live call, in the learner\u2019s own voice line', async () => {
+    const view = await render(<LiveScreen />);
+    await fireEvent.press(view.getByLabelText('Mock realtime recording'));
+    await fireEvent.press(view.getByLabelText('Mock overlapping captions'));
+    // The correction tool reports after the learner's line is already in the transcript.
+    await act(async () => {
+      liveCorrections.addLiveCorrection({ youSaid: { romanized: 'speak' }, say: { devanagari: 'बोलता', romanized: 'bolta', english: 'speak' } });
+    });
+    expect(appState.__appendChatMessagesMock).toHaveBeenLastCalledWith(expect.arrayContaining([
+      expect.objectContaining({ id: 'you-overlap', role: 'you', text: 'I speak Hindi', corrections: [expect.objectContaining({ youSaid: { romanized: 'speak' } })] }),
+    ]));
+    // Still on the call: the chat transcript is usable and the word opens its card.
+    await openChat(view);
+    await fireEvent.press(view.getByTestId('chat-corrected-word-you-overlap-0'));
+    expect(within(view.getByTestId('chat-inline-correction-you-overlap-0')).getByText('bolta')).toBeTruthy();
+    liveCorrections.resetLiveCorrections();
+    await view.unmount();
+    await flushMicrotasks();
+  });
+
   it('keeps the latest speaker when a snapshot still ends on the other person', async () => {
     const view = await render(<LiveScreen />);
 
@@ -2420,6 +2442,41 @@ describe('typed live coaching request control', () => {
     expect(appState.__appendChatMessagesMock).not.toHaveBeenCalled();
   });
 
+  it('underlines a corrected word in the learner line, toggles its card, and replays Asha at both speeds', async () => {
+    boloApi.sendMobileChat.mockResolvedValueOnce({
+      transcript: '',
+      reply: 'Nice try. With a waiter say daaliye.',
+      language: 'en',
+      structured: {
+        version: 1,
+        intro: 'Nice try. With a waiter say daaliye.',
+        corrections: [{ youSaid: { romanized: 'daalo' }, say: { devanagari: 'डालिए', romanized: 'daaliye', english: 'please put' }, note: 'daalo is for friends.' }],
+      },
+    });
+    const view = await renderChat();
+    await fireEvent.changeText(view.getByLabelText('Message Asha'), 'chai mein cheeni kam daalo');
+    await fireEvent.press(view.getByLabelText('Send message'));
+    await flushMicrotasks();
+
+    const learnerId = appState.__appendChatMessagesMock.mock.calls[0][0][0].id as string;
+    const ashaId = appState.__appendChatMessagesMock.mock.calls[0][0][1].id as string;
+    // The correction lives in the learner's line, not as a separate table in Asha's reply.
+    expect(view.queryByTestId(`chat-correction-${ashaId}-0`)).toBeNull();
+    const word = view.getByTestId(`chat-corrected-word-${learnerId}-0`);
+    expect(view.queryByTestId(`chat-inline-correction-${learnerId}-0`)).toBeNull();
+    await fireEvent.press(word);
+    expect(within(view.getByTestId(`chat-inline-correction-${learnerId}-0`)).getByText('daaliye')).toBeTruthy();
+    await fireEvent.press(view.getByTestId(`chat-corrected-word-${learnerId}-0`));
+    expect(view.queryByTestId(`chat-inline-correction-${learnerId}-0`)).toBeNull();
+
+    speech.speakText.mockClear();
+    await fireEvent.press(view.getByTestId(`chat-repeat-${ashaId}`));
+    expect(speech.speakText).toHaveBeenLastCalledWith('Nice try. With a waiter say daaliye.', undefined, 1, undefined, 'playback', true);
+    await fireEvent.press(view.getByTestId(`chat-slower-${ashaId}`));
+    expect(speech.speakText).toHaveBeenLastCalledWith('Nice try. With a waiter say daaliye.', undefined, 0.72, undefined, 'playback', true);
+    await view.unmount();
+  });
+
   it('preserves both messages when only reply playback fails', async () => {
     boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: 'The text reply succeeded.', language: 'en' });
     speech.speakText.mockRejectedValueOnce(new Error('Voice playback failed.'));
@@ -3352,6 +3409,61 @@ describe('live screen platform layout, chat mic guidance, and live call bar', ()
       // Combined chip widths include Hide (58) + 4 chips so trailing chips fit cleanly.
       expect(visibleChipRowWidth([58, 90, 100, 80, 120], 480, layout.chipPeek, spacing.sm)).toBe(480);
     } finally {
+      await view.unmount();
+      await flushMicrotasks();
+    }
+  });
+
+  it('stops active Repeat/Slower playback when reopening another chat via subscribeAshaChatSwitch', async () => {
+    boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: 'Say paani.', language: 'en' });
+    const pendingPlayback = deferred<void>();
+    speech.speakText.mockReturnValueOnce(pendingPlayback.promise);
+    const view = await renderChat();
+    try {
+      await fireEvent.changeText(view.getByLabelText('Message Asha'), 'How do I say water?');
+      await fireEvent.press(view.getByLabelText('Send message'));
+      await flushMicrotasks();
+
+      const ashaId = appState.__appendChatMessagesMock.mock.calls.at(-1)?.[0]?.[1]?.id as string;
+      speech.stopSpeaking.mockClear();
+      await fireEvent.press(view.getByTestId(`chat-slower-${ashaId}`));
+      expect(speech.speakText).toHaveBeenCalled();
+
+      await act(async () => {
+        mockChatSwitchListeners.forEach((listener) => listener());
+      });
+      expect(speech.stopSpeaking).toHaveBeenCalled();
+    } finally {
+      pendingPlayback.resolve();
+      await view.unmount();
+      await flushMicrotasks();
+    }
+  });
+
+  it('clears live corrections on voice disconnect and on chat clear so no stale corrections survive', async () => {
+    const view = await render(<LiveScreen />);
+    try {
+      await fireEvent.press(view.getByLabelText('Mock realtime recording'));
+      await fireEvent.press(view.getByLabelText('Mock overlapping captions'));
+      await act(async () => {
+        liveCorrections.addLiveCorrection({ youSaid: { romanized: 'speak' }, say: { devanagari: 'बोलता', romanized: 'bolta', english: 'speak' } });
+      });
+      expect(liveCorrections.liveCorrectionEntries()).toHaveLength(1);
+
+      await fireEvent.press(view.getByLabelText('Mock realtime disconnected'));
+      expect(liveCorrections.liveCorrectionEntries()).toEqual([]);
+
+      // Adding a correction and then starting a new chat (which calls resetChat -> clearLiveVoiceState) also clears it.
+      await openChat(view);
+      await act(async () => {
+        liveCorrections.addLiveCorrection({ youSaid: { romanized: 'speak' }, say: { devanagari: 'बोलता', romanized: 'bolta', english: 'speak' } });
+      });
+      expect(liveCorrections.liveCorrectionEntries()).toHaveLength(1);
+      await fireEvent.press(view.getByLabelText('Start a new chat with Asha'));
+      await flushMicrotasks();
+      expect(liveCorrections.liveCorrectionEntries()).toEqual([]);
+    } finally {
+      liveCorrections.resetLiveCorrections();
       await view.unmount();
       await flushMicrotasks();
     }

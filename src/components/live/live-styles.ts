@@ -1,6 +1,6 @@
 import { StyleSheet } from 'react-native';
 
-import { hindiType, layout, lift, maxContentWidth, radius, spacing, type, useTheme } from '@/theme';
+import { createButtonStyles, hindiType, layout, lift, maxContentWidth, radius, spacing, type, useTheme } from '@/theme';
 
 export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   screen: { flex: 1, backgroundColor: c.background },
@@ -287,6 +287,15 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   correctionSayRoman: { color: c.forestText },
   correctionEnglish: { ...type.caption, width: '100%', color: c.muted },
   correctionNote: { ...type.caption, color: c.muted, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line },
+  // A corrected word in the learner's rust bubble: gold is the accent that sits on rust.
+  correctedWord: { textDecorationLine: 'underline', textDecorationColor: c.gold, textDecorationStyle: 'solid' },
+  correctionLink: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' },
+  correctionLinkText: { ...type.caption, color: c.white, fontWeight: '700' },
+  inlineCorrection: { width: '88%', marginTop: spacing.xs, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.paperRaised },
+  replayRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
+  // The design system's `secondary` button (supporting actions), two side by side.
+  replayButton: { ...createButtonStyles(c).secondary, flexGrow: 1, minWidth: 104 },
+  replayButtonText: createButtonStyles(c).secondaryText,
   // Light paper composer dock matching Bolo's warm editorial look.
   composer: { width: '100%', alignSelf: 'stretch', backgroundColor: c.paper, borderTopColor: c.line, borderTopWidth: 1, paddingHorizontal: spacing.gutter, paddingTop: spacing.md, gap: spacing.sm },
   exampleClip: { alignSelf: 'stretch', overflow: 'hidden', marginHorizontal: layout.chipScrollInset - spacing.gutter },
