@@ -110,6 +110,12 @@ describe('HomeScreen primary journey', () => {
     expect(mockRouterPush).toHaveBeenCalledWith('/progress');
   });
 
+  it('keeps the list as the screen\'s first child so the native tab bar insets it below the status bar', async () => {
+    // A wrapping View hid the list from the tab bar on iPhone and left the top bar under the clock.
+    const view = await render(<HomeScreen />);
+    expect(view.root === view.getByTestId('today-guided-plan-list')).toBe(true);
+  });
+
   it('pulls down the plan list from the Plans chip and switches plans without leaving Today', async () => {
     const food = lessonPlans.find((plan) => plan.id === 'food')!;
     const connection = lessonPlans.find((plan) => plan.id === 'connection')!;

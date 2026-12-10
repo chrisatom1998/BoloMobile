@@ -388,8 +388,11 @@ export default function HomeScreen() {
     </View>
   );
 
+  // The list has to be the screen's first child: the native tab bar insets the first scroll view
+  // it finds there for the status bar, and a wrapping View hides the list from it, which left
+  // the top bar under the clock on iPhone.
   return (
-    <View style={sharedStyles.screen}>
+    <>
       <FlatList
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={[styles.list, { paddingTop: contentTopPadding, paddingBottom: contentBottomPadding + ashaBubbleSize }]}
@@ -435,7 +438,7 @@ export default function HomeScreen() {
         sceneProgress={sceneProgress}
         visible={plansOpen}
       />
-    </View>
+    </>
   );
 }
 

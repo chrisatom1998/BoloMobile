@@ -323,32 +323,6 @@ jobs:
           stash_failed_attempt
           reboot_simulator
           smoke
-      # TEMPORARY (PR #216): print what Maestro saw into the job log, for agents that cannot download artifacts.
-      - name: Print the smoke failure (temporary diagnostics)
-        if: failure()
-        shell: bash
-        run: |
-          set +e
-          for root in maestro-attempt-1/maestro-artifacts maestro-artifacts; do
-            [[ -d "$root" ]] || continue
-            echo "== files in $root"
-            find "$root" -type f | sed 's/^/  /'
-            find "$root" -name 'commands-*.json' -print0 | while IFS= read -r -d '' f; do
-              echo "== command statuses in $f"
-              jq -r '.[] | "\(.metadata.status) \(.command | tostring | .[0:170])"' "$f"
-            done
-          done
-          find maestro-artifacts -name 'maestro.log' -print0 | while IFS= read -r -d '' f; do
-            echo "== tail of $f"
-            grep -n -iE 'tap|today-settings|Learning preferences|WARNED|FAILED|not found|Assertion' "$f" | cut -c1-260 | tail -80
-          done
-          find maestro-artifacts -name '*.png' -print0 | while IFS= read -r -d '' f; do
-            sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out "$RUNNER_TEMP/thumb.jpg" >/dev/null 2>&1 || continue
-            echo "BEGIN_IMAGE $f"
-            base64 -i "$RUNNER_TEMP/thumb.jpg" | fold -w 160
-            echo "END_IMAGE"
-          done
-          exit 0
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
