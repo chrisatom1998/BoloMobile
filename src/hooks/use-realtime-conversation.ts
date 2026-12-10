@@ -4,14 +4,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { isAshaSessionEndReason, type AshaSessionEndReason, type AshaSessionEvent } from '@/lib/asha-session-log';
-import { countLiveEvent, liveDiagnosticsEnabled, noteLiveAudioEvent, recordLiveMicStats, resetLiveDiagnostics, updateLiveDiagnostics } from '@/lib/live-diagnostics';
-import { createLiveToolExecutor,type LiveToolEnvironment, type LiveToolExecutor } from '@/lib/live-tools';
+import { countLiveEvent, liveDiagnosticsEnabled, noteLiveAudioEvent, noteLiveToolCall, recordLiveMicStats, resetLiveDiagnostics, updateLiveDiagnostics } from '@/lib/live-diagnostics';
+import { createLiveToolExecutor, parseCompletedFunctionCall, type LiveToolEnvironment, type LiveToolExecutor } from '@/lib/live-tools';
 import { createLiveTranscriptStore, type LiveTranscriptRow } from '@/lib/live-transcripts';
 import { createRealtimePeerSession } from '@/lib/realtime-peer';
 import type { RealtimePeerSession } from '@/lib/realtime-peer.types';
 import { stopSpeaking } from '@/lib/speech';
 import { drainAudioSessionEvents, getVoiceAudioMode, getVoiceSessionStatus, reactivateRealtimeVoiceSession, readAudioSessionState, registerRealtimeVoiceOwner, resetVoiceAudioMode, setVoiceAudioMode } from '@/lib/voice';
 import { LIVE_MIC_PERMISSION_MESSAGE } from '@/lib/live-permission';
+import { observe } from '@/lib/observability';
 import { createLiveCall, type LiveCallContext, LIVE_TRANSLATE_MODE, type LiveCallMode } from '@/services/bolo-api';
 import type { AshaResponseLanguage } from '@/state/app-state-types';
 
@@ -164,10 +165,26 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     try { event = JSON.parse(raw) as LiveEvent; }
     catch { callbacksRef.current.onError('The live voice service returned an unreadable event.'); return; }
     if (!event || typeof event !== 'object') return;
+    if (event.type === 'session.delegation.created') observe('live_delegation_received');
+    if (event.type === 'response.event') {
+      const inner = (event as { event?: { type?: unknown } }).event;
+      if (inner && typeof inner === 'object' && inner.type === 'response.output_item.done') {
+        observe('live_response_event_received');
+      }
+    }
     const executor = toolExecutorRef.current;
     const toolWork = executor?.handleEvent(event);
     if (toolWork) {
+      const callName = parseCompletedFunctionCall(event)?.name ?? '?';
+      observe('live_tool_call_received');
       void toolWork.then((outgoing) => {
+        const output = outgoing[0]?.type === 'response.item.create' ? outgoing[0].item.output : undefined;
+        if (liveDiagnosticsEnabled) noteLiveToolCall(callName, output);
+        if (callName === 'show_learner_correction' && outgoing.length > 0) {
+          let shown = false;
+          try { shown = (JSON.parse(output ?? '') as { status?: unknown }).status === 'shown'; } catch { /* leave false */ }
+          observe(shown ? 'live_correction_tool_executed' : 'live_correction_tool_rejected');
+        }
         if (toolExecutorRef.current !== executor) return;
         for (const command of outgoing) peerRef.current?.send(command);
       }).catch(() => {
@@ -229,6 +246,8 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     toolExecutorRef.current?.dispose();
     const executor = setup?.toolEnvironment ? createLiveToolExecutor(setup.toolEnvironment) : null;
     toolExecutorRef.current = executor;
+    if (executor && setup?.toolEnvironment?.showCorrection) observe('live_tools_declared');
+    updateLiveDiagnostics({ toolsDeclared: !executor ? 'none' : setup?.toolEnvironment?.showCorrection ? 'tools+corrections' : 'tools only' });
     let serverSessionId: string | undefined;
     sessionOpenRef.current = true;
     callbacksRef.current.onSessionEvent?.({ type: 'starting', mode: setup?.mode === LIVE_TRANSLATE_MODE ? undefined : setup?.mode, lessonId: setup?.context?.lessonId });
@@ -257,7 +276,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
             history: callbacksRef.current.history,
             ...(setup?.mode ? { mode: setup.mode } : {}),
             ...(setup?.context ? { context: setup.context } : {}),
-            ...(executor ? { clientTools: true } : {}),
+            ...(executor ? { clientTools: true, inlineCorrections: Boolean(setup?.toolEnvironment?.showCorrection) } : {}),
           }, signal);
           serverSessionId = call.sessionId;
           return call.answerSdp;

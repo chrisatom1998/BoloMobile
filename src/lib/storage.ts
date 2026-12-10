@@ -1,6 +1,6 @@
 import { randomUUID } from 'expo-crypto';
 
-import { sanitizeStructuredReply } from '@/lib/structured-reply';
+import { MAX_STRUCTURED_CORRECTIONS, sanitizeStructuredCorrection, sanitizeStructuredReply } from '@/lib/structured-reply';
 import type {
   ChatMessage,
   LearnerProfile,
@@ -29,7 +29,7 @@ export const storageKeys = {
   motionPreference: 'bolo-motion-preference',
 } as const;
 
-export const AI_CONSENT_VERSION = 10 as const;
+export const AI_CONSENT_VERSION = 11 as const;
 export const MAX_CHAT_HISTORY_MESSAGES = 100;
 export const MAX_CHAT_MESSAGE_CHARACTERS = 2_400;
 export const MAX_DAILY_PRACTICE_SECONDS = 24 * 60 * 60;
@@ -177,12 +177,18 @@ function normalizeChatMessage(value: unknown, truncateText: boolean): ChatMessag
   // A malformed or oversized structured block is dropped, never the message:
   // the plain text always renders through the legacy path.
   const structured = role === 'asha' ? sanitizeStructuredReply((value as { structured?: unknown }).structured) : undefined;
+  // Corrections on a learner's voice line: a malformed one is dropped, never the message.
+  const rawCorrections = role === 'you' ? (value as { corrections?: unknown }).corrections : undefined;
+  const corrections = Array.isArray(rawCorrections)
+    ? rawCorrections.slice(0, MAX_STRUCTURED_CORRECTIONS).flatMap((correction) => sanitizeStructuredCorrection(correction) ?? [])
+    : [];
   return {
     id,
     role,
     text,
     ...(message.language === undefined ? {} : { language: message.language }),
     ...(structured ? { structured } : {}),
+    ...(corrections.length ? { corrections } : {}),
   };
 }
 

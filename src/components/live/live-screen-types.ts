@@ -81,7 +81,7 @@ export type LiveScreenViewProps = {
   phraseMessage: { message: ChatMessage; prefill?: StructuredPhrase; selectedText?: string; sourceText?: string } | null;
   phraseSheetVisible: boolean;
   playPhrase: (message: ChatMessage, phrase: StructuredPhrase) => void | Promise<void>;
-  playReply: (message: ChatMessage) => void;
+  playReply: (message: ChatMessage, playbackRate?: number) => void;
   playingPhrase: string | null;
   pressComposerMic: () => void;
   queuedReports: ReadonlyMap<string, OutboxEntry>;

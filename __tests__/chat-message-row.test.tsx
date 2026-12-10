@@ -4,7 +4,8 @@ import { StyleSheet, View as MockView } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { createLiveStyles } from '../src/app/(tabs)/live';
-import { ChatMessageRow, phrasePlaybackKey } from '../src/components/chat-message-row';
+import { ChatMessageRow, phrasePlaybackKey, SLOW_REPLAY_RATE } from '../src/components/chat-message-row';
+import { inlineCorrectionKey } from '../src/lib/inline-corrections';
 import { SHEET_EXIT_FALLBACK_MS } from '../src/components/sheet-exit';
 import type { ChatMessage, ScriptPreference } from '../src/state/app-state-types';
 import { hindiFont, lightColors } from '../src/theme';
@@ -368,5 +369,132 @@ describe('ChatMessageRow structured replies', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('ChatMessageRow inline corrections', () => {
+  const learner: ChatMessage = { id: 'you-1', role: 'you', text: 'tum chai mein cheeni kam daalo' };
+  const corrections = [
+    structuredMessage.structured!.corrections![0]!,
+    { youSaid: { romanized: 'tum' }, say: { devanagari: 'आप', romanized: 'aap', english: 'you (polite)' }, note: 'Use aap with someone you do not know.' },
+  ];
+
+  it('underlines each corrected word in the learner line and keeps the cards closed', async () => {
+    const { view } = await renderRow(learner, 'both', { inlineCorrections: corrections, expandedCorrections: new Set(), onToggleCorrection: jest.fn() });
+    const line = view.getByTestId('chat-corrected-line-you-1');
+    expect(line.props.accessibilityLabel).toBe('You: tum chai mein cheeni kam daalo');
+    const word = view.getByTestId('chat-corrected-word-you-1-0');
+    expect(lineText(word)).toBe('daalo');
+    expect(StyleSheet.flatten(word.props.style)).toMatchObject({ textDecorationLine: 'underline', textDecorationColor: lightColors.gold });
+    expect(word.props.accessibilityState).toEqual({ expanded: false });
+    expect(lineText(view.getByTestId('chat-corrected-word-you-1-1'))).toBe('tum');
+    expect(view.queryByTestId('chat-inline-correction-you-1-0')).toBeNull();
+    expect(view.queryByTestId('chat-inline-correction-you-1-1')).toBeNull();
+  });
+
+  it('asks to toggle the tapped word only', async () => {
+    const onToggleCorrection = jest.fn();
+    const { view } = await renderRow(learner, 'both', { inlineCorrections: corrections, expandedCorrections: new Set(), onToggleCorrection });
+    await fireEvent.press(view.getByTestId('chat-corrected-word-you-1-1'));
+    expect(onToggleCorrection).toHaveBeenCalledTimes(1);
+    expect(onToggleCorrection).toHaveBeenCalledWith(inlineCorrectionKey('you-1', 1));
+  });
+
+  it('ignores invalid or unmatched accessibility action names and toggles valid matched ones', async () => {
+    const onToggleCorrection = jest.fn();
+    const { view } = await renderRow(learner, 'both', { inlineCorrections: corrections, expandedCorrections: new Set(), onToggleCorrection });
+    const line = view.getByTestId('chat-corrected-line-you-1');
+    for (const actionName of ['', 'activate', 'correction-', 'correction-99', 'correction-abc', 'correction-0.5']) {
+      await fireEvent(line, 'accessibilityAction', { nativeEvent: { actionName } });
+    }
+    expect(onToggleCorrection).not.toHaveBeenCalled();
+
+    await fireEvent(line, 'accessibilityAction', { nativeEvent: { actionName: 'correction-1' } });
+    expect(onToggleCorrection).toHaveBeenCalledTimes(1);
+    expect(onToggleCorrection).toHaveBeenCalledWith(inlineCorrectionKey('you-1', 1));
+  });
+
+  it('shows the said word, the corrected form and the note under the line when open', async () => {
+    const onToggleCorrection = jest.fn();
+    const { view } = await renderRow(learner, 'both', { inlineCorrections: corrections, expandedCorrections: new Set([inlineCorrectionKey('you-1', 0)]), onToggleCorrection });
+    const card = view.getByTestId('chat-inline-correction-you-1-0');
+    expect(within(card).getByText('daalo')).toBeTruthy();
+    expect(within(card).getByText('डालिए').props.accessibilityLanguage).toBe('hi-IN');
+    expect(within(card).getByText('daaliye')).toBeTruthy();
+    expect(within(card).getByText('daalo is for friends. With a waiter, use the polite ending.')).toBeTruthy();
+    expect(view.getByTestId('chat-corrected-word-you-1-0').props.accessibilityState).toEqual({ expanded: true });
+    // The other correction in the same line stays closed.
+    expect(view.queryByTestId('chat-inline-correction-you-1-1')).toBeNull();
+    await fireEvent.press(card);
+    expect(onToggleCorrection).toHaveBeenCalledWith(inlineCorrectionKey('you-1', 0));
+  });
+
+  it('keeps the selectable line when no correction is found in it', async () => {
+    const { view } = await renderRow({ ...learner, text: 'namaste' }, 'both', { inlineCorrections: corrections, expandedCorrections: new Set(), onToggleCorrection: jest.fn() });
+    expect(view.queryByTestId('chat-corrected-line-you-1')).toBeNull();
+    expect(view.getByLabelText('You: namaste').props.readOnly).toBe(true);
+  });
+
+  it('drops a correction from Asha\u2019s reply once it shows in the learner line', async () => {
+    const { view } = await renderRow(structuredMessage, 'both', { correctedLearnerText: 'chai mein cheeni kam daalo' });
+    expect(view.queryByTestId('chat-correction-asha-2-0')).toBeNull();
+    const unmatched = await renderRow(structuredMessage, 'both', { correctedLearnerText: 'namaste' });
+    expect(unmatched.view.getByTestId('chat-correction-asha-2-0')).toBeTruthy();
+  });
+});
+
+describe('ChatMessageRow Repeat and Slower', () => {
+  it('shows neither button unless this is Asha\u2019s latest line', async () => {
+    const { view } = await renderRow(legacyMessage, 'both');
+    expect(view.queryByTestId('chat-replay-asha-1')).toBeNull();
+    const you = await renderRow({ id: 'you-1', role: 'you', text: 'namaste' }, 'both', { replayControls: true });
+    expect(you.view.queryByTestId('chat-replay-you-1')).toBeNull();
+  });
+
+  it('replays the line at normal speed and at the slower rate', async () => {
+    const { onPlayReply, view } = await renderRow(legacyMessage, 'both', { replayControls: true });
+    const repeat = view.getByTestId('chat-repeat-asha-1');
+    const slower = view.getByTestId('chat-slower-asha-1');
+    for (const button of [repeat, slower]) {
+      expect(StyleSheet.flatten(button.props.style).minHeight).toBeGreaterThanOrEqual(44);
+    }
+    await fireEvent.press(repeat);
+    expect(onPlayReply).toHaveBeenLastCalledWith(legacyMessage);
+    await fireEvent.press(slower);
+    expect(onPlayReply).toHaveBeenLastCalledWith(legacyMessage, SLOW_REPLAY_RATE);
+    expect(SLOW_REPLAY_RATE).toBeLessThan(1);
+  });
+
+  it('turns both buttons off while playback is locked', async () => {
+    const { onPlayReply, view } = await renderRow(legacyMessage, 'both', { playbackLocked: true, replayControls: true });
+    const slower = view.getByTestId('chat-slower-asha-1');
+    expect(slower.props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(slower);
+    await fireEvent.press(view.getByTestId('chat-repeat-asha-1'));
+    expect(onPlayReply).not.toHaveBeenCalled();
+  });
+});
+
+describe('ChatMessageRow voice corrections', () => {
+  const voiceLine: ChatMessage = { id: 'you-9', role: 'you', text: 'main kal bazaar gaya' };
+  const unheard = [{ youSaid: { romanized: 'jata' }, say: { devanagari: 'जाती', romanized: 'jaati', english: 'go (feminine)' } }];
+
+  it('offers a link to a correction whose words the transcript did not catch', async () => {
+    const onToggleCorrection = jest.fn();
+    const { view } = await renderRow(voiceLine, 'both', { inlineCorrections: unheard, expandedCorrections: new Set(), onToggleCorrection, showUnmatchedCorrections: true });
+    const link = view.getByTestId('chat-correction-link-you-9-0');
+    expect(StyleSheet.flatten(link.props.style).minHeight).toBeGreaterThanOrEqual(44);
+    expect(within(link).getByText('See Asha\u2019s correction')).toBeTruthy();
+    expect(view.getByLabelText('You: main kal bazaar gaya').props.readOnly).toBe(true);
+    await fireEvent.press(link);
+    expect(onToggleCorrection).toHaveBeenCalledWith(inlineCorrectionKey('you-9', 0));
+  });
+
+  it('opens the card for that correction and hides the link on typed lines', async () => {
+    const open = await renderRow(voiceLine, 'both', { inlineCorrections: unheard, expandedCorrections: new Set([inlineCorrectionKey('you-9', 0)]), onToggleCorrection: jest.fn(), showUnmatchedCorrections: true });
+    expect(within(open.view.getByTestId('chat-inline-correction-you-9-0')).getByText('jaati')).toBeTruthy();
+    expect(within(open.view.getByTestId('chat-correction-link-you-9-0')).getByText('Hide Asha\u2019s correction')).toBeTruthy();
+    const typed = await renderRow(voiceLine, 'both', { inlineCorrections: unheard, expandedCorrections: new Set(), onToggleCorrection: jest.fn() });
+    expect(typed.view.queryByTestId('chat-correction-link-you-9-0')).toBeNull();
   });
 });

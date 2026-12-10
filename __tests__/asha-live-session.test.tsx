@@ -10,8 +10,10 @@ jest.mock('@/services/bolo-api', () => ({ prepareSavedPhraseFromText: jest.fn() 
 jest.mock('@/state/app-state', () => ({ useAppState: jest.fn() }));
 jest.mock('@/lib/app-alert', () => ({ showAppAlert: jest.fn() }));
 jest.mock('@/lib/asha-session-log-store', () => ({ logAshaSessionTool: jest.fn() }));
+jest.mock('@/lib/live-line-checks', () => ({ startLiveLineChecks: jest.fn() }));
 
 import { logAshaSessionTool } from '../src/lib/asha-session-log-store';
+import { startLiveLineChecks } from '../src/lib/live-line-checks';
 
 type AppStateValue = ReturnType<typeof useAppState>;
 
@@ -91,6 +93,16 @@ describe('Asha live session setup', () => {
     await rerender({});
     expect(result.current).toBe(first);
     expect(setup.toolEnvironment?.getSnapshot().phrases).toHaveLength(0);
+  });
+
+  it('starts the per-line correction check for each call, for the current learner', async () => {
+    jest.mocked(startLiveLineChecks).mockClear();
+    jest.mocked(useAppState).mockReturnValue(appState());
+    const { result } = await renderHook(() => useAshaLiveSession());
+    expect(startLiveLineChecks).not.toHaveBeenCalled();
+    result.current();
+    result.current();
+    expect(jest.mocked(startLiveLineChecks).mock.calls).toEqual([[{ clientId: 'client-12345678' }], [{ clientId: 'client-12345678' }]]);
   });
 
   it('asks the learner in the app before saving and treats dismiss or session end as no', async () => {

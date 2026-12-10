@@ -18,7 +18,7 @@ routes['POST /api/live-call'][0]({ body, clientAddress: socket.remoteAddress });
 
 `clientAddress` is the single peer address the server already trusts (the socket address, or the one client IP a proxy has already authenticated). This module does not read `X-Forwarded-For`. Omit it only when the host has no trusted address; the daily cap still applies.
 
-- `POST /api/live-call` accepts `{ clientId, offerSdp, responseLanguage?: 'en' | 'hi', mode?: 'hindi-immersion' | 'hindi-english-help' | 'beginner' | 'conversation' | 'lesson' | 'live-translate', context?: LiveContext, clientTools?: boolean, history?: { role: 'you' | 'asha', text: string }[] }`. It returns `{ answerSdp, sessionId }`. Unknown body fields are ignored, so older app builds that send none of the optional fields keep working.
+- `POST /api/live-call` accepts `{ clientId, offerSdp, responseLanguage?: 'en' | 'hi', mode?: 'hindi-immersion' | 'hindi-english-help' | 'beginner' | 'conversation' | 'lesson' | 'live-translate', context?: LiveContext, clientTools?: boolean, inlineCorrections?: boolean, history?: { role: 'you' | 'asha', text: string }[] }`. It returns `{ answerSdp, sessionId }`. Unknown body fields are ignored, so older app builds that send none of the optional fields keep working.
   - `mode: 'live-translate'` starts an interpreter session instead of a tutoring call: it hears Hindi spoken nearby and replies only with the English translation. It ignores `responseLanguage`, `context`, `history`, and `clientTools`, never sends tools, and allows only the close and mute events. The app mutes this session's audio and shows the output transcript as captions. A server without this mode rejects the request with `400`.
   - `mode` defaults to `conversation`. Without `responseLanguage`, `hindi-immersion` selects Hindi; otherwise English.
   - `context` is optional and strictly validated (unknown fields reject the request): `learnerLevel` (≤100 chars), `lessonId` (≤120), `lessonTitle` (≤200), `learningObjective` (≤400), `recentContext` (≤8 strings of ≤500), `relevantVocabulary` (≤30 items of `{ devanagari (required, ≤100), romanization? (≤100), meaning? (≤160) }`), and ≤24,000 UTF-8 bytes serialized. Context goes only into the delegated backend's instructions as labeled data.
@@ -33,6 +33,8 @@ routes['POST /api/live-call'][0]({ body, clientAddress: socket.remoteAddress });
 
 - **Without `clientTools: true`** (every build released before tool support): delegation uses `tool_choice: 'none'` with no tools, the instructions say the backend has no tools and point the learner to the Save button, and the data channel may send only `session.close`, `session.input_audio.mute`, and `session.input_audio.unmute`. This is byte-for-byte the previous deployed request. An unanswered tool call stalls a Live session, so older clients must never receive tools.
 - **With `clientTools: true`**: delegation adds `tools: BOLO_TOOLS`, `tool_choice: 'auto'`, and `parallel_tool_calls: false`, the instructions require tools for authoritative app state, saving only after explicit learner confirmation, updating progress only after a completed interaction, and never claiming success before the tool result. The data channel additionally allows exactly `response.item.create` and `response.create`.
+
+- **With `clientTools: true` and `inlineCorrections: true`**: one more tool, `show_learner_correction` (`BOLO_CORRECTION_TOOL`), is appended, and both instruction sets ask for it whenever Asha corrects the learner's Hindi. The app shows that correction under the learner's own line in the transcript. Builds released before this tool answer it with an `unknown_tool` error, so it is sent only to clients that declare `inlineCorrections: true`. `inlineCorrections` without `clientTools` changes nothing.
 
 Per the [delegation guide](https://developers.openai.com/api/docs/guides/live-delegation), the client reads completed calls from `response.event` envelopes whose nested `event.type` is `response.output_item.done` with `item.type === 'function_call'` (`call_id`, `name`, JSON `arguments`), sends `{ type: 'response.item.create', item: { type: 'function_call_output', call_id, output } }`, then `{ type: 'response.create' }` to continue the backend response. The app implementation lives in `src/lib/live-tools.ts`.
 
@@ -55,6 +57,21 @@ Security notes: a modified client can send the two extra events, but they can on
 Run `npx jest __tests__/live-backend.test.ts --runInBand` from the repository root. After deploying, verify `GET /api/live-status`, then test a real microphone conversation, interruptions, mute/unmute, transcript display, and hangup on a native development build. Model retrieval is not a substitute for a device audio check.
 
 Contract references verified October 6, 2026: [Create Live session](https://developers.openai.com/api/reference/resources/live/methods/create), [WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live), [Delegation](https://developers.openai.com/api/docs/guides/live-delegation), [Prompting](https://developers.openai.com/api/docs/guides/live-prompting).
+
+## Voice calls: per-line corrections (`line-correction.ts`)
+
+`line-correction.ts` is a portable route, `POST /api/line-correction`. Adding the file does not deploy it. Asha's voice model sometimes corrects the learner aloud without handing off to her backend, so `show_learner_correction` never runs. After each spoken turn the app (`src/lib/live-line-checks.ts`) sends `{ clientId, line, reply }`: the learner's caption and what Asha said in reply. The route answers `{ correction: null }` or `{ correction: { youSaid, sayDevanagari, sayRomanized, sayEnglish?, note? } }`, the same fields the tool sends.
+
+- It reports only a correction Asha gave. `parseLineCorrection` drops anything whose wrong words are not in the learner line or whose corrected words are not in Asha's reply, so the model cannot add a correction of its own.
+- Model `gpt-4.1-mini` with strict JSON output, no tools, `store: false`, a 12-second overall timeout, and moderation of the turn and of the correction. The body must be exactly the three fields; `line` is at most 400 characters and `reply` 1,200.
+- It is called once or twice per spoken turn. Wire `allowMobileRequest` to **its own rate-limit table** (the shared table has a global hourly cap that chat, live and recap also draw on), with the id `clientId + '-correction'` and `LINE_CORRECTION_HOURLY_LIMIT` (240). Add that id and table to the data-deletion route and the rate-event cleanup.
+- `temperature: 0`. A request for a translation ("how do I say…") is not a correction: the instructions say so, and `parseLineCorrection` also drops a result whose wrong words are just the English meaning of Asha's phrase.
+- Deployed December 9, 2026 with the table `mobile-line-correction-rate-events` and a 2,400-per-hour cap across all phones. That helper reads the whole table on each request, so move to one counter record per phone before many learners are on calls at once.
+- Corrected words count as said when either their Devanagari or their Latin spelling is in Asha's reply; a caption can spell them in Latin letters inside a reply that also has Devanagari. Deployed December 9, 2026.
+- A server without the route answers 404 and the app stops asking until it restarts. A `429` stops the checks for the rest of that call. Neither affects the call itself.
+- The captions of each voice turn pass through this route with the random app identifier. Check the privacy notice covers that before a release that includes it.
+
+Run `npx jest __tests__/line-correction-backend.test.ts --runInBand`.
 
 ## Typed chat: structured replies (`mobile-chat-structured.ts`)
 

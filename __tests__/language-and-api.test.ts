@@ -13,6 +13,7 @@ import {
   OPENAI_LIVE_MODEL,
   prepareSavedPhraseFromText,
   requestAiVoiceAudio,
+  requestLineCorrection,
   sanitizeLiveCallContext,
   sendMobileChat,
 } from '../src/services/bolo-api';
@@ -502,6 +503,23 @@ describe('connected coaching contract', () => {
     } finally { globalThis.fetch = originalFetch; }
   });
 
+  it('asks the live server about one spoken turn and accepts only a correction or null', async () => {
+    const originalFetch = globalThis.fetch;
+    const correction = { youSaid: 'tum', sayDevanagari: 'आप', sayRomanized: 'aap', note: 'More polite.' };
+    const answers: unknown[] = [{ correction }, { correction: null }, { correction: { youSaid: 'tum' } }, {}];
+    const fetchMock = jest.fn(async (_url: string, _init: RequestInit) => ({ ok: true, status: 200, json: async () => answers.shift() }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      const turn = { clientId: 'client-12345678', line: 'क'.repeat(500), reply: 'a'.repeat(1500) };
+      await expect(requestLineCorrection(turn)).resolves.toEqual({ correction });
+      expect(fetchMock.mock.calls[0]![0]).toBe('https://live.example.test/api/line-correction');
+      expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual({ clientId: 'client-12345678', line: 'क'.repeat(400), reply: 'a'.repeat(1200) });
+      await expect(requestLineCorrection(turn)).resolves.toEqual({ correction: null });
+      await expect(requestLineCorrection(turn)).rejects.toThrow('invalid response');
+      await expect(requestLineCorrection(turn)).rejects.toThrow('invalid response');
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
   it('sends learning mode, bounded lesson context, and the client tool declaration', async () => {
     const originalFetch = globalThis.fetch;
     const answerSdp = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
@@ -510,12 +528,18 @@ describe('connected coaching contract', () => {
     try {
       const context = { learnerLevel: 'beginner', lessonId: 'chai', lessonTitle: 'The chai stop', learningObjective: 'Order tea', relevantVocabulary: [{ devanagari: 'चाय', romanization: 'chai', meaning: 'tea' }] };
       await createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', mode: 'beginner', context, clientTools: true });
-      expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', mode: 'beginner', context, clientTools: true });
+      // A build that runs tools also declares the transcript correction tool.
+      expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', mode: 'beginner', context, clientTools: true, inlineCorrections: true });
       await createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', clientTools: false, context: {} });
       expect(JSON.parse(fetchMock.mock.calls[1]![1].body as string)).toEqual({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en' });
+      await createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', clientTools: true, inlineCorrections: false });
+      const withoutInline = JSON.parse(fetchMock.mock.calls[2]![1].body as string) as Record<string, unknown>;
+      expect(withoutInline).toEqual({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', clientTools: true });
+      expect('inlineCorrections' in withoutInline).toBe(false);
       await expect(createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', mode: 'freestyle' as never })).rejects.toThrow('could not start');
       await expect(createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', clientTools: 'yes' as never })).rejects.toThrow('could not start');
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await expect(createLiveCall({ clientId: 'client-12345678', offerSdp: answerSdp, responseLanguage: 'en', clientTools: true, inlineCorrections: 'yes' as never })).rejects.toThrow('could not start');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     } finally { globalThis.fetch = originalFetch; }
   });
 

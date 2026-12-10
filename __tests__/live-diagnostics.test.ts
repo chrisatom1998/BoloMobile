@@ -84,7 +84,10 @@ describe('live voice diagnostics', () => {
       permission: 'granted', audioMode: 'realtime', audioModeError: '', audioSession: '', peerState: 'recording',
       mic: { trackEnabled: false, trackMuted: true, trackState: 'ended' }, events: 0, inputDeltas: 0, outputDeltas: 0,
       lastEvent: '-', recentEvents: [], lastError: 'boom', micPeak: 0, sdpAudio: 'sendrecv/sendrecv', sessionNow: '', audioEvents: [],
+      toolsDeclared: 'tools+corrections', delegations: 2, toolCalls: ['show_learner_correction>shown'], correctionsStored: 1, correctionsShown: 1, lineChecks: 3, lineCorrections: 1, lineCheckOutcomes: [],
     });
+    expect(text).toContain('tools tools+corrections | handoffs 2 | corrections stored 1 shown 1 | calls show_learner_correction>shown');
+    expect(text).toContain('line checks 3 found 1');
     expect(text).toContain('peer recording | sdp sendrecv/sendrecv');
     expect(text).toContain('track off/ended/muted | sent ?pkt ?B lvl ? peak 0.000 energy ?');
     expect(text).toContain('error boom');
@@ -128,5 +131,90 @@ describe('live voice diagnostics', () => {
 
     expect(diagnostics.getLiveDiagnostics().audioEvents).toEqual(['+0s mode:realtime']);
     jest.useRealTimers();
+  });
+
+  it('counts hand-offs and records the status each tool call returned', () => {
+    const diagnostics = load(true);
+    diagnostics.countLiveEvent('session.delegation.created');
+    diagnostics.noteLiveToolCall('show_learner_correction', '{"status":"shown"}');
+    diagnostics.noteLiveToolCall('save_confirmed_phrase', '{"error":"not_confirmed"}');
+    diagnostics.noteLiveToolCall('read_active_lesson', undefined);
+
+    const text = formatLiveDiagnostics(diagnostics.getLiveDiagnostics());
+    expect(text).toContain('tools - | handoffs 1 | corrections stored 0 shown 0 | calls show_learner_correction>shown , save_confirmed_phrase>error:not_confirmed , read_active_lesson>?');
+  });
+
+  it('records content-free line-check outcomes, keeps the last eight, and clears on reset', () => {
+    const diagnostics = load(true);
+    diagnostics.updateLiveDiagnostics({ lineChecks: 3, lineCorrections: 1 });
+    diagnostics.recordLiveLineCheckOutcome('sent');
+    diagnostics.recordLiveLineCheckOutcome('null');
+    diagnostics.recordLiveLineCheckOutcome('stored');
+    diagnostics.recordLiveLineCheckOutcome('drop:stale');
+    diagnostics.recordLiveLineCheckOutcome('drop:row_gone');
+    diagnostics.recordLiveLineCheckOutcome('drop:has_tool');
+    diagnostics.recordLiveLineCheckOutcome('drop:no_match');
+    diagnostics.recordLiveLineCheckOutcome('drop:invalid');
+    diagnostics.recordLiveLineCheckOutcome('drop:limit');
+    diagnostics.recordLiveLineCheckOutcome('err:502');
+
+    const outcomes = diagnostics.getLiveDiagnostics().lineCheckOutcomes;
+    expect(outcomes).toEqual([
+      'stored',
+      'drop:stale',
+      'drop:row_gone',
+      'drop:has_tool',
+      'drop:no_match',
+      'drop:invalid',
+      'drop:limit',
+      'err:502',
+    ]);
+    expect(formatLiveDiagnostics(diagnostics.getLiveDiagnostics())).toContain(
+      'line checks 3 found 1 | outcomes stored , drop:stale , drop:row_gone , drop:has_tool , drop:no_match , drop:invalid , drop:limit , err:502',
+    );
+
+    diagnostics.resetLiveDiagnostics();
+    expect(diagnostics.getLiveDiagnostics().lineCheckOutcomes).toEqual([]);
+    expect(formatLiveDiagnostics(diagnostics.getLiveDiagnostics())).toContain('line checks 0 found 0');
+    expect(formatLiveDiagnostics(diagnostics.getLiveDiagnostics())).not.toContain('| outcomes');
+  });
+
+  it('ignores line-check outcomes when diagnostics are disabled', () => {
+    const diagnostics = load(false);
+    diagnostics.recordLiveLineCheckOutcome('stored');
+    expect(diagnostics.getLiveDiagnostics().lineCheckOutcomes).toEqual([]);
+  });
+
+  it('sanitizes unexpected outcome strings so no transcript text, URLs, or raw errors leak', () => {
+    const diagnostics = load(true);
+    diagnostics.recordLiveLineCheckOutcome('err:aborted' as never);
+    diagnostics.recordLiveLineCheckOutcome('err:https://live.example.test/api?token=secret' as never);
+    diagnostics.recordLiveLineCheckOutcome('err:999' as never);
+    diagnostics.recordLiveLineCheckOutcome('Main kitaab khareedataa' as never);
+    diagnostics.recordLiveLineCheckOutcome('drop:row-id-12345' as never);
+
+    expect(diagnostics.getLiveDiagnostics().lineCheckOutcomes).toEqual([
+      'err:abort',
+      'err:unknown',
+      'err:unknown',
+      'unknown',
+      'unknown',
+    ]);
+  });
+
+  it('maps caught errors to content-free line-check outcome codes', () => {
+    const { liveLineCheckErrorOutcome } = load(true);
+    expect(liveLineCheckErrorOutcome({ kind: 'http', status: 502, message: 'Bad Gateway https://api.test' })).toBe('err:502');
+    expect(liveLineCheckErrorOutcome({ kind: 'http', status: 429 })).toBe('err:429');
+    expect(liveLineCheckErrorOutcome({ kind: 'http' })).toBe('err:http');
+    expect(liveLineCheckErrorOutcome({ kind: 'timeout', message: 'timed out' })).toBe('err:timeout');
+    expect(liveLineCheckErrorOutcome({ kind: 'network' })).toBe('err:network');
+    expect(liveLineCheckErrorOutcome({ kind: 'aborted' })).toBe('err:abort');
+    expect(liveLineCheckErrorOutcome({ kind: 'config' })).toBe('err:config');
+    expect(liveLineCheckErrorOutcome({ kind: 'invalid_payload' })).toBe('err:invalid_payload');
+    expect(liveLineCheckErrorOutcome(Object.assign(new Error('Main kitaab'), { name: 'AbortError' }))).toBe('err:abort');
+    expect(liveLineCheckErrorOutcome(Object.assign(new Error('secret'), { name: 'TimeoutError' }))).toBe('err:timeout');
+    expect(liveLineCheckErrorOutcome(new Error('raw error with https://secret.test and user text'))).toBe('err:unknown');
+    expect(liveLineCheckErrorOutcome('raw string')).toBe('err:unknown');
   });
 });

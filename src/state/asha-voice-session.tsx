@@ -11,6 +11,8 @@ import { archiveAshaChat } from '@/lib/asha-chat-archive-store';
 import type { AshaSessionEndReason, AshaSessionEvent } from '@/lib/asha-session-log';
 import { ensureAshaSessionLogLoaded, logAshaSessionEvent, logAshaSessionSnapshot, registerLiveCallEnder } from '@/lib/asha-session-log-store';
 import { floatingAshaEnabled } from '@/lib/floating-asha';
+import { createLiveSnapshotReplay, subscribeLiveCorrections, withLiveCorrections } from '@/lib/live-corrections';
+import { finishLiveLineChecks } from '@/lib/live-line-checks';
 import { useAppState } from '@/state/app-state';
 import type { AshaResponseLanguage, ChatMessage } from '@/state/app-state-types';
 
@@ -147,12 +149,27 @@ function AshaVoiceSessionHost({
 
   const persistSnapshot = useCallback((rows: LiveTranscriptRow[]) => {
     const current = appRef.current;
-    const messages = messagesFromRows(rows, current.learnerProfile.responseLanguage);
+    // Corrections Asha reported on this call are saved on the learner line they belong to.
+    const messages = withLiveCorrections(messagesFromRows(rows, current.learnerProfile.responseLanguage));
     const ids = snapshotIdsRef.current;
     current.replaceLiveChatSnapshot(ids.current, messages);
     ids.current = messages.map((message) => message.id);
     if (messages.some((message) => message.role === 'you')) current.markLiveTurn();
   }, []);
+
+  // The Asha screen draws the transcript while it is open; otherwise this host saves it.
+  const routeSnapshot = useCallback((rows: LiveTranscriptRow[]) => {
+    const listener = listenersRef.current?.onTranscriptSnapshot;
+    if (listener) listener(rows);
+    else persistSnapshot(rows);
+  }, [listenersRef, persistSnapshot]);
+  // A correction can arrive after the last transcript change of a call, so redraw
+  // or save this call's latest rows when one does, even with the Asha screen closed.
+  const [snapshotReplay] = useState(() => createLiveSnapshotReplay<LiveTranscriptRow[]>());
+  useEffect(() => subscribeLiveCorrections(() => {
+    const rows = snapshotReplay.current();
+    if (rows) routeSnapshot(rows);
+  }), [routeSnapshot, snapshotReplay]);
 
   const voice = useRealtimeConversation({
     clientId: app.clientId,
@@ -175,9 +192,8 @@ function AshaVoiceSessionHost({
     onTranscriptChange: (update) => listenersRef.current?.onTranscriptChange?.(update),
     onTranscriptSnapshot: (rows) => {
       logAshaSessionSnapshot(rows);
-      const listener = listenersRef.current?.onTranscriptSnapshot;
-      if (listener) listener(rows);
-      else persistSnapshot(rows);
+      snapshotReplay.remember(rows);
+      routeSnapshot(rows);
     },
   });
 
@@ -202,6 +218,9 @@ function AshaVoiceSessionHost({
     const status = voice.status;
     const previous = previousStatusRef.current;
     previousStatusRef.current = status;
+    if (status === 'disconnected' && previous !== 'disconnected') {
+      finishLiveLineChecks();
+    }
     if (listenersRef.current) return;
     const ids = snapshotIdsRef.current;
     if (status === 'connecting' && previous === 'disconnected') {

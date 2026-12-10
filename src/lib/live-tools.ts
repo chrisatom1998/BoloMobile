@@ -14,7 +14,8 @@ import { romanizeDevanagari } from '@/lib/devanagari-romanization';
 import { knownHindiDisplayPhrase, knownSavedPhrase } from '@/lib/known-hindi-phrases';
 import { recommendedScenes } from '@/lib/learning';
 import type { LiveCallContext, LiveMode, LiveVocabularyItem } from '@/services/bolo-api';
-import type { LearnerProfile, SavedPhrase, SceneProgress } from '@/state/app-state-types';
+import { sanitizeStructuredCorrection } from '@/lib/structured-reply';
+import type { LearnerProfile, SavedPhrase, SceneProgress, StructuredCorrection } from '@/state/app-state-types';
 
 export const LIVE_TOOL_NAMES = [
   'read_active_lesson',
@@ -25,6 +26,7 @@ export const LIVE_TOOL_NAMES = [
   'save_confirmed_phrase',
   'update_completed_progress',
   'create_session_recap',
+  'show_learner_correction',
 ] as const;
 export type LiveToolName = (typeof LIVE_TOOL_NAMES)[number];
 
@@ -66,6 +68,11 @@ export type LiveToolEnvironment = {
   savePhrase: (phrase: SavedPhrase) => Promise<boolean>;
   /** Records conversation practice for an existing lesson id. */
   recordLessonPractice: (lessonId: string) => void;
+  /**
+   * Shows a correction under the learner's line in the transcript. Returns false
+   * when it could not be kept. Absent on hosts that have no transcript to show it in.
+   */
+  showCorrection?: (correction: StructuredCorrection) => boolean;
   maxOutputBytes?: number;
 };
 
@@ -146,6 +153,85 @@ function normalizeKey(text: string) {
 
 function hasDevanagari(text: string) {
   return /[ऀ-ॿ]/u.test(text);
+}
+
+function hasLatin(text: string) {
+  return /[A-Za-z]/u.test(text);
+}
+
+function parseYouSaid(text: string): { devanagari?: string; romanized?: string } {
+  const devanagari = hasDevanagari(text);
+  const latin = hasLatin(text);
+  if (devanagari && latin) {
+    // Split "<devanagari> (<latin>)" when the model provides both scripts together.
+    const parenthetical = /^([^(]+?)\s*\(([^()]+)\)$/u.exec(text);
+    if (parenthetical) {
+      const left = parenthetical[1]!.trim();
+      const right = parenthetical[2]!.trim();
+      if (hasDevanagari(left) && !hasLatin(left) && hasLatin(right) && !hasDevanagari(right)) {
+        return { devanagari: left, romanized: right };
+      }
+    }
+    // Hinglish mixed-script phrase: romanize Devanagari parts so it validates and matches Latin spans.
+    return { romanized: romanizeDevanagari(text) };
+  }
+  return devanagari ? { devanagari: text } : { romanized: text };
+}
+
+function cleanSayDevanagari(text: string): string {
+  if (hasDevanagari(text) && hasLatin(text)) {
+    const parenthetical = /^([^(]+?)\s*\(([^()]+)\)$/u.exec(text);
+    if (parenthetical) {
+      const left = parenthetical[1]!.trim();
+      const right = parenthetical[2]!.trim();
+      if (hasDevanagari(left) && !hasLatin(left) && hasLatin(right) && !hasDevanagari(right)) return left;
+    }
+  }
+  return text;
+}
+
+function cleanSayRomanized(text: string, devanagari: string): string {
+  if (hasDevanagari(text) && hasLatin(text)) {
+    const parenthetical = /^([^(]+?)\s*\(([^()]+)\)$/u.exec(text);
+    if (parenthetical) {
+      const left = parenthetical[1]!.trim();
+      const right = parenthetical[2]!.trim();
+      if (hasLatin(left) && !hasDevanagari(left) && hasDevanagari(right) && !hasLatin(right)) return left;
+      if (hasDevanagari(left) && !hasLatin(left) && hasLatin(right) && !hasDevanagari(right)) return right;
+    }
+  }
+  if ((hasDevanagari(text) || !hasLatin(text)) && hasDevanagari(devanagari) && !hasLatin(devanagari)) {
+    const derived = romanizeDevanagari(devanagari).trim();
+    if (hasLatin(derived) && !hasDevanagari(derived)) return derived;
+  }
+  return text;
+}
+
+export type LearnerCorrectionFields = {
+  youSaid: string;
+  sayDevanagari: string;
+  sayRomanized: string;
+  sayEnglish?: string;
+  note?: string;
+};
+
+/**
+ * Turns the flat correction fields Asha's backend reports, through the
+ * `show_learner_correction` tool or the per-line correction check, into a
+ * correction the transcript can draw. Null when they break the display rules.
+ */
+export function learnerCorrectionFromFields(fields: LearnerCorrectionFields): StructuredCorrection | null {
+  const youSaid = parseYouSaid(fields.youSaid);
+  const sayDevanagari = cleanSayDevanagari(fields.sayDevanagari);
+  const sayRomanized = cleanSayRomanized(fields.sayRomanized, sayDevanagari);
+  const baseSay = { devanagari: sayDevanagari, romanized: sayRomanized };
+  const fullSay = fields.sayEnglish ? { ...baseSay, english: fields.sayEnglish } : baseSay;
+  const withNote = fields.note ? { note: fields.note } : {};
+  // Optional `sayEnglish` and `note` are display colour: drop either or both independently if they break display rules.
+  return sanitizeStructuredCorrection({ youSaid, say: fullSay, ...withNote })
+    ?? (fields.note ? sanitizeStructuredCorrection({ youSaid, say: fullSay }) : null)
+    ?? (fields.sayEnglish && fields.note ? sanitizeStructuredCorrection({ youSaid, say: baseSay, ...withNote }) : null)
+    ?? (fields.sayEnglish ? sanitizeStructuredCorrection({ youSaid, say: baseSay }) : null);
 }
 
 function validSavedPhrase(phrase: SavedPhrase | undefined | null): phrase is SavedPhrase {
@@ -368,6 +454,25 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
         progress.length ? `Recorded practice for ${progress.map((entry) => entry.title).join(', ')}.` : 'No lesson progress was recorded.',
       ];
       return { summary: parts.join(' '), savedPhrases: saved, progressUpdates: progress };
+    },
+    show_learner_correction(raw) {
+      const args = parseArguments(raw, {
+        youSaid: { type: 'string', max: 200, required: true },
+        sayDevanagari: { type: 'string', max: 200, required: true },
+        sayRomanized: { type: 'string', max: 200, required: true },
+        sayEnglish: { type: 'string', max: 200 },
+        note: { type: 'string', max: 300 },
+      });
+      if (!environment.showCorrection) return { error: 'display_unavailable' };
+      const correction = learnerCorrectionFromFields({
+        youSaid: args.youSaid as string,
+        sayDevanagari: args.sayDevanagari as string,
+        sayRomanized: args.sayRomanized as string,
+        ...(args.sayEnglish ? { sayEnglish: args.sayEnglish as string } : {}),
+        ...(args.note ? { note: args.note as string } : {}),
+      });
+      if (!correction) return { error: 'invalid_correction' };
+      return environment.showCorrection(correction) ? { status: 'shown' } : { status: 'not_shown', reason: 'limit_reached' };
     },
   };
 

@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { BOLO_TOOLS, createLiveCostBudget, createLiveRoutes, LIVE_REQUEST_TIMEOUT_MS, readLiveCostLimits, safetyIdentifier, sanitizeLiveHistory } from '../backend/live';
+import { BOLO_CORRECTION_TOOL, BOLO_TOOLS, createLiveCostBudget, createLiveRoutes, LIVE_REQUEST_TIMEOUT_MS, readLiveCostLimits, safetyIdentifier, sanitizeLiveHistory } from '../backend/live';
 
 const sdp = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
 const validBody = { clientId: 'mobile-client-123', offerSdp: sdp, responseLanguage: 'en' };
@@ -471,5 +471,42 @@ describe('live cost limit configuration', () => {
     expect(budget.reserve(null, limits, firstDay)).toBe('ok');
     expect(budget.reserve(null, limits, firstDay)).toBe('daily');
     expect(budget.reserve('198.51.100.10', limits, nextDay)).toBe('ok');
+  });
+});
+
+describe('transcript correction tool', () => {
+  it('adds show_learner_correction and its instructions only when the client declares it with clientTools', async () => {
+    const { deps, call } = setup();
+    expect((await call({ body: { ...validBody, clientTools: true, inlineCorrections: true } })).status).toBe(200);
+    const request = sentRequest(deps);
+    const responses = request.session.delegation.responses;
+    expect(responses.tools).toEqual([...BOLO_TOOLS, BOLO_CORRECTION_TOOL]);
+    expect(BOLO_CORRECTION_TOOL.parameters.required).toEqual(['youSaid', 'sayDevanagari', 'sayRomanized']);
+    expect(responses.instructions).toContain('show_learner_correction');
+    expect(responses.instructions).toContain('still give the correction in your spoken answer');
+    expect(request.session.instructions).toContain('show a correction under the learner’s line');
+    // A concrete hand-off rule: the voice model must not correct by itself, or nothing reaches the app.
+    expect(request.session.instructions).toContain('Delegate before you say the correction');
+    expect(request.session.instructions).toContain('Never correct the learner’s Hindi without delegating it first.');
+    expect(responses.instructions).toContain('before you write your answer');
+  });
+
+  it('leaves the request unchanged for builds that do not declare it', async () => {
+    const withTools = setup();
+    await withTools.call({ body: { ...validBody, clientTools: true } });
+    const declaredOff = setup();
+    await declaredOff.call({ body: { ...validBody, clientTools: true, inlineCorrections: false } });
+    expect(sentRequest(declaredOff.deps).session).toEqual(sentRequest(withTools.deps).session);
+    expect(sentRequest(withTools.deps).session.delegation.responses.tools).toEqual(BOLO_TOOLS);
+    expect(JSON.stringify(sentRequest(withTools.deps).session)).not.toContain('show_learner_correction');
+  });
+
+  it('ignores the declaration without clientTools and rejects a non-boolean value', async () => {
+    const noTools = setup();
+    await noTools.call({ body: { ...validBody, inlineCorrections: true } });
+    expect(sentRequest(noTools.deps).session.delegation.responses).not.toHaveProperty('tools');
+    expect(JSON.stringify(sentRequest(noTools.deps).session)).not.toContain('show_learner_correction');
+    const invalid = setup();
+    expect((await invalid.call({ body: { ...validBody, clientTools: true, inlineCorrections: 'yes' } })).status).toBe(400);
   });
 });

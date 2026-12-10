@@ -206,11 +206,13 @@ describe('local progress storage', () => {
   it('requires the current versioned AI consent record', () => {
     const current = createAiConsentRecord(new Date('2026-07-13T20:00:00.000Z'));
 
-    expect(AI_CONSENT_VERSION).toBe(10);
+    expect(AI_CONSENT_VERSION).toBe(11);
     expect(current).toEqual({ version: AI_CONSENT_VERSION, acceptedAt: '2026-07-13T20:00:00.000Z' });
     expect(sanitizeAiConsent(JSON.stringify(current))).toEqual(current);
     expect(sanitizeAiConsent('true')).toBeNull();
     expect(sanitizeAiConsent(JSON.stringify({ ...current, version: 8 }))).toBeNull();
+    // Version 10 did not cover the per-turn caption check on live voice calls.
+    expect(sanitizeAiConsent(JSON.stringify({ ...current, version: 10 }))).toBeNull();
     expect(sanitizeAiConsent('{"version":0,"acceptedAt":"2026-07-13T20:00:00.000Z"}')).toBeNull();
     expect(sanitizeAiConsent('{"version":1,"acceptedAt":"not-a-date"}')).toBeNull();
   });
@@ -459,4 +461,20 @@ it('drops attempt totals when the persisted checkpoint position is invalid', () 
     expect(progress.chai?.lastBeatIndex).toBe(0);
     expect(progress.chai?.attempt).toBeUndefined();
   }
+});
+
+describe('corrections on a learner voice line', () => {
+  it('keeps valid corrections, drops malformed ones, and never keeps them on an Asha line', () => {
+    const correction = { youSaid: { devanagari: 'डालो' }, say: { devanagari: 'डालिए', romanized: 'daaliye' }, note: 'Polite form.' };
+    const history = sanitizeChatHistory(JSON.stringify([
+      { id: 'you-voice', role: 'you', text: 'चाय में चीनी कम डालो', corrections: [correction, { youSaid: {}, say: {} }] },
+      { id: 'you-bad', role: 'you', text: 'namaste', corrections: 'nope' },
+      { id: 'asha-voice', role: 'asha', text: 'Say डालिए.', language: 'en', corrections: [correction] },
+    ]));
+    expect(history).toEqual([
+      { id: 'you-voice', role: 'you', text: 'चाय में चीनी कम डालो', corrections: [correction] },
+      { id: 'you-bad', role: 'you', text: 'namaste' },
+      { id: 'asha-voice', role: 'asha', text: 'Say डालिए.', language: 'en' },
+    ]);
+  });
 });
