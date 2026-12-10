@@ -1,4 +1,4 @@
-import { learnerLineCorrections } from '@/lib/inline-corrections';
+import { learnerLineHasCorrection } from '@/lib/inline-corrections';
 import {
   addLiveCorrection,
   liveCorrectionEntries,
@@ -164,7 +164,9 @@ async function check(turn: LiveTurn, state: TurnState, key: string, current: Lin
       recordLiveLineCheckOutcome('drop:has_tool');
       return;
     }
-    if (!learnerLineCorrections(row.text, [correction], 'both').matched.length) {
+    // Judged on the caption itself, not on what can be underlined: a phrase that
+    // crosses scripts is still stored, and the line then shows the correction link.
+    if (!learnerLineHasCorrection(row.text, correction)) {
       recordLiveLineCheckOutcome('drop:no_match');
       return;
     }
@@ -201,7 +203,9 @@ function evaluate() {
   const now = Date.now();
   const turns = liveTurns(latest).slice(-RECENT_TURNS);
   const recent = new Set(turns.map((turn) => turn.id));
-  for (const id of states.keys()) if (!recent.has(id)) states.delete(id);
+  // A check still in flight stays counted after its turn leaves this window, so
+  // the wait after a call does not end, and abort it, before it has answered.
+  for (const [id, state] of states) if (!recent.has(id) && !state.pending) states.delete(id);
   let nextDue = Number.POSITIVE_INFINITY;
   for (const turn of turns) {
     const key = `${turn.line}\n${turn.reply}`;

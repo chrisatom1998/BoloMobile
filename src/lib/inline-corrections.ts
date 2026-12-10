@@ -93,6 +93,23 @@ export function learnerLineCorrections(
   return { pieces, matched: ranges.map((range) => range.correction).sort((a, b) => a - b) };
 }
 
+/**
+ * Whether the line itself holds the correction's "you said" words. Unlike
+ * `learnerLineCorrections` this does not depend on how the line is displayed:
+ * a phrase that crosses scripts ("office जाता है") sits in two display runs, so
+ * it can never be underlined, yet the learner did say it. Both sides are
+ * compared in the app's own Latin spelling, on whole words.
+ */
+export function learnerLineHasCorrection(text: string, correction: StructuredCorrection) {
+  if (learnerLineCorrections(text, [correction], 'both').matched.length > 0) return true;
+  const latin = (value: string) => romanizeDevanagari(value.normalize('NFC')).replace(/\s+/gu, ' ').trim();
+  const source = latin(text);
+  return [correction.youSaid.romanized, correction.youSaid.devanagari].some((value) => {
+    const needle = value ? latin(value) : '';
+    return needle !== '' && findWholeWord(source, needle, [], 0, true) >= 0;
+  });
+}
+
 export function inlineCorrectionKey(messageId: string, index: number) {
   return `${messageId}\u0000${index}`;
 }

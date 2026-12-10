@@ -394,6 +394,62 @@ describe('live line checks', () => {
     }
   });
 
+  it('waits after hang-up for a slow check on a turn that newer turns have pushed out of the window', async () => {
+    const answers: ((value: { correction: typeof FIELDS | null }) => void)[] = [];
+    const request = jest.fn<ReturnType<Request>, Parameters<Request>>(() => new Promise((resolve) => { answers.push(resolve); }));
+    resetLiveCorrections();
+    startLiveLineChecks({ clientId: 'client-12345678', request });
+    const rows = [...turn];
+    withLiveCorrections(rows);
+    await jest.advanceTimersByTimeAsync(LINE_CHECK_SETTLE_MS);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    // The first check is still out when three more turns arrive and are answered.
+    for (const n of [2, 3, 4]) {
+      rows.push(you(`y${n}`, `namaste ${n}`), asha(`a${n}`, 'Bahut achchha.'));
+      withLiveCorrections(rows);
+      await jest.advanceTimersByTimeAsync(LINE_CHECK_SETTLE_MS);
+    }
+    expect(request).toHaveBeenCalledTimes(4);
+    answers.slice(1).forEach((answer) => answer({ correction: null }));
+    await settle();
+
+    finishLiveLineChecks();
+    await settle();
+    expect(request.mock.calls[0]![1]!.aborted).toBe(false);
+
+    answers[0]!({ correction: FIELDS });
+    await settle();
+    expect(mockRecordOutcome).toHaveBeenCalledWith('stored');
+    expect(liveCorrectionEntries()).toEqual([]);
+  });
+
+  it('stores a correction whose words cross from Latin into Devanagari in the caption', async () => {
+    const fields = { youSaid: 'office जाता है', sayDevanagari: 'ऑफ़िस जाती है', sayRomanized: 'office jaatee hai' };
+    const correction = learnerCorrectionFromFields(fields);
+    expect(correction).not.toBeNull();
+    const line = 'मेरी बहन office जाता है';
+    // The words sit in two display runs, so there is nothing to underline.
+    expect(learnerLineCorrections(line, [correction!], 'both').matched).toEqual([]);
+
+    start(fields);
+    const rows = [you('y1', line), asha('a1', 'Say ऑफ़िस जाती है.')];
+    withLiveCorrections(rows);
+    await jest.advanceTimersByTimeAsync(LINE_CHECK_SETTLE_MS);
+    await settle();
+    expect(mockRecordOutcome).toHaveBeenCalledWith('stored');
+    expect(withLiveCorrections(rows)[0]!.corrections).toEqual([correction]);
+
+    // Words the caption does not hold are still refused.
+    mockRecordOutcome.mockClear();
+    start(fields);
+    withLiveCorrections([you('y1', 'मेरी बहन school जाता है'), asha('a1', 'Say ऑफ़िस जाती है.')]);
+    await jest.advanceTimersByTimeAsync(LINE_CHECK_SETTLE_MS);
+    await settle();
+    expect(mockRecordOutcome).toHaveBeenCalledWith('drop:no_match');
+    expect(liveCorrectionEntries()).toEqual([]);
+  });
+
   it('aborts a stalled post-disconnect check after the grace window and records err:timeout', async () => {
     const request = jest.fn<ReturnType<Request>, Parameters<Request>>(() => new Promise(() => undefined));
     resetLiveCorrections();
