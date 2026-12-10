@@ -38,6 +38,13 @@ export const lightColors = {
   /** Readable text on goldSoft surfaces. */
   goldText: '#6B4A10',
 
+  /** Soft lift under flat white surfaces (chips, path pills, rows). */
+  shadow: 'rgba(23, 37, 35, 0.07)',
+  /** Deeper lift under the one rust card on a screen. */
+  brandShadow: 'rgba(146, 58, 35, 0.28)',
+  /** Dims the screen behind a pull-down sheet. */
+  scrim: 'rgba(23, 37, 35, 0.36)',
+
   /** Neutral progress-track fill behind coloured bars. */
   track: '#EDE6DC',
 
@@ -128,16 +135,8 @@ export const layout = {
   composerLines: 3,
   /** Extra room so the last composer line clears the field's own padding. */
   composerLineSlack: spacing.lg,
-  /** Asha's portrait diameter on the Today hero (Option A mockup); the rings sit half and a full `todayRingGap` outside it. */
-  todayPortraitSize: 200,
-  /** Today portrait at accessibility text sizes and on 360pt phones: leaves room for the copy below. */
-  todayPortraitSizeCompact: 148,
-  /** Space between the Today portrait and its outer status ring. */
-  todayRingGap: 20,
-  /** Next lesson row body: the 44pt goal ring plus the row's own padding. */
+  /** Tall list row: a 44pt control plus the row's own padding. */
   nextRowMinHeight: 72,
-  /** The compact "Then: …" row under the next-step row in the collapsed card. Informational, so it only needs the touch-target height. */
-  nextUpRowMinHeight: 44,
   /**
    * Expo web draws the tab bar as a fixed pill at the top of the page (24px down, 40px tall) instead of a bottom bar.
    * Today's content starts below its bottom edge on web only; native tabs sit at the bottom and need no inset.
@@ -145,23 +144,17 @@ export const layout = {
   webTabBarInset: 64,
   /** Status pill on the Today hero (live sessions only): a readout, not a control, so it sits below the touch target. */
   statusPillMinHeight: 32,
-  /** Step marker on the Today steps list. */
-  stepDotSize: 22,
-  /** Asha's small portrait on the SPEAK step invite. */
+  /** Height of a lesson pill on the Today path, and the diameter of the round review button beside it. */
+  pathPillMinHeight: 76,
+  /** Asha's small portrait on a Today path pill. */
   ashaInvitePortraitSize: 48,
   /** Status dot inside the LISTENING/SPEAKING pill, same as the Asha screen's. */
   statusDotSize: 8,
-  /** Chevron glyph inside the 44pt expand toggle on the Next lesson row. */
+  /** Chevron glyph at the end of a list row. */
   chevronIconSize: 22,
-  /** Brand-soft circle behind the play glyph on the Next lesson row's Start affordance. */
-  playCircleSize: 28,
-  /** Play glyph inside `playCircleSize`. */
+  /** Play glyph on the Today card's start button. */
   playIconSize: 14,
-  /** Check glyph centred in the 44pt goal ring once the daily goal is met. */
-  goalCheckIconSize: 18,
-  /** Arrow glyph beside the label on the Next lesson panel's outline button. */
-  arrowIconSize: 18,
-  /** Flame glyph inside the streak pill on the Today top bar. */
+  /** Flame glyph inside the streak chip on the Today top bar. */
   streakIconSize: 18,
 } as const;
 
@@ -265,6 +258,19 @@ export function makeStyles<T extends NamedStyles>(factory: (colors: ThemeColors)
   };
 }
 
+/**
+ * The soft lift under a flat white surface (card, list row, chip). Surfaces carry this
+ * instead of an outline; spread it into a style whose background is `paperRaised`.
+ */
+export function lift(c: ThemeColors) {
+  return { boxShadow: `0 2px 10px ${c.shadow}` } as const;
+}
+
+/** The deeper lift under the one rust card on a screen. */
+export function brandLift(c: ThemeColors) {
+  return { boxShadow: `0 10px 24px ${c.brandShadow}` } as const;
+}
+
 export function createSharedStyles(c: ThemeColors) {
   return {
     screen: {
@@ -272,9 +278,8 @@ export function createSharedStyles(c: ThemeColors) {
       backgroundColor: c.background,
     },
     card: {
-      backgroundColor: c.paper,
-      borderColor: c.line,
-      borderWidth: StyleSheet.hairlineWidth,
+      backgroundColor: c.paperRaised,
+      ...lift(c),
       borderRadius: radius.lg,
       borderCurve: 'continuous',
       padding: spacing.lg,
@@ -282,8 +287,7 @@ export function createSharedStyles(c: ThemeColors) {
     },
     elevatedCard: {
       backgroundColor: c.paperRaised,
-      borderColor: c.line,
-      borderWidth: 1,
+      ...lift(c),
       borderRadius: radius.lg,
       borderCurve: 'continuous',
     },

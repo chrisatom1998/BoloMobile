@@ -4,6 +4,18 @@ Rule one: keep the orange, serif, original look. Warm cream paper, rust brand, G
 
 Everything below lives in `src/theme.ts`. Screens use these tokens, never a raw size, weight or hex.
 
+## Layout patterns
+
+The structure follows a course-path app; the colours and type stay Bolo's.
+
+- **Surfaces are flat and lifted.** Cards, list rows and chips are `paperRaised` with `...lift(c)` (one soft shadow) and no outline. Outlines stay only on things you type in or pick from: text fields, answer choices, segmented controls and `secondary` buttons.
+- **Rust marks the current step.** Today's current pill and its opened card, and the week on Progress, are the only `brand` fills, with `...brandLift(c)`. A button on rust is white.
+- **Today is a path.** Plans chip and streak chip on top, a thin plan progress bar, the plan title, then the plan's lessons as same-width pills staggered left and right, each with Asha in a different pose (`assets/images/asha-pose-*.jpg`, one per lesson in a plan). The current step is the rust pill; tapping it opens its details and the start button underneath. Due phrases sit on a round button beside the path, and Asha floats in the bottom corner. At accessibility text sizes the stagger is dropped and pills go full width.
+- **Badges.** In lesson lists a 28 pt circle marks a lesson: gold with a check when done, rust with a white numeral when current, `track` with a muted numeral otherwise. On the Today path a done pill carries a small gold check on its corner.
+- **The Plans chip pulls down a sheet** (`PlanPickerSheet`): a cream panel hanging from the top edge over a `scrim`, one lifted row per plan with the same badges, the plan on Today tinted `brandSoft`. Picking a plan saves it as `learnerProfile.focusPlanId`, which puts that plan first on the path until it is finished.
+- **Chips** are white pills with the lift; the selected chip is ink.
+- **Progress** is shown as a thin 6 pt bar on `track`, filled in rust.
+
 ## Type roles (`type`)
 
 | Role | Face | Size / line | Weight | Use |
@@ -36,7 +48,7 @@ Selected means ink: an ink fill with white text on chips and segmented controls,
 | Variant | Look | Use |
 | --- | --- | --- |
 | `primary` | Rust fill, white `label`, 52 pt, radius `md` | The one main action on a cream screen |
-| `primaryOnBrand` | Gold fill, ink text | Only on rust surfaces |
+| `primaryOnBrand` | Gold fill, ink text (white fill on the Today card) | Only on rust surfaces |
 | `secondary` | Paper fill, 1 pt `lineStrong` border, ink text | Again, Hint, Record pronunciation, settings actions |
 | `quiet` | Text only, `brandText` | Links, Done, All plans |
 | `positive` | Forest fill, white text | Only the "Got it" grade |

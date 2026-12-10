@@ -13,7 +13,7 @@ import { observe } from '@/lib/observability';
 import { hapticSuccess, hapticWarning } from '@/lib/haptics';
 import { hasOfflineSpeech, stopSpeaking } from '@/lib/speech';
 import { useAppState } from '@/state/app-state';
-import { hindiType, makeStyles, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
+import { hindiType, makeStyles, radius, spacing, useSharedStyles, useTheme, type, buttons, lift } from '@/theme';
 
 const BUNDLED_NAME_TEMPLATE = 'मेरा नाम ... है।';
 const EXACT_NAME_CLIPS = new Set(['मेरा नाम क्रिस है।', 'मेरा नाम एक कमरा है।', BUNDLED_NAME_TEMPLATE]);
@@ -239,7 +239,7 @@ const useStyles = makeStyles((c) => ({
   mastery: { ...type.label, color: c.muted, fontWeight: '700' },
   track: { height: 8, borderRadius: radius.pill, overflow: 'hidden', backgroundColor: c.line },
   trackFill: { height: '100%', borderRadius: radius.pill, backgroundColor: c.forest },
-  card: { backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', minHeight: 240, justifyContent: 'center', gap: spacing.xl, padding: spacing.xl },
+  card: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', minHeight: 240, justifyContent: 'center', gap: spacing.xl, padding: spacing.xl },
   prompt: { ...type.display, color: c.ink, textAlign: 'center' },
   answer: { alignItems: 'center', gap: spacing.sm },
   hindi: { ...hindiType(28), color: c.ink, textAlign: 'center' },

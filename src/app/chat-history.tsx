@@ -13,7 +13,7 @@ import { ashaSessionLogEnabled } from '@/lib/asha-session-log';
 import { clearAshaSessionContentForRows } from '@/lib/asha-session-log-store';
 import { useAshaVoiceSession } from '@/state/asha-voice-session';
 import { useAppState } from '@/state/app-state';
-import { buttons, layout, makeStyles, radius, spacing, useSharedStyles, useTheme, type } from '@/theme';
+import { buttons, layout, makeStyles, radius, spacing, useSharedStyles, useTheme, type, lift } from '@/theme';
 
 function plural(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
@@ -281,7 +281,7 @@ const useStyles = makeStyles((c) => ({
   content: { padding: spacing.xl, paddingBottom: spacing.xxl, gap: spacing.lg },
   list: { gap: spacing.sm },
   sectionTitle: { ...type.headline, color: c.ink },
-  row: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: c.line, backgroundColor: c.paper, padding: spacing.lg },
+  row: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), padding: spacing.lg },
   // The current item in a list: brandSoft fill with a rust left bar (docs/design-system.md).
   rowCurrent: { backgroundColor: c.brandSoft, borderColor: c.brandSoft, borderLeftColor: c.brand, borderLeftWidth: spacing.xs },
   rowIcon: { width: spacing.xxl, height: spacing.xxl, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brandSoft },

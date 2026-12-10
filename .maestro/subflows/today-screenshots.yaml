@@ -8,22 +8,17 @@ appId: com.bolo.hindi
     timeout: 15000
     optional: true
 - takeScreenshot:
-    path: today/first-run-collapsed
+    path: today/first-run-path
 - tapOn:
-    id: "today-next-toggle"
+    id: "today-next-row"
     optional: true
 - extendedWaitUntil:
     visible:
-      id: "today-next-details"
+      id: "today-next-step"
     timeout: 8000
     optional: true
 - takeScreenshot:
-    path: today/first-run-expanded
+    path: today/first-run-step-open
 - tapOn:
-    id: "today-next-toggle"
-    optional: true
-- extendedWaitUntil:
-    notVisible:
-      id: "today-next-details"
-    timeout: 8000
+    id: "today-next-row"
     optional: true

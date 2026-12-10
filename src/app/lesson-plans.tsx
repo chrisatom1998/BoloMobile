@@ -1,5 +1,6 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
+import { Check, ChevronRight } from 'lucide-react-native';
 import { useState } from 'react';
 import { Platform, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,7 +13,7 @@ import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { currentLessonPlan, inProgressLesson } from '@/lib/lesson-path';
 import type { SceneProgress } from '@/state/app-state-types';
 import { useAppState } from '@/state/app-state';
-import { makeStyles, radius, spacing, useSharedStyles, type, buttons } from '@/theme';
+import { buttons, layout, lift, makeStyles, radius, spacing, type NamedStyles, type, useSharedStyles, useTheme } from '@/theme';
 
 /** Scroll distance after which the plan's large in-page title has left the screen. */
 const DETAIL_TITLE_SCROLL_OFFSET = 120;
@@ -21,6 +22,7 @@ export default function LessonPlansScreen() {
   const router = useRouter();
   const { planId } = useLocalSearchParams<{ planId?: string }>();
   const styles = useStyles();
+  const { colors } = useTheme();
   const sharedStyles = useSharedStyles();
   const insets = useSafeAreaInsets();
   const largeTextLayout = useLargeTextLayout();
@@ -94,7 +96,6 @@ export default function LessonPlansScreen() {
               ]}
               testID={`lesson-plan-${plan.id}`}
             >
-              <View style={[styles.planAccent, { backgroundColor: plan.color }]} />
               <View style={styles.planTopline}>
                 <Text style={[styles.planOrder, isCurrent && styles.planOrderCurrent]}>Plan {String(plan.order).padStart(2, '0')}{status ? ` · ${status}` : ''}</Text>
                 {completed > 0 || isCurrent ? <Text style={styles.planMeta}>{completed}/{plan.lessonIds.length} complete</Text> : null}
@@ -105,13 +106,14 @@ export default function LessonPlansScreen() {
                   <Text style={[styles.planTitle, !isCurrent && styles.planTitleCompact]}>{plan.title}</Text>
                   {isCurrent ? <Text style={styles.planSubtitle}>{plan.subtitle}</Text> : null}
                 </View>
+                {isCurrent ? null : <ChevronRight color={colors.mutedSoft} size={layout.chevronIconSize} />}
               </View>
               {isCurrent ? (
                 <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.track}>
-                  <View style={[styles.fill, { backgroundColor: plan.color, width: `${percent}%` }]} />
+                  <View style={[styles.fill, { width: `${percent}%` }]} />
                 </View>
               ) : null}
-              <Text style={styles.planAction}>{action} →</Text>
+              {isCurrent ? <Text style={styles.planAction}>{action} →</Text> : null}
             </PressableFeedback>
           );
         })}
@@ -139,7 +141,7 @@ export default function LessonPlansScreen() {
                 <Text style={styles.sceneTitle}>{scene.title}</Text>
                 <Text style={styles.planSubtitle}>{scene.subtitle} · {scene.level}{done ? ' · Done' : ''}</Text>
               </View>
-              <Text style={styles.lessonArrow}>›</Text>
+              <ChevronRight color={colors.mutedSoft} size={layout.chevronIconSize} />
             </PressableFeedback>
           );
         })}
@@ -150,6 +152,7 @@ export default function LessonPlansScreen() {
 
 function PlanLessons({ plan, router, sceneProgress }: { plan: LessonPlan; router: ReturnType<typeof useRouter>; sceneProgress: Record<string, SceneProgress> }) {
   const styles = useStyles();
+  const { colors } = useTheme();
   const sharedStyles = useSharedStyles();
   const insets = useSafeAreaInsets();
   const largeTextLayout = useLargeTextLayout();
@@ -211,7 +214,7 @@ function PlanLessons({ plan, router, sceneProgress }: { plan: LessonPlan; router
           <Text style={styles.detailSummaryPercent}>{percent}%</Text>
         </View>
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.track}>
-          <View style={[styles.fill, { backgroundColor: plan.color, width: `${percent}%` }]} />
+          <View style={[styles.fill, { width: `${percent}%` }]} />
         </View>
         <Text style={styles.detailCue}>
           {nextLessonIndex < 0
@@ -238,13 +241,17 @@ function PlanLessons({ plan, router, sceneProgress }: { plan: LessonPlan; router
               onPress={() => router.push({ pathname: '/scene/[id]', params: { id: lesson.id } })}
               style={[styles.lessonCard, isCurrent && styles.lessonCardCurrent, largeTextLayout && styles.lessonCardLarge]}
             >
-              <Text style={[styles.lessonNumberText, isComplete && styles.lessonNumberTextComplete, isCurrent && styles.lessonNumberTextCurrent]}>{String(index + 1).padStart(2, '0')}</Text>
+              <View style={[styles.lessonBadge, isComplete && styles.lessonBadgeComplete, isCurrent && !isComplete && styles.lessonBadgeCurrent]}>
+                {isComplete
+                  ? <Check color={colors.ink} size={14} strokeWidth={3.2} />
+                  : <Text style={[styles.lessonNumberText, isCurrent && styles.lessonNumberTextCurrent]}>{index + 1}</Text>}
+              </View>
               <View style={styles.lessonCopy}>
                 <Text style={styles.lessonStatus}>{status} · {lesson.beats.length} turns</Text>
                 <Text style={styles.lessonTitle}>{lesson.title}</Text>
                 <Text style={styles.lessonSubtitle}>{lesson.subtitle}</Text>
               </View>
-              <Text style={styles.lessonArrow}>›</Text>
+              <ChevronRight color={colors.mutedSoft} size={layout.chevronIconSize} />
             </PressableFeedback>
           );
         })}
@@ -253,7 +260,9 @@ function PlanLessons({ plan, router, sceneProgress }: { plan: LessonPlan; router
   );
 }
 
-const useStyles = makeStyles((c) => ({
+const useStyles = makeStyles((c) => {
+  const raised = lift(c);
+  return {
   content: { padding: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.xxl, gap: spacing.md },
   detailContent: { padding: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.xxl, gap: spacing.md },
   heading: { width: '100%', flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md },
@@ -270,28 +279,29 @@ const useStyles = makeStyles((c) => ({
   backButton: { minHeight: 48, alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: spacing.sm },
   backButtonText: buttons.quietText,
   plans: { width: '100%', gap: spacing.md },
-  detailSummary: { width: '100%', gap: spacing.sm, borderRadius: radius.lg, backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, padding: spacing.md },
+  detailSummary: { width: '100%', gap: spacing.sm, borderRadius: radius.lg, backgroundColor: c.paperRaised, padding: spacing.lg, ...raised },
   detailSummaryTopline: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm },
   detailSummaryLabel: { ...type.label, color: c.ink, fontWeight: '700' },
   detailSummaryPercent: { ...type.label, color: c.brandText, fontVariant: ['lining-nums', 'tabular-nums'], fontWeight: '700' },
   detailCue: { ...type.caption, color: c.muted },
   lessons: { width: '100%', gap: spacing.sm },
-  lessonCard: { width: '100%', minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, padding: spacing.md },
-  lessonCardCurrent: { backgroundColor: c.brandSoft, borderLeftWidth: 4, borderLeftColor: c.brand },
+  lessonCard: { width: '100%', minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, padding: spacing.md, ...raised },
+  lessonCardCurrent: { backgroundColor: c.brandSoft },
   lessonCardLarge: { alignItems: 'flex-start', minHeight: 96, padding: spacing.lg },
-  lessonNumberText: { ...type.bodyLarge, minWidth: 28, color: c.mutedSoft, fontFamily: 'Georgia', fontVariant: ['lining-nums', 'tabular-nums'], fontWeight: '700' },
-  lessonNumberTextComplete: { color: c.forestText },
-  lessonNumberTextCurrent: { color: c.ink },
+  // Same badge as the Today path: gold check when done, rust for the current lesson, quiet otherwise.
+  lessonBadge: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.track },
+  lessonBadgeComplete: { backgroundColor: c.gold },
+  lessonBadgeCurrent: { backgroundColor: c.brand },
+  lessonNumberText: { ...type.caption, fontWeight: '600', color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
+  lessonNumberTextCurrent: { color: c.white },
   lessonCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
   lessonStatus: { ...type.eyebrow, color: c.brandText },
   lessonTitle: { ...type.headline, color: c.ink },
   lessonSubtitle: { ...type.caption, color: c.muted },
-  lessonArrow: { ...type.headline, color: c.mutedSoft, fontWeight: '400' },
-  planCard: { width: '100%', position: 'relative', overflow: 'hidden', borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, padding: spacing.md, gap: spacing.sm },
-  planCardCurrent: { borderColor: c.brand, backgroundColor: c.brandSoft },
-  planCardCompact: { gap: spacing.xs, paddingVertical: spacing.sm },
+  planCard: { width: '100%', borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, padding: spacing.md, gap: spacing.sm, ...raised },
+  planCardCurrent: { backgroundColor: c.brandSoft, padding: spacing.lg },
+  planCardCompact: { gap: spacing.xs },
   planCardLarge: { padding: spacing.lg, gap: spacing.sm },
-  planAccent: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4 },
   planTopline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm },
   planOrder: { ...type.eyebrow, color: c.brandText },
   planOrderCurrent: { color: c.brandText },
@@ -301,11 +311,12 @@ const useStyles = makeStyles((c) => ({
   planTitle: { ...type.headline, color: c.ink },
   planTitleCompact: { ...type.headline },
   planSubtitle: { ...type.caption, color: c.muted },
-  track: { width: '100%', height: 7, overflow: 'hidden', borderRadius: radius.pill, backgroundColor: c.backgroundWarm },
-  fill: { height: '100%', borderRadius: radius.pill },
+  track: { width: '100%', height: 6, overflow: 'hidden', borderRadius: radius.pill, backgroundColor: c.track },
+  fill: { height: '100%', borderRadius: radius.pill, backgroundColor: c.brand },
   planAction: { ...type.caption, color: c.brandText, fontWeight: '700' },
   sceneShelfHeading: { width: '100%', gap: spacing.xs, marginTop: spacing.lg },
   sceneShelfTitle: { ...type.title, maxWidth: 320, textAlign: 'left' },
-  sceneCard: { width: '100%', minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, padding: spacing.md },
-  sceneTitle: { ...type.bodyLarge, color: c.ink, fontFamily: 'Georgia', fontWeight: '700' },
-}));
+  sceneCard: { width: '100%', minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, padding: spacing.md, ...raised },
+  sceneTitle: { ...type.label, color: c.ink },
+  } satisfies NamedStyles;
+});

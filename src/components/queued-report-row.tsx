@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import type { OutboxEntry } from '@/lib/sync-outbox';
-import { makeStyles, radius, spacing, useTheme, type } from '@/theme';
+import { makeStyles, radius, spacing, useTheme, type, lift } from '@/theme';
 
 const EXCERPT_CHARACTERS = 80;
 
@@ -63,7 +63,7 @@ export function QueuedReportRow({ entry, onDiscard, onRetry, tone = 'light' }: {
 }
 
 const useStyles = makeStyles((c) => ({
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, borderRadius: radius.md, borderCurve: 'continuous', borderWidth: 1, borderColor: c.line, backgroundColor: c.paperRaised, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   rowDark: { borderColor: c.nightLine, backgroundColor: c.nightSurface },
   copy: { flex: 1, gap: spacing.xs },
   excerpt: { ...type.caption, color: c.ink },

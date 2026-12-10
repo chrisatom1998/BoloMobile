@@ -11,7 +11,7 @@ import {
 } from '@/data/pronunciation-phrases';
 import { hapticSelect } from '@/lib/haptics';
 import { MASTERY_THRESHOLDS, masteryLevel, pronunciationStats, type PhraseProgress, type PronunciationProgress } from '@/lib/pronunciation-progress';
-import { hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type, useTheme } from '@/theme';
+import { hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type, useTheme, lift } from '@/theme';
 
 type Filter = 'all' | PronunciationCategoryId;
 
@@ -132,13 +132,13 @@ const useStyles = makeStyles((c) => ({
   saveWarning: { ...type.caption, color: c.danger },
   chipRow: { flexGrow: 0 },
   chips: { gap: spacing.sm, paddingRight: spacing.lg },
-  chip: { minHeight: layout.touchTarget, justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', borderWidth: 1, borderColor: c.lineStrong, backgroundColor: c.paper, paddingHorizontal: spacing.md },
-  chipSelected: { backgroundColor: c.ink, borderColor: c.ink },
+  chip: { minHeight: layout.touchTarget, justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingHorizontal: spacing.lg, ...lift(c) },
+  chipSelected: { backgroundColor: c.ink },
   chipText: { ...type.label, color: c.ink },
   chipTextSelected: { color: c.white },
   section: { gap: spacing.sm },
   sectionTitle: { ...type.headline, color: c.ink },
-  card: { backgroundColor: c.paper, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', overflow: 'hidden' },
+  card: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', overflow: 'hidden' },
   row: { minHeight: layout.nextRowMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md, paddingHorizontal: spacing.lg },
   rowDivider: { borderTopWidth: 1, borderTopColor: c.line },
   rowText: { flex: 1, gap: spacing.xs },
