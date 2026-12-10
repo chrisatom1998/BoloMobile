@@ -449,6 +449,10 @@ it.each([0.1, 0.25, 0.5, 0.75, 1])('retains supported saved-phrase speed %s and 
 
 it('falls back to normal phrase speed for invalid saved preferences', () => {
   expect(sanitizeLearnerProfile(JSON.stringify({ phrasePlaybackRate: 90 })).phrasePlaybackRate).toBe(1);
+  // The plan picked on Today survives a reload; anything that is not a plan id is dropped.
+  expect(sanitizeLearnerProfile(JSON.stringify({ focusPlanId: 'food' })).focusPlanId).toBe('food');
+  expect(sanitizeLearnerProfile(JSON.stringify({ focusPlanId: 42 }))).not.toHaveProperty('focusPlanId');
+  expect(sanitizeLearnerProfile(JSON.stringify({ focusPlanId: '<script>' }))).not.toHaveProperty('focusPlanId');
 });
 
 

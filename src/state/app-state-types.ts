@@ -20,6 +20,8 @@ export type LearnerProfile = {
   primaryGoal: LearningGoal;
   responseLanguage: AshaResponseLanguage;
   microphoneTested: boolean;
+  /** The lesson plan picked from Today's Plans sheet. Unset until the learner picks one; setup clears it. */
+  focusPlanId?: string;
 };
 
 export type SceneAttempt = {

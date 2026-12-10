@@ -8,9 +8,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { JournalDisplay } from '@/components/journal-chrome';
 import { MotionReveal } from '@/components/motion';
+import { PlanPickerSheet } from '@/components/plan-picker-sheet';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { getScene } from '@/data/scenes';
-import { lessonPlans } from '@/data/lesson-plans';
+import { lessonPlans, type LessonPlan } from '@/data/lesson-plans';
 import { selectNextLesson } from '@/lib/lesson-path';
 import { useCalendarDay } from '@/hooks/use-calendar-day';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
@@ -79,11 +80,12 @@ export default function HomeScreen() {
     ? spacing.xxl
     : insets.bottom + nativeTabBarClearance + spacing.xxl;
   const largeTextLayout = useLargeTextLayout();
-  const { goal, learnerProfile, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews, phrases, practice, practiceHistory, reviewStreakDays, sceneProgress: savedSceneProgress, streak, streakDays } = state;
+  const { goal, learnerProfile, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews, phrases, practice, practiceHistory, reviewStreakDays, sceneProgress: savedSceneProgress, streak, streakDays, updateLearnerProfile } = state;
   const { mode: motionMode } = useMotionPreference(motionPreference);
   const sceneProgress = useMemo(() => savedSceneProgress ?? {}, [savedSceneProgress]);
   // The current step's pill opens its details and start button in place.
   const [stepOpen, setStepOpen] = useState(false);
+  const [plansOpen, setPlansOpen] = useState(false);
   const openLesson = useCallback((lessonId: string) => router.push({ pathname: '/scene/[id]', params: { id: lessonId } }), [router]);
   const openPlan = useCallback((planId: string) => router.push({ pathname: '/lesson-plans', params: { planId } }), [router]);
   // A minimized session expands the way the floating bubble does, which also brings the Asha screen back.
@@ -137,6 +139,18 @@ export default function HomeScreen() {
     };
   }, [learnerProfile, sceneProgress]);
   const currentPlan = lessonSelection.plan;
+  // Picking a plan in the sheet puts it at the front of the path, so Today stays put and redraws.
+  // A finished plan has nothing left to put on Today, so it opens its lesson list to review instead.
+  const pickPlan = useCallback((plan: LessonPlan) => {
+    setPlansOpen(false);
+    if (plan.id === currentPlan.id) return;
+    if (plan.lessonIds.every((lessonId) => (sceneProgress[lessonId]?.completions ?? 0) > 0)) {
+      openPlan(plan.id);
+      return;
+    }
+    setStepOpen(false);
+    updateLearnerProfile({ focusPlanId: plan.id });
+  }, [currentPlan.id, openPlan, sceneProgress, updateLearnerProfile]);
   const heroScene = lessonSelection.scene;
 
   const currentStep = todayPlan.nextStep;
@@ -298,7 +312,7 @@ export default function HomeScreen() {
   const header = (
     <View style={styles.headerContent}>
       <View style={styles.topbar} testID="today-topbar">
-        <Pressable accessibilityHint="Opens the list of lesson plans" accessibilityLabel={`Plan ${currentPlan.order} of ${lessonPlans.length}, ${currentPlan.title}`} accessibilityRole="button" onPress={() => router.push('/lesson-plans' as Href)} style={styles.chip} testID="today-plan-catalog">
+        <Pressable accessibilityHint="Shows the lesson plans to switch between" accessibilityLabel={`Plan ${currentPlan.order} of ${lessonPlans.length}, ${currentPlan.title}`} accessibilityRole="button" accessibilityState={{ expanded: plansOpen }} onPress={() => setPlansOpen(true)} style={styles.chip} testID="today-plan-catalog">
           <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.chipText}>Plans</Text>
           <ChevronDown color={colors.muted} size={16} strokeWidth={2.4} />
         </Pressable>
@@ -412,6 +426,15 @@ export default function HomeScreen() {
         </Pressable>
       ) : null}
       <StatusBarScrim />
+      <PlanPickerSheet
+        currentPlanId={currentPlan.id}
+        motionMode={motionMode}
+        onClose={() => setPlansOpen(false)}
+        onPick={pickPlan}
+        onSeeAll={() => { setPlansOpen(false); router.push('/lesson-plans' as Href); }}
+        sceneProgress={sceneProgress}
+        visible={plansOpen}
+      />
     </View>
   );
 }

@@ -282,6 +282,7 @@ export function sanitizeLearnerProfile(value: string | null): LearnerProfile {
     primaryGoal: profile.primaryGoal === 'travel' || profile.primaryGoal === 'family' || profile.primaryGoal === 'work' ? profile.primaryGoal : 'conversation',
     responseLanguage: profile.responseLanguage === 'hi' ? 'hi' : 'en',
     microphoneTested: profile.microphoneTested === true,
+    ...(typeof profile.focusPlanId === 'string' && /^[a-z0-9-]{1,40}$/.test(profile.focusPlanId) ? { focusPlanId: profile.focusPlanId } : {}),
   };
 }
 

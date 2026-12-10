@@ -42,6 +42,8 @@ export const lightColors = {
   shadow: 'rgba(23, 37, 35, 0.07)',
   /** Deeper lift under the one rust card on a screen. */
   brandShadow: 'rgba(146, 58, 35, 0.28)',
+  /** Dims the screen behind a pull-down sheet. */
+  scrim: 'rgba(23, 37, 35, 0.36)',
 
   /** Neutral progress-track fill behind coloured bars. */
   track: '#EDE6DC',

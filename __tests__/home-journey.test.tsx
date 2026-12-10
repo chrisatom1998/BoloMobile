@@ -11,6 +11,7 @@ import { colors, layout, spacing } from '../src/theme';
 
 const mockRouterPush = jest.fn();
 const mockSetGoal = jest.fn();
+const mockUpdateLearnerProfile = jest.fn();
 const mockAppState = {
   duePhrases: [] as { en: string; hi: string; latin: string }[],
   goal: 10 as 5 | 10 | 15,
@@ -27,6 +28,7 @@ const mockAppState = {
   }>,
   setGoal: mockSetGoal,
   streak: 2,
+  updateLearnerProfile: mockUpdateLearnerProfile,
 };
 const mockExpand = jest.fn();
 const mockAshaSession = {
@@ -104,10 +106,69 @@ describe('HomeScreen primary journey', () => {
 
     await fireEvent.press(view.getByLabelText('Settings'));
     expect(mockRouterPush).toHaveBeenCalledWith('/settings');
-    await fireEvent.press(view.getByTestId('today-plan-catalog'));
-    expect(mockRouterPush).toHaveBeenCalledWith('/lesson-plans');
     await fireEvent.press(view.getByLabelText('2 day practice streak'));
     expect(mockRouterPush).toHaveBeenCalledWith('/progress');
+  });
+
+  it('pulls down the plan list from the Plans chip and switches plans without leaving Today', async () => {
+    const food = lessonPlans.find((plan) => plan.id === 'food')!;
+    const connection = lessonPlans.find((plan) => plan.id === 'connection')!;
+    mockAppState.sceneProgress = Object.fromEntries(connection.lessonIds.map((id) => [id, { completions: 1 }]));
+    const view = await render(<HomeScreen />);
+
+    expect(view.queryByTestId('today-plan-sheet')).toBeNull();
+    expect(view.getByTestId('today-plan-catalog').props.accessibilityState).toMatchObject({ expanded: false });
+    await fireEvent.press(view.getByTestId('today-plan-catalog'));
+    expect(mockRouterPush).not.toHaveBeenCalled();
+    expect(view.getByTestId('today-plan-catalog').props.accessibilityState).toMatchObject({ expanded: true });
+
+    // Every plan is listed, and the one on Today is marked.
+    const sheet = within(view.getByTestId('today-plan-sheet'));
+    for (const plan of lessonPlans) expect(sheet.getByTestId(`today-plan-option-${plan.id}`)).toBeTruthy();
+    expect(sheet.getByTestId('today-plan-option-essentials').props.accessibilityState).toMatchObject({ selected: true });
+    expect(sheet.getByLabelText(`Plan 1, Start speaking, On Today, ${lessonPlans[0]!.lessonIds.length} lessons`)).toBeTruthy();
+    expect(sheet.getByTestId('today-plan-option-food').props.accessibilityState).toMatchObject({ selected: false });
+    expect(within(sheet.getByTestId('today-plan-option-connection')).getByText('Complete')).toBeTruthy();
+
+    // Picking an unfinished plan saves the choice, closes the sheet and stays on Today.
+    await fireEvent.press(sheet.getByTestId(`today-plan-option-${food.id}`));
+    expect(mockUpdateLearnerProfile).toHaveBeenCalledWith({ focusPlanId: 'food' });
+    expect(mockRouterPush).not.toHaveBeenCalled();
+    expect(view.queryByTestId('today-plan-sheet')).toBeNull();
+
+    // The plan already on Today just closes the sheet.
+    mockUpdateLearnerProfile.mockClear();
+    await fireEvent.press(view.getByTestId('today-plan-catalog'));
+    await fireEvent.press(view.getByTestId('today-plan-option-essentials'));
+    expect(mockUpdateLearnerProfile).not.toHaveBeenCalled();
+    expect(view.queryByTestId('today-plan-sheet')).toBeNull();
+
+    // A finished plan has nothing to put on Today, so it opens its lessons to review.
+    await fireEvent.press(view.getByTestId('today-plan-catalog'));
+    await fireEvent.press(view.getByTestId('today-plan-option-connection'));
+    expect(mockUpdateLearnerProfile).not.toHaveBeenCalled();
+    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/lesson-plans', params: { planId: 'connection' } });
+    expect(view.queryByTestId('today-plan-sheet')).toBeNull();
+
+    // The close button and the full list both put the sheet away.
+    await fireEvent.press(view.getByTestId('today-plan-catalog'));
+    await fireEvent.press(view.getByTestId('today-plan-sheet-close'));
+    expect(view.queryByTestId('today-plan-sheet')).toBeNull();
+    await fireEvent.press(view.getByTestId('today-plan-catalog'));
+    await fireEvent.press(view.getByTestId('today-plan-sheet-all'));
+    expect(mockRouterPush).toHaveBeenCalledWith('/lesson-plans');
+    expect(view.queryByTestId('today-plan-sheet')).toBeNull();
+  });
+
+  it('shows the picked plan on Today', async () => {
+    const food = lessonPlans.find((plan) => plan.id === 'food')!;
+    (mockAppState as { learnerProfile?: unknown }).learnerProfile = { completed: true, level: 'new', primaryGoal: 'conversation', focusPlanId: 'food' };
+    const view = await render(<HomeScreen />);
+
+    expect(within(view.getByTestId('today-current-plan')).getByText(food.title)).toBeTruthy();
+    expect(view.getByTestId('today-path-row-0')).toBeTruthy();
+    expect(view.getByLabelText(`${food.title} lessons`)).toBeTruthy();
+    delete (mockAppState as { learnerProfile?: unknown }).learnerProfile;
   });
 
   it('heads the path with the current plan, its progress and today’s minutes', async () => {
