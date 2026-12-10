@@ -1,7 +1,7 @@
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
 import { SearchField } from 'heroui-native/search-field';
-import { BookOpen, ChevronRight, Mic, Trash2, Volume2 } from 'lucide-react-native';
+import { BookOpen, ChevronRight, Mic, Trash2, Volume2, Zap } from 'lucide-react-native';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Platform, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -149,13 +149,15 @@ export default function PhrasesScreen() {
       </Pressable>
       {phrases.length > 0 ? (
         <>
-          <PressableFeedback accessibilityLabel={due.length ? `Review ${due.length} phrase${due.length === 1 ? '' : 's'} due today` : 'All phrases reviewed for today. Practice them again'} accessibilityRole="button" onPress={() => router.push('/review' as Href)} style={[styles.dueCard, largeTextLayout && styles.dueCardLarge]} testID="phrases-due-card">
-            <Text style={styles.dueCount}>{due.length}</Text>
-            <View style={[styles.dueCopy, largeTextLayout && styles.dueCopyLarge]} testID="phrases-due-copy">
+          <PressableFeedback accessibilityLabel={due.length ? `Review ${due.length} phrase${due.length === 1 ? '' : 's'} due today` : 'All phrases reviewed for today. Practice them again'} accessibilityRole="button" onPress={() => router.push('/review' as Href)} style={styles.dueCard} testID="phrases-due-card">
+            <View style={styles.dueMark} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <Zap color={colors.brandText} size={22} />
+            </View>
+            <View style={styles.dueCopy} testID="phrases-due-copy">
               <Text style={styles.dueTitle}>{due.length ? 'Ready for review' : 'All caught up'}</Text>
               <Text style={styles.dueBody}>{due.length ? `A quick practice keeps ${due.length} phrase${due.length === 1 ? '' : 's'} fresh.` : 'New phrases come back for review tomorrow.'}</Text>
             </View>
-            <View style={styles.dueAction}><Text style={styles.dueActionText}>{due.length ? 'Review' : 'Practice'}</Text></View>
+            <View style={styles.dueAction}><Text style={styles.dueActionText}>{due.length ? 'Start review' : 'Practice'}</Text></View>
           </PressableFeedback>
           <SearchField onChange={setQuery} style={styles.searchField} value={query}>
             <SearchField.Group style={styles.searchRow}>
@@ -193,7 +195,6 @@ export default function PhrasesScreen() {
         contentContainerStyle={[
           styles.content,
           Platform.OS === 'android' && { paddingTop: insets.top + 18, paddingBottom: insets.bottom + spacing.xxl },
-          Platform.OS === 'web' && { paddingTop: spacing.lg + layout.webTabBarInset },
         ]}
         data={visible}
         keyboardDismissMode="on-drag"
@@ -287,14 +288,12 @@ const useStyles = makeStyles((c) => ({
   headerSubtitle: { ...type.body, maxWidth: 310, color: c.muted, fontFamily: displayFont, textAlign: 'left' },
   headerSubtitleLarge: { maxWidth: '100%' },
   savedCount: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'], paddingBottom: spacing.xs },
-  dueCard: { width: '100%', minHeight: 76, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brandSoft, flexDirection: 'row', alignItems: 'center', gap: spacing.lg, paddingVertical: spacing.lg, paddingLeft: spacing.lg, paddingRight: spacing.lg },
-  dueCardLarge: { minHeight: 0, alignItems: 'flex-start', flexDirection: 'column' },
-  dueCount: { color: c.ink, fontFamily: displayFont, fontSize: 44, lineHeight: 48, fontWeight: '700', fontVariant: ['lining-nums', 'tabular-nums'] },  // Exception to the type scale: hero numeral.
-  dueCopy: { minWidth: 0, flex: 1, alignItems: 'flex-start', gap: spacing.xs },
-  dueCopyLarge: { flex: 0, flexBasis: 'auto', width: '100%' },
-  dueTitle: { ...type.label, color: c.ink, textAlign: 'left' },
-  dueBody: { ...type.caption, color: c.muted, textAlign: 'left' },
-  dueAction: { ...buttons.primary, minHeight: 44 },
+  dueCard: { width: '100%', borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, flexDirection: 'column', alignItems: 'center', gap: spacing.sm, padding: spacing.lg },
+  dueMark: { width: 48, height: 48, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: c.brandSoft },
+  dueCopy: { width: '100%', gap: spacing.xs },
+  dueTitle: { ...type.title, color: c.ink, textAlign: 'center' },
+  dueBody: { ...type.caption, color: c.muted, textAlign: 'center' },
+  dueAction: { ...buttons.primary, width: '100%', marginTop: spacing.sm },
   dueActionText: buttons.primaryText,
   searchField: { width: '100%', alignSelf: 'stretch' },
   searchRow: { width: '100%', minHeight: 48 },

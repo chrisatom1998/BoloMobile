@@ -68,21 +68,6 @@ function collectTestIds(node: unknown, ids: string[] = []) {
   return ids;
 }
 
-/** Buttons whose flattened style is the rust `primary` fill. */
-function collectFilledButtons(node: unknown, found: string[] = []) {
-  if (!node || typeof node === 'string' || typeof node === 'number') return found;
-  if (Array.isArray(node)) {
-    node.forEach((child) => collectFilledButtons(child, found));
-    return found;
-  }
-  const testNode = node as { children?: unknown[]; props?: { accessibilityRole?: string; style?: StyleProp<ViewStyle>; testID?: string } };
-  if (testNode.props?.accessibilityRole === 'button' && StyleSheet.flatten(testNode.props.style)?.backgroundColor === colors.brand) {
-    found.push(testNode.props.testID ?? '(no testID)');
-  }
-  testNode.children?.forEach((child) => collectFilledButtons(child, found));
-  return found;
-}
-
 async function renderExpanded() {
   const view = await render(<HomeScreen />);
   await fireEvent.press(view.getByTestId('today-next-toggle'));
@@ -122,39 +107,20 @@ describe('HomeScreen primary journey', () => {
     expect(mockRouterPush).toHaveBeenCalledWith('/settings');
   });
 
-  it('leads with Asha: portrait, heading and one Talk with Asha button, with no READY pill while idle', async () => {
+  it('offers Asha as a single practice card without an idle status badge', async () => {
     const view = await render(<HomeScreen />);
-
-    const hero = view.getByTestId('today-asha-hero');
-    const portrait = within(hero).getByTestId('today-asha-portrait');
-    expect(portrait.props.accessibilityRole).toBe('button');
-    expect(portrait.props.accessibilityLabel).toBe('Talk to Asha');
-    // No session is live, so the status pill stays off Today; the title alone says Asha is ready.
+    const card = view.getByTestId('today-talk-with-asha');
+    expect(card.props.accessibilityRole).toBe('button');
+    expect(card.props.accessibilityLabel).toBe('Talk with Asha, Ready when you are');
+    expect(within(card).getByTestId('today-asha-portrait')).toBeTruthy();
+    expect(within(card).getByText('Ready when you are').props.accessibilityLiveRegion).toBe('polite');
     expect(view.queryByTestId('today-asha-status')).toBeNull();
-    expect(view.queryByText('READY')).toBeNull();
-    expect(within(hero).getByText('Ready when you are').props.accessibilityLiveRegion).toBe('polite');
-    // No body line: on Today a tap only opens the Asha screen, so "Tap Asha to unmute…" would be wrong here.
     expect(view.queryByText('Tap Asha to start talking with her.')).toBeNull();
-    expect(within(hero).queryByText(/Tap Asha/u)).toBeNull();
-    expect(within(hero).getAllByRole('text').map((node) => node.props.children)).toEqual(['Ready when you are']);
-    const talk = view.getByTestId('today-talk-with-asha');
-    expect(talk.props.accessibilityRole).toBe('button');
-    expect(within(talk).getByText('Talk with Asha')).toBeTruthy();
-    expect(StyleSheet.flatten(talk.props.style)).toMatchObject({ backgroundColor: colors.brand, minHeight: 52 });
-    // Nothing on home may read exactly "Asha": the Maestro flows tap the tab by that label.
     expect(view.queryByText('Asha')).toBeNull();
-    expect(view.queryByLabelText('Asha')).toBeNull();
-  });
 
-  it('opens the Asha screen from the button and the portrait', async () => {
-    const view = await render(<HomeScreen />);
-
-    await fireEvent.press(view.getByTestId('today-talk-with-asha'));
-    await fireEvent.press(view.getByTestId('today-asha-portrait'));
-
-    expect(mockRouterPush).toHaveBeenCalledTimes(2);
-    expect(mockRouterPush).toHaveBeenNthCalledWith(1, '/live');
-    expect(mockRouterPush).toHaveBeenNthCalledWith(2, '/live');
+    await fireEvent.press(card);
+    expect(mockRouterPush).toHaveBeenCalledTimes(1);
+    expect(mockRouterPush).toHaveBeenCalledWith('/live');
     expect(mockExpand).not.toHaveBeenCalled();
   });
 
@@ -208,36 +174,22 @@ describe('HomeScreen primary journey', () => {
     expect(scrollToOffset).toHaveBeenCalledTimes(2);
   });
 
-  it('mirrors the shared session status in the pill, heading and rings', async () => {
+  it('mirrors the shared session status in the practice card', async () => {
     mockAshaSession.available = true;
     mockAshaSession.status = 'responding';
     const view = await render(<HomeScreen />);
-
-    // A live session brings the pill back, in its brand-soft colours.
-    expect(within(view.getByTestId('today-asha-status')).getByText('SPEAKING')).toBeTruthy();
-    expect(StyleSheet.flatten(view.getByTestId('today-asha-status').props.style)).toMatchObject({ backgroundColor: colors.brandSoft, minHeight: layout.statusPillMinHeight });
-    const statusDot = view.getByTestId('today-asha-status').children[0] as unknown as { props: { style: StyleProp<ViewStyle> } };
-    expect(StyleSheet.flatten(statusDot.props.style)).toMatchObject({ width: layout.statusDotSize, height: layout.statusDotSize, backgroundColor: colors.brand });
-    expect(view.getByText('SPEAKING').props.maxFontSizeMultiplier).toBe(layout.headerFontScaleCap);
+    expect(view.getByText('SPEAKING')).toBeTruthy();
     expect(view.getByText('Asha is speaking')).toBeTruthy();
-    expect(view.queryByText('Your mic is muted. Tap Asha to speak at any time.')).toBeNull();
-    expect(StyleSheet.flatten(view.getByTestId('today-asha-ring-outer').props.style).borderColor).toBe(colors.orb);
-    expect(StyleSheet.flatten(view.getByTestId('today-asha-ring-inner').props.style).borderColor).toBe(colors.orbActive);
 
     mockAshaSession.status = 'recording';
     await view.rerender(<HomeScreen />);
-    expect(within(view.getByTestId('today-asha-status')).getByText('LISTENING')).toBeTruthy();
+    expect(view.getByText('LISTENING')).toBeTruthy();
     expect(view.getByText('Your microphone is on')).toBeTruthy();
-    expect(StyleSheet.flatten(view.getByTestId('today-asha-ring-inner').props.style).borderColor).toBe(colors.orbRecording);
 
     mockAshaSession.status = 'disconnected';
     await view.rerender(<HomeScreen />);
-    // Back to idle: the pill goes, the title keeps working.
     expect(view.queryByTestId('today-asha-status')).toBeNull();
-    expect(view.queryByText('READY')).toBeNull();
     expect(view.getByText('Ready when you are')).toBeTruthy();
-    expect(StyleSheet.flatten(view.getByTestId('today-asha-ring-outer').props.style).borderColor).toBe(colors.portraitRingFaint);
-    expect(StyleSheet.flatten(view.getByTestId('today-asha-ring-inner').props.style).borderColor).toBe(colors.portraitRing);
   });
 
   it('starts the lesson from the row body without expanding it', async () => {
@@ -309,38 +261,22 @@ describe('HomeScreen primary journey', () => {
     expect(toggle.minHeight).toBeGreaterThanOrEqual(44);
   });
 
-  it('shows a Play icon affordance in the row body that VoiceOver skips', async () => {
+  it('labels the primary step visually and exposes it as one button', async () => {
     const view = await render(<HomeScreen />);
-
     const row = view.getByTestId('today-next-row');
-    const affordance = within(row).getByTestId('today-next-start');
-    expect(affordance.props.accessible).toBe(false);
-    expect(affordance.props.importantForAccessibility).toBe('no');
-    // Icon only: no text label, so the text column keeps its width at 393pt.
-    expect(within(affordance).queryByText(/./u)).toBeNull();
-    expect(view.queryByText('Start')).toBeNull();
-    // The wrapper is a full 44pt box with the play circle centred, so the glyph has a touch-size footprint inside the row.
-    expect(StyleSheet.flatten(affordance.props.style)).toMatchObject({ width: layout.touchTarget, height: layout.touchTarget, alignItems: 'center', justifyContent: 'center' });
-    const circle = within(affordance).getByTestId('today-next-start-circle');
-    expect(StyleSheet.flatten(circle.props.style)).toMatchObject({ width: layout.playCircleSize, height: layout.playCircleSize, backgroundColor: colors.brandSoft });
-    // The row label and hint are unchanged; the affordance is decorative.
+    const hidden = { includeHiddenElements: true };
+    const affordance = within(row).getByTestId('today-next-start', hidden);
+    expect(affordance.props.importantForAccessibility).toBe('no-hide-descendants');
+    expect(within(affordance).getByText('Start review', hidden)).toBeTruthy();
+    expect(StyleSheet.flatten(affordance.props.style)).toMatchObject({ backgroundColor: colors.gold, minHeight: buttons.primaryOnBrand.minHeight });
     expect(row.props.accessibilityLabel).toBe('Start review, Review your phrases, 5 of 10 min today');
     expect(row.props.accessibilityHint).toBe('Starts the review');
-    // Order inside the card: ring, then the Play circle, with the text column and the chevron after; the chevron sits outside the row body.
-    // (Jest's default window has fontScale 2, so the row renders stacked here; home-accessibility checks the default-text order at fontScale 1.)
-    const cardRowIds = collectTestIds(view.getByTestId('today-next-card'));
-    expect(cardRowIds.indexOf('today-goal-dial')).toBeLessThan(cardRowIds.indexOf('today-next-start-circle'));
-    expect(cardRowIds.indexOf('today-next-start-circle')).toBeLessThan(cardRowIds.indexOf('today-next-toggle'));
-    expect(cardRowIds.indexOf('today-next-practice')).toBeLessThan(cardRowIds.indexOf('today-next-toggle'));
-    expect(collectTestIds(row)).not.toContain('today-next-toggle');
+    expect(within(row).queryByTestId('today-next-toggle')).toBeNull();
   });
 
-  it('keeps Talk with Asha the only filled button and ends the panel with an outline button', async () => {
-    const view = await render(<HomeScreen />);
-    expect(collectFilledButtons(view.toJSON())).toEqual(['today-talk-with-asha']);
-
-    await fireEvent.press(view.getByTestId('today-next-toggle'));
-    expect(collectFilledButtons(view.toJSON())).toEqual(['today-talk-with-asha']);
+  it('ends the expanded details with the step action', async () => {
+    const view = await renderExpanded();
+    expect(view.queryByTestId('today-next-start', { includeHiddenElements: true })).toBeNull();
     const nextStep = view.getByTestId('today-next-step');
     const nextStepStyle = StyleSheet.flatten(nextStep.props.style);
     // The shared secondary button's 1pt border, recoloured rust; no thicker override.
@@ -419,7 +355,7 @@ describe('HomeScreen primary journey', () => {
     expect(view.getByTestId('today-goal-value').props.children).toBe('Lesson 1 of 10 · 5 of 10 min today');
     expect(view.queryByText('Start speaking · Lesson 1 of 10')).toBeNull();
     expect(within(view.getByTestId('today-current-plan')).getByText('Start speaking')).toBeTruthy();
-    expect(view.getAllByText('Start speaking')).toHaveLength(1);
+    expect(view.getByRole('header', { name: 'Start speaking' })).toBeTruthy();
     for (const word of scene.words) expect(within(view.getByTestId('today-lesson-words')).getAllByText(word).length).toBeGreaterThanOrEqual(1);
     expect(view.getByTestId('today-step-review').props.accessibilityLabel).toBe('Step 1 of 3, Reviewed phrases, done');
 
@@ -451,7 +387,7 @@ describe('HomeScreen primary journey', () => {
     expect(view.getByTestId('today-step-lesson').props.accessibilityLabel).toBe('Step 1 of 2, Finished a lesson, done');
     // The hero's portrait and the step's own action both lead to Asha.
     expect(view.getByTestId('today-asha-portrait')).toBeTruthy();
-    // The row caption says "Short chat"; the step's "Practice with Asha" stays in the VoiceOver label and the panel's button, so "Talk with Asha" stays with the hero's filled button.
+    // The row caption and expanded action still describe the speaking step.
     expect(view.getByTestId('today-goal-value').props.children).toBe('Short chat · 5 of 10 min today');
     expect(within(view.getByTestId('today-next-practice')).queryByText(/Practice/u)).toBeNull();
     expect(within(view.getByTestId('today-next-details')).getByText('Try today’s lesson lines out loud in a short chat with Asha.')).toBeTruthy();
@@ -496,9 +432,7 @@ describe('HomeScreen primary journey', () => {
 
     expect(view.getByText('DONE FOR TODAY')).toBeTruthy();
     expect(view.getByText('Shabaash!')).toBeTruthy();
-    // The kicker reads rust, not forest: no green on Today.
-    expect(StyleSheet.flatten(view.getByText('DONE FOR TODAY').props.style).color).toBe(colors.brandText);
-    expect(StyleSheet.flatten(view.getByText('DONE FOR TODAY').props.style).color).not.toBe(colors.forestText);
+    expect(StyleSheet.flatten(view.getByText('DONE FOR TODAY').props.style).color).toBe(colors.onBrandText);
     expect(view.getByTestId('today-next-row').props.accessibilityLabel).toBe('Keep going, Shabaash!, 10 of 10 min today');
     // Only the minutes in the caption; the celebration line waits in the panel.
     expect(view.getByTestId('today-goal-value').props.children).toBe('10 of 10 min today');
@@ -572,7 +506,7 @@ describe('HomeScreen primary journey', () => {
       expect(view.queryByText('0 days')).toBeNull();
       expect(view.getByTestId('today-settings')).toBeTruthy();
       expect(view.queryByTestId('today-goal-dial', { includeHiddenElements: true })).toBeNull();
-      expect(view.getByTestId('today-next-start')).toBeTruthy();
+      expect(view.getByTestId('today-next-start', { includeHiddenElements: true })).toBeTruthy();
       expect(view.getByText('YOUR FIRST STEP')).toBeTruthy();
       expect(view.queryByText(/^STEP \d OF \d/u)).toBeNull();
       expect(within(view.getByTestId('today-next-practice')).getByText('A warm hello')).toBeTruthy();
@@ -582,14 +516,22 @@ describe('HomeScreen primary journey', () => {
       expect(row.props.accessibilityLabel).toBe('Start lesson, A warm hello, about 4 min');
       expect(row.props.accessibilityHint).toBe('Starts the lesson');
       expect(view.queryByTestId('today-next-up-row')).toBeNull();
-      // The hero greets instead of "Ready when you are", still as a capped live region.
+      // The practice card greets a new learner until a live status takes over.
       const title = within(view.getByTestId('today-asha-hero')).getByText('Welcome to Bolo');
       expect(title.props.accessibilityLiveRegion).toBe('polite');
-      expect(title.props.maxFontSizeMultiplier).toBe(layout.headerFontScaleCap);
       expect(view.queryByText('Ready when you are')).toBeNull();
 
       await fireEvent.press(row);
       expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-01' } });
+    });
+
+    it('opens the next two real lessons from the course preview', async () => {
+      const view = await render(<HomeScreen />);
+      const second = view.getByTestId('today-upcoming-plan-essentials-02');
+      expect(view.getByTestId('today-upcoming-plan-essentials-03')).toBeTruthy();
+      expect(view.queryByTestId('today-upcoming-plan-essentials-04')).toBeNull();
+      await fireEvent.press(second);
+      expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-02' } });
     });
 
     it('keeps a live status title over the welcome', async () => {
@@ -711,7 +653,7 @@ describe('HomeScreen primary journey', () => {
     expect(mockRouterPush).toHaveBeenNthCalledWith(3, '/progress');
   });
 
-  it('keeps the hero, the next row, the steps and the current plan above the step button', async () => {
+  it('orders the next step, plan details and optional Asha practice', async () => {
     const view = await renderExpanded();
 
     expect(view.getByText('Your path')).toBeTruthy();
@@ -723,7 +665,7 @@ describe('HomeScreen primary journey', () => {
     expect(view.queryByLabelText('Make a connection, plan 2 of 10, 0 of 10 lessons complete')).toBeNull();
     const testIds = collectTestIds(view.toJSON());
     expect(testIds.indexOf('today-asha-hero')).toBeLessThan(testIds.indexOf('today-talk-with-asha'));
-    expect(testIds.indexOf('today-talk-with-asha')).toBeLessThan(testIds.indexOf('today-next-row'));
+    expect(testIds.indexOf('today-next-step')).toBeLessThan(testIds.indexOf('today-talk-with-asha'));
     expect(testIds.indexOf('today-next-row')).toBeLessThan(testIds.indexOf('today-next-toggle'));
     expect(testIds.indexOf('today-next-toggle')).toBeLessThan(testIds.indexOf('today-steps'));
     expect(testIds.indexOf('today-steps')).toBeLessThan(testIds.indexOf('today-current-plan'));

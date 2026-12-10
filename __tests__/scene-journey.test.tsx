@@ -714,7 +714,7 @@ describe('SceneScreen primary journey', () => {
     }
   });
 
-  it('presents Asha’s prompt in a clean editorial card and answers as outlined white cards with distinct correct and wrong states', async () => {
+  it('presents Asha’s prompt in a warm card and answers as outlined white cards with distinct correct and wrong states', async () => {
     const beat = getScene('chai')!.beats[0]!;
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
@@ -723,7 +723,7 @@ describe('SceneScreen primary journey', () => {
       const view = await render(<SceneScreen />);
       expect(StyleSheet.flatten(view.getByTestId('scene-asha-row').props.style)).toMatchObject({ alignItems: 'center', flexDirection: 'row' });
       expect(StyleSheet.flatten(view.getByTestId('scene-asha-card').props.style)).toMatchObject({
-        backgroundColor: lightColors.paperRaised,
+        backgroundColor: lightColors.backgroundWarm,
         borderColor: lightColors.line,
       });
     } finally {

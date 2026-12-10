@@ -54,8 +54,8 @@ describe('home accessibility', () => {
     expect(StyleSheet.flatten(settings.props.style).minHeight).toBeGreaterThanOrEqual(44);
     expect(StyleSheet.flatten(settings.props.style).minWidth).toBeGreaterThanOrEqual(44);
     expect(StyleSheet.flatten(streak.props.style).minHeight).toBeGreaterThanOrEqual(44);
-    expect(portrait.props.accessibilityRole).toBe('button');
-    expect(StyleSheet.flatten(portrait.props.style).width).toBeGreaterThanOrEqual(44);
+    expect(portrait.props.accessibilityRole).toBeUndefined();
+    expect(talk.props.accessibilityRole).toBe('button');
     expect(StyleSheet.flatten(talk.props.style).minHeight).toBeGreaterThanOrEqual(44);
     // The row body is the step action; the chevron beside it is a separate 44pt expand control.
     expect(StyleSheet.flatten(nextRow.props.style).minHeight).toBe(layout.nextRowMinHeight);
@@ -74,8 +74,6 @@ describe('home accessibility', () => {
     expect(dial.props.accessibilityRole).toBe('progressbar');
     expect(dial.props.accessibilityValue).toEqual({ min: 0, max: 100, now: 0 });
     expect(dial.props.accessibilityLabel).toBe('0 percent of daily goal complete');
-    // Dynamic Type stays capped on the hero copy, as it is on the Asha screen header.
-    expect(view.getByText('Ready when you are').props.maxFontSizeMultiplier).toBe(layout.headerFontScaleCap);
     // No READY pill while no session is live; the title alone says Asha is ready.
     expect(view.queryByTestId('today-asha-status')).toBeNull();
     expect(view.queryByText('READY')).toBeNull();
@@ -95,18 +93,11 @@ describe('home accessibility', () => {
     // The minutes caption never drops below 12pt; it uses a type role, not an ad-hoc size.
     expect(StyleSheet.flatten(view.getByTestId('today-goal-value').props.style).fontSize).toBeGreaterThanOrEqual(12);
     expect(view.queryByText('of 5 min')).toBeNull();
-    // The Play icon affordance is decorative: the row's own label already names the action, and it carries no text of its own.
-    const affordance = view.getByTestId('today-next-start');
-    expect(affordance.props.accessible).toBe(false);
-    expect(affordance.props.importantForAccessibility).toBe('no');
-    // A 44pt box around the play circle, still inside the row's single tap target.
-    expect(StyleSheet.flatten(affordance.props.style)).toMatchObject({ width: layout.touchTarget, height: layout.touchTarget, alignItems: 'center', justifyContent: 'center' });
-    expect(within(affordance).getByTestId('today-next-start-circle')).toBeTruthy();
-    expect(within(affordance).queryByText(/./u)).toBeNull();
-    expect(view.queryByLabelText('Start')).toBeNull();
-    expect(view.queryByText('Start')).toBeNull();
-    // It sits inside the row body, before the chevron. (Jest's default window has fontScale 2, so this renders the stacked row; the default-text order is checked below at fontScale 1.)
-    const cardRow = view.getByTestId('today-next-card');
+    const affordance = view.getByTestId('today-next-start', { includeHiddenElements: true });
+    expect(affordance.props.importantForAccessibility).toBe('no-hide-descendants');
+    expect(within(affordance).getByText('Start lesson', { includeHiddenElements: true })).toBeTruthy();
+    expect(nextRow.props.accessibilityLabel).toContain('Start lesson');
+    expect(within(nextRow).queryByTestId('today-next-toggle')).toBeNull();
     const cardRowIds: string[] = [];
     const collect = (node: { children?: unknown[]; props?: { testID?: string } }) => {
       if (node.props?.testID) cardRowIds.push(node.props.testID);
@@ -114,9 +105,7 @@ describe('home accessibility', () => {
         if (child && typeof child === 'object') collect(child as { children?: unknown[]; props?: { testID?: string } });
       }
     };
-    collect(cardRow);
-    expect(cardRowIds.indexOf('today-goal-dial')).toBeLessThan(cardRowIds.indexOf('today-next-start-circle'));
-    expect(cardRowIds.indexOf('today-next-start-circle')).toBeLessThan(cardRowIds.indexOf('today-next-toggle'));
+    collect(view.getByTestId('today-next-card'));
     expect(cardRowIds.indexOf('today-next-practice')).toBeLessThan(cardRowIds.indexOf('today-next-toggle'));
     // The ring is hidden from VoiceOver inside the row so the minutes are not announced twice.
     expect(dial.props.accessible).toBe(false);
@@ -183,30 +172,20 @@ describe('home accessibility', () => {
       expect(within(actions).getByTestId('today-streak')).toBeTruthy();
       expect(within(actions).getByTestId('today-settings')).toBeTruthy();
 
-      // Next-step row: a top line with the ring on the left and the play affordance on the right, then the text column at full width below.
-      expect(StyleSheet.flatten(view.getByTestId('today-next-card-row').props.style)).toMatchObject({ alignItems: 'stretch', flexDirection: 'column' });
+      // Large type gets the full card width below the goal and details controls.
       const row = view.getByTestId('today-next-row');
-      expect(StyleSheet.flatten(row.props.style)).toMatchObject({ alignItems: 'stretch', flexDirection: 'column' });
       expect(row.props.accessibilityRole).toBe('button');
       expect(row.props.accessibilityLabel).toBe('Start lesson, A warm hello, 0 of 5 min today');
       expect(row.props.accessibilityHint).toBe('Starts the lesson');
-      const rowChildren = row.children.map((child) => (typeof child === 'object' ? child.props.testID : undefined));
-      expect(rowChildren).toEqual(['today-next-top-line', 'today-next-practice']);
-      const topLine = view.getByTestId('today-next-top-line');
-      expect(StyleSheet.flatten(topLine.props.style)).toMatchObject({ flexDirection: 'row', justifyContent: 'space-between', paddingRight: layout.touchTarget, width: '100%' });
-      const topLineChildren = topLine.children.map((child) => (typeof child === 'object' ? child.props.testID : undefined));
-      expect(topLineChildren).toEqual(['today-goal-dial', 'today-next-start']);
-      expect(StyleSheet.flatten(view.getByTestId('today-next-practice').props.style)).toMatchObject({ width: '100%' });
-      expect(StyleSheet.flatten(view.getByTestId('today-next-start').props.style)).toMatchObject({ width: layout.touchTarget, height: layout.touchTarget });
-      // The chevron stays its own 44pt button at the trailing end of the top line, outside the row body.
+      expect(StyleSheet.flatten(view.getByTestId('today-next-practice').props.style)).toMatchObject({ marginRight: 0, paddingTop: layout.touchTarget });
       const toggle = view.getByTestId('today-next-toggle');
       expect(within(row).queryByTestId('today-next-toggle')).toBeNull();
       expect(toggle.props.accessibilityRole).toBe('button');
       expect(toggle.props.accessibilityState).toEqual({ expanded: false });
       expect(toggle.props.accessibilityLabel).toBe('Next lesson, A warm hello, collapsed');
-      expect(StyleSheet.flatten(toggle.props.style)).toMatchObject({ width: layout.touchTarget, height: layout.touchTarget, position: 'absolute', top: spacing.md, right: spacing.sm });
+      expect(StyleSheet.flatten(toggle.props.style)).toMatchObject({ width: layout.touchTarget, height: layout.touchTarget, position: 'absolute', top: spacing.md, right: spacing.md });
 
-      expect(StyleSheet.flatten(view.getByTestId('today-asha-portrait').props.style).width).toBe(layout.todayPortraitSizeCompact);
+      expect(StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style).minHeight).toBeGreaterThanOrEqual(layout.touchTarget);
       await fireEvent.press(view.getByTestId('today-next-toggle'));
       expect(view.getByTestId('today-next-toggle').props.accessibilityState).toEqual({ expanded: true });
       expect(StyleSheet.flatten(view.getByTestId('today-hero-footer').props.style)).toMatchObject({ alignItems: 'stretch', flexDirection: 'column' });
@@ -216,7 +195,7 @@ describe('home accessibility', () => {
     }
   });
 
-  it('keeps the default-text header on one wrapping row with the ring, text and play affordance inline', async () => {
+  it('keeps the default-text header on one wrapping row and clears the card controls', async () => {
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
     await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1 }, window: { ...window, fontScale: 1 } }));
@@ -227,15 +206,8 @@ describe('home accessibility', () => {
       expect(StyleSheet.flatten(view.getByTestId('today-topbar').props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' });
       expect(StyleSheet.flatten(view.getByTestId('today-topbar-actions').props.style).alignSelf).toBeUndefined();
       expect(view.getByText('Namaste').props.maxFontSizeMultiplier).toBe(layout.headerFontScaleCap);
-      // Ring, text column, play affordance on one line; the chevron is in flow after the row body.
-      expect(view.queryByTestId('today-next-top-line')).toBeNull();
-      expect(StyleSheet.flatten(view.getByTestId('today-next-card-row').props.style)).toMatchObject({ flexDirection: 'row' });
-      const row = view.getByTestId('today-next-row');
-      expect(StyleSheet.flatten(row.props.style)).toMatchObject({ flexDirection: 'row' });
-      const rowChildren = row.children.map((child) => (typeof child === 'object' ? child.props.testID : undefined));
-      expect(rowChildren).toEqual(['today-goal-dial', 'today-next-practice', 'today-next-start']);
-      expect(StyleSheet.flatten(view.getByTestId('today-next-practice').props.style).width).toBeUndefined();
-      expect(StyleSheet.flatten(view.getByTestId('today-next-toggle').props.style).position).toBeUndefined();
+      expect(StyleSheet.flatten(view.getByTestId('today-next-practice').props.style)).toMatchObject({ marginRight: layout.touchTarget * 2 + spacing.sm });
+      expect(StyleSheet.flatten(view.getByTestId('today-next-toggle').props.style).position).toBe('absolute');
     }
     finally {
       await act(async () => Dimensions.set({ screen, window }));
@@ -248,18 +220,17 @@ describe('home accessibility', () => {
     expect(StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.contentContainerStyle).paddingTop).toBe(spacing.lg);
   });
 
-  it('insets Today below the fixed top tab bar on web and omits native-only accessible={false} props', async () => {
-    // Expo web draws the tab bar as a fixed pill over the top of the page, so the date line and greeting start below it.
+  it('uses standard spacing with the bottom tabs on web and omits native-only accessible={false} props', async () => {
     const platformSpy = jest.replaceProperty(Platform, 'OS', 'web');
     try {
       const view = await render(<HomeScreen />);
       const listStyle = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.contentContainerStyle);
-      expect(listStyle.paddingTop).toBe(spacing.lg + layout.webTabBarInset);
+      expect(listStyle.paddingTop).toBe(spacing.lg);
       expect(listStyle.paddingBottom).toBe(spacing.xxl);
 
       // On web, decorative expo-image and container views omit `accessible={false}` to prevent React DOM warnings.
-      const portraitButton = view.getByTestId('today-asha-portrait');
-      const portraitImage = portraitButton.children[0] as { props: Record<string, unknown> };
+      const portraitFrame = view.getByTestId('today-asha-portrait');
+      const portraitImage = portraitFrame.children[0] as { props: Record<string, unknown> };
       expect(portraitImage.props.accessible).toBeUndefined();
       expect(portraitImage.props['aria-hidden']).toBe(true);
       const dial = view.getByTestId('today-goal-dial', { includeHiddenElements: true });
@@ -292,7 +263,7 @@ describe('home accessibility', () => {
     }
   });
 
-  it('stacks the greeting row and shrinks the portrait on narrow default-text phones', async () => {
+  it('stacks the greeting and keeps the Asha card tappable on narrow phones', async () => {
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
     await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1, width: 360 }, window: { ...window, fontScale: 1, width: 360 } }));
@@ -300,7 +271,7 @@ describe('home accessibility', () => {
     try {
       const view = await render(<HomeScreen />);
       expect(StyleSheet.flatten(view.getByTestId('today-topbar').props.style)).toMatchObject({ alignItems: 'stretch', flexDirection: 'column', minHeight: 0, paddingRight: 0 });
-      expect(StyleSheet.flatten(view.getByTestId('today-asha-portrait').props.style).width).toBe(layout.todayPortraitSizeCompact);
+      expect(StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style).minHeight).toBeGreaterThanOrEqual(layout.touchTarget);
     }
     finally {
       await act(async () => Dimensions.set({ screen, window }));

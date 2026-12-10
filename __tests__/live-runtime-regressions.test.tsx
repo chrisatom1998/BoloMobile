@@ -3096,12 +3096,12 @@ describe('live screen platform layout, chat mic guidance, and live call bar', ()
     jest.restoreAllMocks();
   });
 
-  it('adds webTabBarInset to Asha header on Web and omits accessible={false} on Web images/icons', async () => {
+  it('uses standard top spacing on web and omits accessible={false} on Web images/icons', async () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
     const view = await render(<LiveScreen />);
 
     const header = view.getByTestId('asha-screen-header');
-    expect(StyleSheet.flatten(header.props.style).paddingTop).toBe(layout.webTabBarInset + spacing.sm);
+    expect(StyleSheet.flatten(header.props.style).paddingTop).toBe(spacing.sm);
     const settingsIcon = view.getByTestId('asha-settings-icon', { includeHiddenElements: true });
     expect(settingsIcon.props.accessible).toBeUndefined();
     expect(settingsIcon.props['aria-hidden']).toBe(true);

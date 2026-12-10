@@ -1,7 +1,7 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Dimensions, Platform, StyleSheet } from 'react-native';
 
-import { layout, maxContentWidth, spacing } from '../src/theme';
+import { maxContentWidth, spacing } from '../src/theme';
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: jest.fn() }),
@@ -73,12 +73,12 @@ describe('ProgressScreen midnight rollover and web layout', () => {
     await view.unmount();
   });
 
-  it('insets Progress below the fixed top tab bar on web and omits native-only accessible={false}', async () => {
+  it('insets Progress with the bottom tabs on web and omits native-only accessible={false}', async () => {
     const platformSpy = jest.replaceProperty(Platform, 'OS', 'web');
     try {
       const view = await render(<ProgressScreen />);
       const scrollStyle = StyleSheet.flatten(view.getByTestId('progress-scroll').props.contentContainerStyle);
-      expect(scrollStyle.paddingTop).toBe(spacing.lg + layout.webTabBarInset);
+      expect(scrollStyle.paddingTop).toBe(spacing.lg);
 
       const watermark = view.getByText('बोलो', { includeHiddenElements: true });
       expect(watermark.props.accessible).toBeUndefined();

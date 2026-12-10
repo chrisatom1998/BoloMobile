@@ -104,14 +104,13 @@ export function FloatingAshaBubble({ isPlaying, onEnd, onExpand, status }: Props
   const { reducedMotion } = useMotionPreference(motionPreference);
   const onTabs = pathname === '/' || pathname === '/live' || pathname === '/phrases' || pathname === '/progress';
   const speaking = status === 'responding' || status === 'recording' || isPlaying;
-  const isWeb = Platform.OS === 'web';
+  const tabBarHeight = Platform.OS === 'web' ? layout.webTabBarHeight : FLOATING_ASHA_TAB_BAR_HEIGHT;
   const bounds = floatingAshaBounds({
     width,
     height,
     topInset: insets.top,
     bottomInset: insets.bottom,
-    topTabBarHeight: onTabs && isWeb ? layout.webTabBarInset : 0,
-    tabBarHeight: onTabs && !isWeb ? FLOATING_ASHA_TAB_BAR_HEIGHT : 0,
+    tabBarHeight: onTabs ? tabBarHeight : 0,
   });
   const initial = initialFloatingAshaPosition(width, height, bounds);
   const x = useSharedValue(initial.x);

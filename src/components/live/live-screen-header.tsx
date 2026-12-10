@@ -116,11 +116,7 @@ export function LiveScreenHeader({
     </View>
   );
 
-  // On web, Expo's NativeTabs pill bar is fixed at the top of the viewport (y=24..64px),
-  // so Asha's header starts below it rather than sitting behind the tab bar.
-  const headerTopPadding = Platform.OS === 'web'
-    ? insets.top + layout.webTabBarInset + spacing.sm
-    : insets.top + spacing.xs;
+  const headerTopPadding = insets.top + (Platform.OS === 'web' ? spacing.sm : spacing.xs);
 
   return (
     <View style={[styles.screenHeader, { paddingTop: headerTopPadding }]} testID="asha-screen-header">

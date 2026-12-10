@@ -36,7 +36,7 @@ import { shuffleChoices } from '@/lib/shuffle-choices';
 import { trimTerminalPunctuation } from '@/lib/text';
 import { DEFAULT_MOTION_PREFERENCE, defaultReminderSettings, SAVED_PHRASES_FULL_MESSAGE, SAVED_PHRASES_FULL_TITLE } from '@/lib/storage';
 import { useAppState } from '@/state/app-state';
-import { hindiType, makeStyles, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
+import { hindiType, layout, makeStyles, maxContentWidth, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
 
 export { RouteErrorBoundary as ErrorBoundary } from '@/components/app-error-boundary';
 
@@ -879,32 +879,37 @@ function SceneScreen() {
     >
       {/* The lesson draws its own minimal progress bar instead of a navigation bar. */}
       <Stack.Screen options={{ headerShown: false, title: activeScene.title }} />
-      <View style={[styles.progressHeader, largeTextLayout && styles.progressHeaderLarge]} testID="scene-progress-header">
-        <Pressable
-          accessibilityHint="Leaves this lesson. Your progress is saved at the current turn."
-          accessibilityLabel="Close lesson"
-          accessibilityRole="button"
-          onPress={closeLesson}
-          style={styles.closeButton}
-          testID="scene-close"
-        >
-          <X color={colors.ink} size={18} strokeWidth={2.2} />
-        </Pressable>
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.beatSegments}>
-          {/* During review the dots count the review turns, so the bar shows what is left instead of looking finished. */}
-          {(review ? review.queue : activeScene.beats).map((_, index) => {
-            const position = review ? review.position : beatIndex;
-            const filled = index < position || (index === position && (resolution !== null || alreadyResolvedIncorrect));
-            return <View key={index} style={[styles.beatSegment, filled && styles.beatSegmentFilled]} testID={`scene-beat-segment-${index}`} />;
-          })}
+      <View style={styles.lessonHeader}>
+        <View style={[styles.progressHeader, largeTextLayout && styles.progressHeaderLarge]} testID="scene-progress-header">
+          <Pressable
+            accessibilityHint="Leaves this lesson. Your progress is saved at the current turn."
+            accessibilityLabel="Close lesson"
+            accessibilityRole="button"
+            onPress={closeLesson}
+            style={styles.closeButton}
+            testID="scene-close"
+          >
+            <X color={colors.ink} size={18} strokeWidth={2.2} />
+          </Pressable>
+          <Text accessibilityRole="header" style={[styles.lessonTitle, largeTextLayout && styles.lessonTitleLarge]}>{activeScene.title}</Text>
         </View>
-        <Text
-          accessibilityLabel={review ? `Review ${review.position + 1} of ${review.queue.length}` : `Turn ${beatIndex + 1} of ${activeScene.beats.length}`}
-          style={styles.turn}
-          testID="scene-turn-counter"
-        >
-          {review ? `Review ${review.position + 1}/${review.queue.length}` : `${beatIndex + 1}/${activeScene.beats.length}`}
-        </Text>
+        <View style={styles.progressTrack}>
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.beatSegments}>
+            {/* During review the dots count the review turns, so the bar shows what is left instead of looking finished. */}
+            {(review ? review.queue : activeScene.beats).map((_, index) => {
+              const position = review ? review.position : beatIndex;
+              const filled = index < position || (index === position && (resolution !== null || alreadyResolvedIncorrect));
+              return <View key={index} style={[styles.beatSegment, filled && styles.beatSegmentFilled]} testID={`scene-beat-segment-${index}`} />;
+            })}
+          </View>
+          <Text
+            accessibilityLabel={review ? `Review ${review.position + 1} of ${review.queue.length}` : `Turn ${beatIndex + 1} of ${activeScene.beats.length}`}
+            style={styles.turn}
+            testID="scene-turn-counter"
+          >
+            {review ? `Review ${review.position + 1}/${review.queue.length}` : `${beatIndex + 1}/${activeScene.beats.length}`}
+          </Text>
+        </View>
       </View>
 
       {review ? <Text style={styles.resumeNotice} testID="scene-review-note">One more time: {review.queue.length === 1 ? 'the phrase' : 'the phrases'} you missed.</Text> : null}
@@ -939,10 +944,7 @@ function SceneScreen() {
                 testID="scene-asha-portrait"
                 transition={0}
               />
-              <View style={styles.ashaIdentityCopy}>
-                <Text style={styles.speakerName}>Asha</Text>
-                <Text accessibilityRole="header" numberOfLines={largeTextLayout ? undefined : 1} style={styles.lessonSubtitle}>{activeScene.title}</Text>
-              </View>
+              <Text style={styles.speakerName}>Asha</Text>
             </View>
             <View style={styles.speakerButtons} testID="scene-speaker-buttons">
               <Pressable
@@ -1208,11 +1210,15 @@ function FadingNotice({ children, style }: { children: string; style: StyleProp<
 }
 
 const useStyles = makeStyles((c) => ({
-  content: { paddingHorizontal: spacing.gutter, paddingTop: spacing.sm, paddingBottom: 0, gap: spacing.lg },
+  content: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', paddingHorizontal: spacing.gutter, paddingTop: spacing.sm, paddingBottom: 0, gap: spacing.lg },
   contentGrow: { flexGrow: 1 },
   center: { flex: 1, backgroundColor: c.background, alignItems: 'center', justifyContent: 'center', gap: spacing.xl, padding: spacing.xl },
-  progressHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  progressHeaderLarge: { alignItems: 'flex-start', flexDirection: 'column', gap: spacing.sm },
+  lessonHeader: { gap: spacing.sm },
+  progressHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingRight: layout.touchTarget + spacing.md },
+  progressTrack: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  progressHeaderLarge: { alignItems: 'stretch', flexDirection: 'column', gap: spacing.sm, paddingRight: 0 },
+  lessonTitle: { ...type.headline, color: c.ink, flex: 1, textAlign: 'center' },
+  lessonTitleLarge: { flex: 0 },
   closeButton: { width: 44, height: 44, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' },
   beatSegments: { minWidth: 0, flex: 1, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   beatSegment: { minWidth: 0, flex: 1, height: 6, borderRadius: radius.pill, backgroundColor: c.line },
@@ -1224,9 +1230,9 @@ const useStyles = makeStyles((c) => ({
   offlineNoteText: { ...type.caption, color: c.muted },
   offlineNoteLink: { color: c.brandText, fontWeight: '700' },
   audioError: { ...type.caption, color: c.danger },
-  // Option A — Calm Editorial Card: raised white paper card with quiet lesson subtitle and single audio cluster.
+  // The prompt and audio controls share a single conversation card.
   ashaCard: {
-    backgroundColor: c.paperRaised,
+    backgroundColor: c.backgroundWarm,
     borderColor: c.line,
     borderWidth: 1,
     borderRadius: radius.xl,
@@ -1237,10 +1243,8 @@ const useStyles = makeStyles((c) => ({
   ashaCardHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   ashaCardHeaderLarge: { flexDirection: 'column', alignItems: 'stretch', gap: spacing.md },
   ashaIdentity: { minWidth: 0, flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  ashaIdentityCopy: { minWidth: 0, flex: 1, gap: 2 },
   asha: { width: 36, height: 36, borderRadius: radius.pill, borderColor: c.gold, borderWidth: 2, backgroundColor: c.brandSoft },
   speakerName: { ...type.caption, color: c.ink, fontWeight: '600', flexShrink: 1 },
-  lessonSubtitle: { ...type.caption, color: c.muted },
   ashaCardBody: { gap: spacing.xs },
   npc: { ...type.headline, color: c.ink, fontWeight: '600' },
   npcHindi: hindiType(24),
@@ -1250,10 +1254,10 @@ const useStyles = makeStyles((c) => ({
   setupHindi: { ...type.caption, color: c.muted },
   setupHindiScript: { ...hindiType(17), color: c.muted },
   speakerButtons: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs, flexShrink: 1 },
-  speaker: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.brandSoft, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, flexShrink: 1 },
+  speaker: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.brandSoft, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, flexShrink: 1 },
   speakerQuiet: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: c.brand },
   speakerText: { ...type.caption, color: c.brandText, fontWeight: '600', flexShrink: 1 },
-  speakerSlow: { minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.background, borderWidth: 1, borderColor: c.line, paddingHorizontal: spacing.sm },
+  speakerSlow: { minHeight: layout.touchTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.background, borderWidth: 1, borderColor: c.line, paddingHorizontal: spacing.sm },
   speakerSlowText: { ...type.caption, color: c.muted, fontWeight: '600', fontVariant: ['lining-nums', 'tabular-nums'] },
   // Compact single-row Asha recap shown once the turn is answered so the choice and feedback sheet stay above the fold.
   ashaRecap: {

@@ -143,7 +143,7 @@ describe('floating Asha controls', () => {
     expect(StyleSheet.flatten(view.getByTestId('asha-bubble-live-dot').props.style).pointerEvents).toBe('none');
   });
 
-  it('reserves the Web top tab bar inset instead of bottom tab bar height when on Web tabs', async () => {
+  it('reserves the bottom tab bar height on web', async () => {
     const boundsSpy = jest.spyOn(floatingAshaLib, 'floatingAshaBounds');
     const platformSpy = jest.replaceProperty(Platform, 'OS', 'web');
     try {
@@ -153,8 +153,7 @@ describe('floating Asha controls', () => {
         </Phone>,
       );
       expect(boundsSpy).toHaveBeenCalledWith(expect.objectContaining({
-        topTabBarHeight: layout.webTabBarInset,
-        tabBarHeight: 0,
+        tabBarHeight: layout.webTabBarHeight,
       }));
     } finally {
       platformSpy.restore();

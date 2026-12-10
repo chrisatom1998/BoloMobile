@@ -21,6 +21,7 @@ jest.mock('lucide-react-native', () => ({
   Search: () => null,
   Trash2: () => null,
   Volume2: () => null,
+  Zap: () => null,
 }));
 
 jest.mock('@/components/ai-consent-gate', () => ({ AiConsentGate: () => null }));
@@ -66,8 +67,8 @@ describe('saved phrase accessibility', () => {
       const view = await render(<PhrasesScreen />);
       expect(StyleSheet.flatten(view.getByTestId('phrases-header-hero').props.style)).toMatchObject({ alignItems: 'stretch' });
       expect(StyleSheet.flatten(view.getByText('Words you want to keep.').props.style).maxWidth).toBe('100%');
-      expect(StyleSheet.flatten(view.getByTestId('phrases-due-card').props.style)).toMatchObject({ flexDirection: 'column', minHeight: 0 });
-      expect(StyleSheet.flatten(view.getByTestId('phrases-due-copy').props.style)).toMatchObject({ flex: 0, flexBasis: 'auto', width: '100%' });
+      expect(StyleSheet.flatten(view.getByTestId('phrases-due-card').props.style)).toMatchObject({ flexDirection: 'column', alignItems: 'center' });
+      expect(StyleSheet.flatten(view.getByTestId('phrases-due-copy').props.style)).toMatchObject({ width: '100%' });
       expect(StyleSheet.flatten(view.getByTestId('saved-phrase-copy').props.style)).toMatchObject({ flex: 0, flexBasis: 'auto', width: '100%' });
     }
     finally {
@@ -88,12 +89,12 @@ describe('saved phrase accessibility', () => {
     expect(StyleSheet.flatten(foodChip.props.style).minHeight).toBeGreaterThanOrEqual(layout.touchTarget);
   });
 
-  it('insets Phrases below the fixed top tab bar on web', async () => {
+  it('uses standard top padding with the bottom tabs on web', async () => {
     const platformSpy = jest.replaceProperty(Platform, 'OS', 'web');
     try {
       const view = await render(<PhrasesScreen />);
       const style = StyleSheet.flatten(view.getByTestId('saved-phrase-list').props.contentContainerStyle);
-      expect(style.paddingTop).toBe(spacing.lg + layout.webTabBarInset);
+      expect(style.paddingTop).toBe(spacing.lg);
     } finally {
       platformSpy.restore();
     }

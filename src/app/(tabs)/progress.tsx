@@ -15,7 +15,7 @@ import { showAppAlert } from '@/lib/app-alert';
 import { completedLessonCount, learningAccuracy, milestoneProgress, weeklyPractice } from '@/lib/learning';
 import { dateKey } from '@/lib/storage';
 import { useAppStateValue } from '@/state/app-state';
-import { createButtonStyles, displayFont, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type, useSharedStyles, useTheme, type NamedStyles, type ThemeColors } from '@/theme';
+import { createButtonStyles, displayFont, hindiType, makeStyles, maxContentWidth, radius, spacing, type, useSharedStyles, useTheme, type NamedStyles, type ThemeColors } from '@/theme';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
 function isShareAbortError(error: unknown) {
@@ -160,7 +160,6 @@ export default function ProgressScreen() {
         contentContainerStyle={[
           styles.content,
           Platform.OS === 'android' && { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xxl },
-          Platform.OS === 'web' && { paddingTop: spacing.lg + layout.webTabBarInset },
         ]}
         style={sharedStyles.screen}
         testID="progress-scroll"
@@ -182,6 +181,20 @@ export default function ProgressScreen() {
         ) : null}
 
         {hasLearningActivity ? <>
+        <View style={[styles.stats, largeTextLayout && styles.statsLarge]} testID="progress-stats">
+          {stats.map((stat) => (
+            <View
+              key={stat.key}
+              accessible
+              accessibilityLabel={stat.accessibilityLabel}
+              style={[styles.stat, largeTextLayout && styles.statLarge]}
+              testID={`progress-stat-${stat.key}`}
+            >
+              <Text style={styles.statValue}>{stat.value}</Text>
+              <Text style={styles.statLabel}>{stat.label}</Text>
+            </View>
+          ))}
+        </View>
         <View style={styles.weekCard}>
           <Text accessibilityElementsHidden accessible={Platform.OS === 'web' ? undefined : false} aria-hidden importantForAccessibility="no-hide-descendants" numberOfLines={1} style={styles.weekWatermark}>बोलो</Text>
           <View style={[styles.weekHeading, largeTextLayout && styles.weekHeadingLarge]} testID="progress-week-heading">
@@ -226,20 +239,6 @@ export default function ProgressScreen() {
           <Text style={styles.weekSummary}>{weekSummary}</Text>
         </View>
 
-        <View style={[styles.stats, largeTextLayout && styles.statsLarge]} testID="progress-stats">
-          {stats.map((stat) => (
-            <View
-              key={stat.key}
-              accessible
-              accessibilityLabel={stat.accessibilityLabel}
-              style={[styles.stat, largeTextLayout && styles.statLarge]}
-              testID={`progress-stat-${stat.key}`}
-            >
-              <Text style={styles.statValue}>{stat.value}</Text>
-              <Text style={styles.statLabel}>{stat.label}</Text>
-            </View>
-          ))}
-        </View>
         </> : null}
 
         <View style={styles.hero}>
@@ -330,12 +329,12 @@ export const createProgressStyles = (c: ThemeColors) => {
   day: { ...type.caption, color: c.brandSoft, fontWeight: '600' },
   dayToday: { color: c.white },
   weekSummary: { ...type.caption, color: c.onBrandText },
-  stats: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
+  stats: { width: '100%', flexDirection: 'row', gap: spacing.xs, backgroundColor: c.paperRaised, borderRadius: radius.lg, borderColor: c.line, borderWidth: 1, padding: spacing.md },
   statsLarge: { flexDirection: 'column', flexWrap: 'nowrap' },
-  stat: { minWidth: 0, flexBasis: '47%', flexGrow: 1, gap: spacing.xs, backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg },
-  statLarge: { flexBasis: 'auto', flexGrow: 0, flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
-  statValue: { ...type.title, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
-  statLabel: { ...type.caption, color: c.muted },
+  stat: { minWidth: 0, flex: 1, alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.sm },
+  statLarge: { flex: 0, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: spacing.sm },
+  statValue: { ...type.headline, color: c.brandText, fontVariant: ['lining-nums', 'tabular-nums'] },
+  statLabel: { ...type.caption, color: c.muted, textAlign: 'center' },
   hero: { width: '100%', alignItems: 'flex-start', borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, padding: spacing.lg, gap: spacing.sm },
   heroEyebrow: { ...type.eyebrow, color: c.brandText },
   heroTitle: { ...type.headline, color: c.ink, textAlign: 'left' },

@@ -12,7 +12,7 @@ import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { currentLessonPlan, inProgressLesson } from '@/lib/lesson-path';
 import type { SceneProgress } from '@/state/app-state-types';
 import { useAppState } from '@/state/app-state';
-import { makeStyles, radius, spacing, useSharedStyles, type, buttons } from '@/theme';
+import { makeStyles, maxContentWidth, radius, spacing, useSharedStyles, type, buttons } from '@/theme';
 
 /** Scroll distance after which the plan's large in-page title has left the screen. */
 const DETAIL_TITLE_SCROLL_OFFSET = 120;
@@ -179,7 +179,7 @@ function PlanLessons({ plan, router, sceneProgress }: { plan: LessonPlan; router
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={[styles.detailContent, Platform.OS === 'android' && { paddingBottom: spacing.xxl + insets.bottom }]}
+      contentContainerStyle={[styles.content, Platform.OS === 'android' && { paddingBottom: spacing.xxl + insets.bottom }]}
       onScroll={(event) => setTitleVisible(event.nativeEvent.contentOffset.y > DETAIL_TITLE_SCROLL_OFFSET)}
       scrollEventThrottle={32}
       style={sharedStyles.screen}
@@ -198,29 +198,30 @@ function PlanLessons({ plan, router, sceneProgress }: { plan: LessonPlan; router
           <Text style={styles.backButtonText}>← All lesson plans</Text>
         </PressableFeedback>
       )}
-      <View style={[styles.detailHeading, largeTextLayout && styles.headingLarge]} testID="lesson-plan-detail-heading">
-        <View style={[styles.headingCopy, largeTextLayout && styles.headingCopyLarge]}>
-          <JournalKicker>{`Plan ${String(plan.order).padStart(2, '0')} · Guided curriculum`}</JournalKicker>
-          <JournalDisplay style={[styles.detailTitle, largeTextLayout && styles.detailTitleLarge]}>{plan.title}</JournalDisplay>
-          <Text style={[styles.intro, largeTextLayout && styles.introLarge]}>{plan.subtitle}</Text>
+      <View style={styles.detailHeading} testID="lesson-plan-detail-heading">
+        <View style={styles.detailHeadingCopy}>
+          <Text style={styles.detailKicker}>{`Plan ${String(plan.order).padStart(2, '0')} · Guided curriculum`}</Text>
+          <JournalDisplay style={styles.detailTitle}>{plan.title}</JournalDisplay>
+          <Text style={styles.detailIntro}>{plan.subtitle}</Text>
+        </View>
+        <View style={styles.detailSummary}>
+          <View style={styles.detailSummaryTopline}>
+            <Text style={styles.detailSummaryLabel}>{completed}/{plan.lessonIds.length} lessons complete</Text>
+            <Text style={styles.detailSummaryPercent}>{percent}%</Text>
+          </View>
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.track, styles.detailTrack]}>
+            <View style={[styles.fill, styles.detailFill, { width: `${percent}%` }]} />
+          </View>
+          <Text style={styles.detailCue}>
+            {nextLessonIndex < 0
+              ? `${plan.lessonIds.length === 1 ? 'Your lesson is complete.' : `All ${plan.lessonIds.length} lessons are complete.`} Review ${currentLesson?.title ?? 'the final lesson'} to keep it warm.`
+              : inProgressLessonId
+                ? `Continue: lesson ${currentIndex + 1} · ${currentLesson?.title ?? 'ten practice turns'}`
+                : `Next: lesson ${currentIndex + 1} · ${currentLesson?.title ?? 'ten practice turns'}`}
+          </Text>
         </View>
       </View>
-      <View style={styles.detailSummary}>
-        <View style={styles.detailSummaryTopline}>
-          <Text style={styles.detailSummaryLabel}>{completed}/{plan.lessonIds.length} lessons complete</Text>
-          <Text style={styles.detailSummaryPercent}>{percent}%</Text>
-        </View>
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.track}>
-          <View style={[styles.fill, { backgroundColor: plan.color, width: `${percent}%` }]} />
-        </View>
-        <Text style={styles.detailCue}>
-          {nextLessonIndex < 0
-            ? `${plan.lessonIds.length === 1 ? 'Your lesson is complete.' : `All ${plan.lessonIds.length} lessons are complete.`} Review ${currentLesson?.title ?? 'the final lesson'} to keep it warm.`
-            : inProgressLessonId
-              ? `Continue: lesson ${currentIndex + 1} · ${currentLesson?.title ?? 'ten practice turns'}`
-              : `Next: lesson ${currentIndex + 1} · ${currentLesson?.title ?? 'ten practice turns'}`}
-        </Text>
-      </View>
+      <Text accessibilityRole="header" style={styles.lessonsHeading}>Lessons</Text>
       <View accessibilityLabel={`${plan.title} lessons`} style={styles.lessons}>
         {plan.lessonIds.map((lessonId, index) => {
           const lesson = getScene(lessonId);
@@ -254,27 +255,31 @@ function PlanLessons({ plan, router, sceneProgress }: { plan: LessonPlan; router
 }
 
 const useStyles = makeStyles((c) => ({
-  content: { padding: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.xxl, gap: spacing.md },
-  detailContent: { padding: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.xxl, gap: spacing.md },
+  content: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', padding: spacing.gutter, paddingTop: spacing.sm, paddingBottom: spacing.xxl, gap: spacing.lg },
   heading: { width: '100%', flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md },
-  detailHeading: { width: '100%', flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md },
+  detailHeading: { width: '100%', flexDirection: 'column', alignItems: 'stretch', gap: spacing.lg, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter },
+  detailHeadingCopy: { gap: spacing.xs },
   headingLarge: { flexDirection: 'column', alignItems: 'stretch' },
   headingCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
   headingCopyLarge: { flex: 0, width: '100%' },
   title: { ...type.display, textAlign: 'left' },
   titleLarge: { maxWidth: '100%' },
-  detailTitle: { ...type.display, textAlign: 'left' },
-  detailTitleLarge: { maxWidth: '100%' },
+  detailKicker: { ...type.eyebrow, color: c.onBrandText },
+  detailTitle: { ...type.display, maxWidth: '100%', color: c.white, textAlign: 'left' },
+  detailIntro: { ...type.body, color: c.onBrandText },
   intro: { ...type.caption, maxWidth: 310, color: c.muted },
   introLarge: { maxWidth: '100%' },
   backButton: { minHeight: 48, alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: spacing.sm },
   backButtonText: buttons.quietText,
   plans: { width: '100%', gap: spacing.md },
-  detailSummary: { width: '100%', gap: spacing.sm, borderRadius: radius.lg, backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, padding: spacing.md },
+  detailSummary: { gap: spacing.sm, borderTopColor: c.onBrandLine, borderTopWidth: 1, paddingTop: spacing.md },
   detailSummaryTopline: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm },
-  detailSummaryLabel: { ...type.label, color: c.ink, fontWeight: '700' },
-  detailSummaryPercent: { ...type.label, color: c.brandText, fontVariant: ['lining-nums', 'tabular-nums'], fontWeight: '700' },
-  detailCue: { ...type.caption, color: c.muted },
+  detailSummaryLabel: { ...type.label, color: c.white, fontWeight: '700' },
+  detailSummaryPercent: { ...type.label, color: c.white, fontVariant: ['lining-nums', 'tabular-nums'], fontWeight: '700' },
+  detailTrack: { backgroundColor: c.onBrandTrack },
+  detailFill: { backgroundColor: c.gold },
+  detailCue: { ...type.caption, color: c.onBrandText },
+  lessonsHeading: { ...type.headline, color: c.ink },
   lessons: { width: '100%', gap: spacing.sm },
   lessonCard: { width: '100%', minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, padding: spacing.md },
   lessonCardCurrent: { backgroundColor: c.brandSoft, borderLeftWidth: 4, borderLeftColor: c.brand },

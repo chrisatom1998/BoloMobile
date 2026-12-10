@@ -40,6 +40,7 @@ jest.mock('lucide-react-native', () => ({
   Search: () => null,
   Trash2: () => null,
   Volume2: () => null,
+  Zap: () => null,
 }));
 
 jest.mock('react-native-safe-area-context', () => ({

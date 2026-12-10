@@ -1,7 +1,7 @@
 import { Redirect, useRouter, type Href } from 'expo-router';
 import { Image } from 'expo-image';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
-import { ArrowRight, Check, ChevronDown, ChevronUp, Flame, Mic, Play, Settings } from 'lucide-react-native';
+import { ArrowRight, Check, ChevronDown, ChevronRight, ChevronUp, Flame, Play, Settings } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Platform, StatusBar, Text, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -54,12 +54,9 @@ export default function HomeScreen() {
   const sharedStyles = useSharedStyles();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  // On web the tab bar is a fixed pill at the top of the page, so Today's date line and greeting start below it.
   const contentTopPadding = Platform.OS === 'android'
     ? Math.max(spacing.lg, (StatusBar.currentHeight ?? 0) + spacing.md)
-    : Platform.OS === 'web'
-      ? spacing.lg + layout.webTabBarInset
-      : spacing.lg;
+    : spacing.lg;
   // FlatList keeps `contentInsetAdjustmentBehavior="never"` so Today controls its top offset;
   // on iOS and Android we add bottom tab-bar + safe-area clearance so scrolled bottom controls stay reachable.
   const contentBottomPadding = Platform.OS === 'web'
@@ -67,7 +64,6 @@ export default function HomeScreen() {
     : insets.bottom + nativeTabBarClearance + spacing.xxl;
   const largeTextLayout = useLargeTextLayout();
   const { width: windowWidth, fontScale } = useWindowDimensions();
-  const compactHero = largeTextLayout || windowWidth <= 380;
   const { goal, learnerProfile, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews, phrases, practice, practiceHistory, reviewStreakDays, sceneProgress: savedSceneProgress, streak, streakDays } = state;
   const { mode: motionMode } = useMotionPreference(motionPreference);
   const sceneProgress = useMemo(() => savedSceneProgress ?? {}, [savedSceneProgress]);
@@ -163,8 +159,15 @@ export default function HomeScreen() {
     return position > 0 ? `STEP ${position} OF ${visibleSteps.length} · ${label}` : label;
   }, [visibleSteps]);
   const lessonNumber = lessonSelection.plan.lessonIds.indexOf(lessonSelection.lessonId) + 1;
+  const upcomingLessons = (firstRun || currentStep === 'lesson') && lessonNumber > 0
+    ? currentPlan.lessonIds.slice(lessonNumber)
+      .filter((id) => !sceneProgress[id]?.completions)
+      .map(getScene)
+      .filter((scene) => scene !== undefined)
+      .slice(0, 2)
+    : [];
   const hero = useMemo(() => {
-    // `context` leads the row's one caption ("Lesson 1 of 10 · 4 of 10 min today"); the plan title waits in the panel's Your path section.
+    // Lesson position leads the caption before today’s practice time.
     const lessonStep = {
       action: lessonSelection.action,
       chips: (heroScene?.words ?? []).map((word) => ({
@@ -283,16 +286,16 @@ export default function HomeScreen() {
       testID="today-goal-dial"
     >
       <Svg aria-hidden height={goalRingSize} style={styles.goalRing} viewBox={`0 0 ${goalRingSize} ${goalRingSize}`} width={goalRingSize}>
-        <Circle cx={goalRingSize / 2} cy={goalRingSize / 2} fill="none" r={goalRingRadius} stroke={colors.track} strokeWidth={goalRingStroke} />
+        <Circle cx={goalRingSize / 2} cy={goalRingSize / 2} fill="none" r={goalRingRadius} stroke={colors.onBrandTrack} strokeWidth={goalRingStroke} />
         {goalReached ? (
-          <Circle cx={goalRingSize / 2} cy={goalRingSize / 2} fill="none" r={goalRingRadius} stroke={colors.brand} strokeWidth={goalRingStroke} />
+          <Circle cx={goalRingSize / 2} cy={goalRingSize / 2} fill="none" r={goalRingRadius} stroke={colors.gold} strokeWidth={goalRingStroke} />
         ) : goalPercent > 0 ? (
           <Circle
             cx={goalRingSize / 2}
             cy={goalRingSize / 2}
             fill="none"
             r={goalRingRadius}
-            stroke={colors.brand}
+            stroke={colors.gold}
             strokeDasharray={`${goalRingLength * goalPercent / 100} ${goalRingLength}`}
             strokeLinecap="round"
             strokeWidth={goalRingStroke}
@@ -302,28 +305,19 @@ export default function HomeScreen() {
       {/* No numeral: the ring only shows progress, and the caption beside it carries the minutes. A check marks a met goal. */}
       {goalReached ? (
         <View style={styles.goalCheck} testID="today-goal-check">
-          <Check color={colors.brand} size={layout.goalCheckIconSize} strokeWidth={3} />
+          <Check color={colors.gold} size={layout.goalCheckIconSize} strokeWidth={3} />
         </View>
       ) : null}
     </View>
   );
-  // Three lines: kicker, title, one caption. Subtitles live in the panel.
+  // Keep the step label, title and caption together above its action.
   const nextCopy = (
-    <View style={[styles.nextCopy, largeTextLayout && styles.nextCopyLarge]} testID="today-next-practice">
-      <Text numberOfLines={2} style={[styles.nextKicker, dayComplete && styles.nextKickerDone]}>{hero.kicker}</Text>
+    <View style={[styles.nextCopy, !firstRun && styles.nextCopyWithGoal, largeTextLayout && styles.nextCopyLarge]} testID="today-next-practice">
+      <Text style={styles.nextKicker}>{hero.kicker}</Text>
       <Text style={styles.nextTitle}>{hero.title}</Text>
       <Text style={styles.goalLine} testID="today-goal-value">{goalCaption}</Text>
     </View>
   );
-  // Decorative: the row's label already names the action, so VoiceOver skips this. Icon only, so the text column keeps its width at 393pt. The 44pt wrapper gives the glyph a full-size footprint inside the row's single tap target.
-  const nextAffordance = (
-    <View accessible={Platform.OS === 'web' ? undefined : false} aria-hidden={Platform.OS === 'web' ? true : undefined} importantForAccessibility="no" style={styles.nextAffordance} testID="today-next-start">
-      <View style={styles.playCircle} testID="today-next-start-circle">
-        <Play color={colors.brand} fill={colors.brand} size={layout.playIconSize} strokeWidth={2} />
-      </View>
-    </View>
-  );
-
   const header = (
     <View style={styles.headerContent}>
       <View style={[styles.topbar, stackedTopbarLayout && styles.topbarLarge]} testID="today-topbar">
@@ -350,55 +344,43 @@ export default function HomeScreen() {
         </View>
       </View>
 
-      <MotionReveal mode={motionMode} style={styles.heroBlock} testID="today-primary-motion">
-        <TodayAshaHero compact={compactHero} onPress={openAsha} status={floatingAsha.status} welcome={firstRun} />
-        <Pressable accessibilityRole="button" onPress={openAsha} style={styles.talkButton} testID="today-talk-with-asha">
-          <Mic color={colors.white} size={20} strokeWidth={2.2} />
-          <Text style={styles.talkButtonText}>Talk with Asha</Text>
-        </Pressable>
-      </MotionReveal>
+      <View style={styles.courseHeading}>
+        <Text style={styles.courseKicker}>Plan {currentPlan.order} of {lessonPlans.length}</Text>
+        <Text accessibilityRole="header" style={styles.courseTitle}>{currentPlan.title}</Text>
+      </View>
 
       <View onLayout={measureNextCard} style={styles.nextCard} testID="today-next-card">
-        <View style={[styles.nextCardRow, largeTextLayout && styles.nextCardRowLarge]} testID="today-next-card-row">
-          {/* The row body is the step action itself; the chevron beside it is the only expand control. */}
+        <MotionReveal mode={motionMode} style={styles.nextCardRow} testID="today-primary-motion">
           <Pressable
             accessibilityHint={hero.hint}
             accessibilityLabel={`${hero.action}, ${hero.title}, ${rowMinutes}`}
             accessibilityRole="button"
             onPress={hero.onPress}
-            style={[styles.nextRow, largeTextLayout && styles.nextRowLarge]}
+            style={styles.nextRow}
             testID="today-next-row"
           >
-            {largeTextLayout ? (
-              <>
-                {/* Accessibility sizes: ring left and play right on one line, with the chevron at that line's trailing end, so the text column below gets the full card width. */}
-                <View style={[styles.nextTopLine, firstRun && styles.nextTopLineNoRing]} testID="today-next-top-line">
-                  {goalDial}
-                  {nextAffordance}
-                </View>
-                {nextCopy}
-              </>
-            ) : (
-              <>
-                {goalDial}
-                {nextCopy}
-                {nextAffordance}
-              </>
-            )}
+            {goalDial}
+            {nextCopy}
+            {!nextExpanded ? (
+              <View accessibilityElementsHidden aria-hidden importantForAccessibility="no-hide-descendants" style={styles.nextAffordance} testID="today-next-start">
+                <Play color={colors.ink} fill={colors.ink} size={layout.playIconSize} />
+                <Text style={styles.nextAffordanceText}>{hero.action}</Text>
+              </View>
+            ) : null}
           </Pressable>
           <Pressable
             accessibilityLabel={`Next lesson, ${hero.title}, ${nextExpanded ? 'expanded' : 'collapsed'}`}
             accessibilityRole="button"
             accessibilityState={{ expanded: nextExpanded }}
             onPress={toggleNext}
-            style={[styles.nextToggle, largeTextLayout && styles.nextToggleLarge]}
+            style={styles.nextToggle}
             testID="today-next-toggle"
           >
             {nextExpanded
-              ? <ChevronUp color={colors.muted} size={layout.chevronIconSize} strokeWidth={2.2} />
-              : <ChevronDown color={colors.muted} size={layout.chevronIconSize} strokeWidth={2.2} />}
+              ? <ChevronUp color={colors.white} size={layout.chevronIconSize} strokeWidth={2.2} />
+              : <ChevronDown color={colors.white} size={layout.chevronIconSize} strokeWidth={2.2} />}
           </Pressable>
-        </View>
+        </MotionReveal>
 
         {/* The step after this one, in the room under the row; the open panel lists every step, so it hides then. Informational, not a button. */}
         {nextUpStep && !nextExpanded ? (
@@ -507,10 +489,37 @@ export default function HomeScreen() {
         ) : null}
       </View>
 
-      {/* Always visible, so every lesson is one tap away without opening the card above. */}
+      {upcomingLessons.length > 0 ? (
+        <View style={styles.upcoming}>
+          <Text accessibilityRole="header" style={styles.upcomingHeading}>Upcoming lessons</Text>
+          {upcomingLessons.map((lesson) => (
+            <PressableFeedback
+              accessibilityLabel={`Open lesson: ${lesson.title}`}
+              accessibilityRole="button"
+              key={lesson.id}
+              onPress={() => openLesson(lesson.id)}
+              style={styles.upcomingLesson}
+              testID={`today-upcoming-${lesson.id}`}
+            >
+              <View style={styles.lessonMarker}>
+                <Text style={styles.lessonMarkerText}>{currentPlan.lessonIds.indexOf(lesson.id) + 1}</Text>
+              </View>
+              <View style={styles.upcomingCopy}>
+                <Text style={styles.upcomingTitle}>{lesson.title}</Text>
+                <Text style={styles.upcomingSubtitle}>{lesson.subtitle}</Text>
+              </View>
+              <ChevronRight color={colors.brandText} size={layout.arrowIconSize} />
+            </PressableFeedback>
+          ))}
+        </View>
+      ) : null}
+
+      {/* The full catalog is available with the next-step details closed. */}
       <PressableFeedback accessibilityHint="Opens the list of lesson plans and their lessons" accessibilityLabel="See all lessons" accessibilityRole="button" onPress={() => router.push('/lesson-plans' as Href)} style={styles.allLessons} testID="today-all-lessons">
         <Text style={styles.allLessonsText}>See all lessons</Text>
       </PressableFeedback>
+
+      <TodayAshaHero onPress={openAsha} status={floatingAsha.status} welcome={firstRun} />
     </View>
   );
 
@@ -552,40 +561,25 @@ const useStyles = makeStyles((c) => {
   streakPill: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, paddingLeft: spacing.md, paddingRight: spacing.md },
   streakText: { ...type.label, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
   settingsButton: { width: 44, height: 44, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1 },
-  // Tight so the Next lesson card's top lands near 480pt on a 393x852 phone.
-  heroBlock: { width: '100%', alignItems: 'stretch', gap: spacing.md },
-  talkButton: { ...button.primary, alignSelf: 'stretch' },
-  talkButtonText: button.primaryText,
-  // One white card holds the row, the expand toggle and, when open, the details panel.
-  nextCard: { width: '100%', borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1 },
-  // Less padding on the trailing edge: the 44pt toggle supplies its own.
-  nextCardRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.lg, paddingRight: spacing.sm },
-  // Accessibility sizes: the row body takes the full card width and the chevron is placed at the top line's trailing end.
-  nextCardRowLarge: { flexDirection: 'column', alignItems: 'stretch', paddingRight: spacing.lg },
-  nextRow: { minWidth: 0, flex: 1, minHeight: layout.nextRowMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
-  nextRowLarge: { flexDirection: 'column', alignItems: 'stretch' },
-  // Ring left, play right; the trailing padding keeps the play circle clear of the chevron sitting over this line's end.
-  nextTopLine: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: layout.touchTarget },
-  // First run has no ring, so the play affordance alone keeps to the trailing end.
-  nextTopLineNoRing: { justifyContent: 'flex-end' },
-  nextToggle: { width: layout.touchTarget, height: layout.touchTarget, minWidth: layout.touchTarget, minHeight: layout.touchTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill },
-  // Sits on the top line's trailing end, level with the ring (the row's own vertical padding), still a separate 44pt button.
-  nextToggleLarge: { position: 'absolute', top: spacing.md, right: spacing.sm },
-  goalDial: { width: goalRingSize, height: goalRingSize, alignItems: 'center', justifyContent: 'center' },
+  courseHeading: { gap: spacing.xs, marginTop: spacing.sm },
+  courseKicker: { ...type.eyebrow, color: c.brandText },
+  courseTitle: { ...type.title, color: c.ink },
+  nextCard: { width: '100%', borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1 },
+  nextCardRow: { backgroundColor: c.brand, borderRadius: radius.xl, borderCurve: 'continuous' },
+  nextRow: { minHeight: layout.nextRowMinHeight, gap: spacing.lg, padding: spacing.gutter, borderRadius: radius.xl },
+  nextToggle: { position: 'absolute', top: spacing.md, right: spacing.md, width: layout.touchTarget, height: layout.touchTarget, minWidth: layout.touchTarget, minHeight: layout.touchTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.onBrandChip },
+  goalDial: { position: 'absolute', top: spacing.md, right: spacing.md + layout.touchTarget + spacing.sm, width: goalRingSize, height: goalRingSize, alignItems: 'center', justifyContent: 'center' },
   // Rotating the whole ring starts the arc at 12 o'clock without SVG transform props, which web rejects.
   goalRing: { transform: [{ rotate: '-90deg' }], pointerEvents: 'none' },
   goalCheck: { position: 'absolute', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' },
-  goalLine: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
-  nextCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
-  // Full width below the top line in the column layout, so long titles wrap at the card's width.
-  nextCopyLarge: { width: '100%', flexGrow: 0, flexBasis: 'auto' },
-  // Play glyph in a brand-soft circle, centred in a 44pt box: says the row itself starts the step without taking width from the text column.
-  nextAffordance: { width: layout.touchTarget, height: layout.touchTarget, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
-  playCircle: { width: layout.playCircleSize, height: layout.playCircleSize, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brandSoft },
-  nextKicker: { ...type.eyebrow, color: c.muted },
-  // Rust, not forest: Today keeps to the brand palette, and a finished day is a celebration rather than a graded answer.
-  nextKickerDone: { color: c.brandText },
-  nextTitle: { ...type.label, color: c.ink },
+  goalLine: { ...type.caption, color: c.onBrandText, fontVariant: ['lining-nums', 'tabular-nums'] },
+  nextCopy: { gap: spacing.xs, marginRight: layout.touchTarget },
+  nextCopyWithGoal: { marginRight: layout.touchTarget * 2 + spacing.sm },
+  nextCopyLarge: { marginRight: 0, paddingTop: layout.touchTarget },
+  nextAffordance: button.primaryOnBrand,
+  nextAffordanceText: { ...button.primaryOnBrandText, minWidth: 0, flexShrink: 1 },
+  nextKicker: { ...type.eyebrow, color: c.onBrandText },
+  nextTitle: { ...type.title, color: c.white },
   // The "Then:" row under the main row: the card's hairline above it, muted copy, no fixed height so large text wraps.
   nextUpRow: { minHeight: layout.nextUpRowMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderTopColor: c.line, borderTopWidth: 1, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
   nextUpLabel: { ...type.caption, minWidth: 0, flex: 1, color: c.muted },
@@ -613,7 +607,7 @@ const useStyles = makeStyles((c) => {
   stepMeta: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
   detailsFooter: { flexDirection: 'row' },
   detailsFooterLarge: { flexDirection: 'column', alignItems: 'stretch' },
-  // Rust outline on the shared secondary 1pt border: Talk with Asha keeps the screen's one filled button, so the panel's closing action reads as secondary.
+  // The expanded card repeats the action after its details.
   nextStepButton: { ...button.secondary, flex: 1, backgroundColor: 'transparent', borderColor: c.brand },
   nextStepButtonText: { ...button.secondaryText, color: c.brandText },
   planCell: { width: '100%', gap: spacing.md },
@@ -622,8 +616,16 @@ const useStyles = makeStyles((c) => {
   pathTitle: { ...type.headline },
   allPlans: button.quiet,
   allPlansText: button.quietText,
-  allLessons: { ...button.secondary, alignSelf: 'stretch' },
-  allLessonsText: button.secondaryText,
+  allLessons: { ...button.quiet, alignSelf: 'flex-start' },
+  allLessonsText: button.quietText,
+  upcoming: { gap: spacing.sm, marginTop: spacing.sm },
+  upcomingHeading: { ...type.headline, color: c.ink },
+  upcomingLesson: { minHeight: layout.nextRowMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous' },
+  upcomingCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
+  upcomingTitle: { ...type.label, color: c.ink },
+  upcomingSubtitle: { ...type.caption, color: c.muted },
+  lessonMarker: { minWidth: layout.touchTarget, minHeight: layout.touchTarget, alignItems: 'center', justifyContent: 'center', padding: spacing.xs, backgroundColor: c.brandSoft, borderRadius: radius.pill },
+  lessonMarkerText: { ...type.label, color: c.brandText, fontVariant: ['lining-nums', 'tabular-nums'] },
   // A hairline, not a card inside the card.
   planRow: { width: '100%', minHeight: 48, gap: spacing.md, borderTopColor: c.line, borderTopWidth: 1, paddingTop: spacing.md },
   planCopy: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm },

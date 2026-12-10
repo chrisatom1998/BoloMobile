@@ -13,7 +13,7 @@ import { observe } from '@/lib/observability';
 import { hapticSuccess, hapticWarning } from '@/lib/haptics';
 import { hasOfflineSpeech, stopSpeaking } from '@/lib/speech';
 import { useAppState } from '@/state/app-state';
-import { hindiType, makeStyles, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
+import { hindiType, makeStyles, maxContentWidth, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
 
 const BUNDLED_NAME_TEMPLATE = 'मेरा नाम ... है।';
 const EXACT_NAME_CLIPS = new Set(['मेरा नाम क्रिस है।', 'मेरा नाम एक कमरा है।', BUNDLED_NAME_TEMPLATE]);
@@ -185,14 +185,16 @@ export default function ReviewScreen() {
       contentContainerStyle={[styles.screen, Platform.OS === 'android' && { paddingBottom: spacing.xxl + insets.bottom }]}
       testID="review-scroll"
     >
-      <View style={styles.header}><Text style={styles.progress}>Phrase {index + 1} of {session.length}</Text><Text style={styles.mastery}>Mastery {mastery}/5</Text></View>
-      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.track}><View style={[styles.trackFill, { width: `${(index + 1) / session.length * 100}%` }]} /></View>
+      <View style={styles.reviewProgress}>
+        <View style={styles.header}><Text style={styles.progress}>Phrase {index + 1} of {session.length}</Text><Text style={styles.mastery}>Mastery {mastery}/5</Text></View>
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.track}><View style={[styles.trackFill, { width: `${(index + 1) / session.length * 100}%` }]} /></View>
+      </View>
       <View style={styles.card}>
-        <Text style={sharedStyles.eyebrow}>{listenFirst ? 'Listen, then say what it means' : 'Say it in Hindi'}</Text>
+        <Text style={styles.instruction}>{listenFirst ? 'Listen, then say what it means' : 'Say it in Hindi'}</Text>
         {!listenFirst || revealed ? <Text style={styles.prompt}>{phrase.en}</Text> : null}
         {!revealed ? (
           <View style={styles.audioRow}>
-            <Pressable accessibilityHint={listenFirst ? undefined : 'Hearing a hint counts as Again for scheduling, even if you tap Got it.'} accessibilityLabel={listenFirst ? 'Replay phrase' : 'Hear a hint'} accessibilityRole="button" accessibilityState={{ disabled: !listenEnabled }} disabled={!listenEnabled} onPress={() => playPhrase()} style={[styles.audioButton, !listenEnabled && styles.disabled]}><Volume2 color={colors.forest} size={18} /><Text style={styles.audioText}>{listenFirst ? 'Replay' : 'Hear a hint'}</Text></Pressable>
+            <Pressable accessibilityHint={listenFirst ? undefined : 'Hearing a hint counts as Again for scheduling, even if you tap Got it.'} accessibilityLabel={listenFirst ? 'Replay phrase' : 'Hear a hint'} accessibilityRole="button" accessibilityState={{ disabled: !listenEnabled }} disabled={!listenEnabled} onPress={() => playPhrase()} style={[styles.audioButton, !listenEnabled && styles.disabled]}><Volume2 color={colors.brandText} size={18} /><Text style={styles.audioText}>{listenFirst ? 'Replay' : 'Hear a hint'}</Text></Pressable>
           </View>
         ) : null}
         {revealed ? (
@@ -200,13 +202,11 @@ export default function ReviewScreen() {
             {showHindi ? <Text accessibilityLanguage="hi-IN" style={styles.hindi}>{phrase.hi}</Text> : null}
             {showLatin ? <Text style={styles.latin}>{learnerPhraseLatin(phrase.hi, phrase.latin)}</Text> : null}
             <View style={styles.audioRow}>
-              <Pressable accessibilityHint={canListen ? undefined : 'Agree to connected AI processing to enable Listen.'} accessibilityLabel={`Hear ${phrase.hi}`} accessibilityRole="button" accessibilityState={{ disabled: !listenEnabled }} disabled={!listenEnabled} onPress={() => playPhrase()} style={[styles.audioButton, !listenEnabled && styles.disabled]}><Volume2 color={colors.forest} size={18} /><Text style={styles.audioText}>Listen</Text></Pressable>
-              <Pressable accessibilityHint={canListen ? undefined : 'Agree to connected AI processing to enable Listen.'} accessibilityLabel={`Hear ${phrase.hi} slowly`} accessibilityRole="button" accessibilityState={{ disabled: !listenEnabled }} disabled={!listenEnabled} onPress={() => playPhrase(0.72)} style={[styles.audioButton, !listenEnabled && styles.disabled]}><Volume2 color={colors.forest} size={18} /><Text style={styles.audioText}>Slow</Text></Pressable>
+              <Pressable accessibilityHint={canListen ? undefined : 'Agree to connected AI processing to enable Listen.'} accessibilityLabel={`Hear ${phrase.hi}`} accessibilityRole="button" accessibilityState={{ disabled: !listenEnabled }} disabled={!listenEnabled} onPress={() => playPhrase()} style={[styles.audioButton, !listenEnabled && styles.disabled]}><Volume2 color={colors.brandText} size={18} /><Text style={styles.audioText}>Listen</Text></Pressable>
+              <Pressable accessibilityHint={canListen ? undefined : 'Agree to connected AI processing to enable Listen.'} accessibilityLabel={`Hear ${phrase.hi} slowly`} accessibilityRole="button" accessibilityState={{ disabled: !listenEnabled }} disabled={!listenEnabled} onPress={() => playPhrase(0.72)} style={[styles.audioButton, !listenEnabled && styles.disabled]}><Volume2 color={colors.brandText} size={18} /><Text style={styles.audioText}>Slow</Text></Pressable>
             </View>
           </View>
-        ) : (
-          <Pressable accessibilityRole="button" onPress={() => setRevealed(true)} style={styles.revealButton}><Text style={styles.revealText}>Reveal answer</Text></Pressable>
-        )}
+        ) : null}
         {!canListen && !aiConsent ? (
           <Text style={styles.offlineNote} testID="review-offline-audio-note">
             Turn on Asha coaching in Settings to hear phrases without offline audio.
@@ -215,6 +215,9 @@ export default function ReviewScreen() {
         {hintUsed && !listenFirst ? <Text style={styles.hintNote} testID="review-hint-note">Hint used, so this card counts as Again.</Text> : null}
         {audioError ? <Text accessibilityRole="alert" style={styles.error}>{audioError}</Text> : null}
       </View>
+      {!revealed ? (
+        <Pressable accessibilityRole="button" onPress={() => setRevealed(true)} style={styles.revealButton}><Text style={styles.revealText}>Reveal answer</Text></Pressable>
+      ) : null}
       {/* Grading sits right under the answer so it is never pushed below optional pronunciation practice. */}
       {revealed ? (
         <View style={styles.grades}>
@@ -232,14 +235,16 @@ export default function ReviewScreen() {
 }
 
 const useStyles = makeStyles((c) => ({
-  screen: { flexGrow: 1, backgroundColor: c.background, padding: spacing.xl, paddingBottom: spacing.xxl, gap: spacing.lg },
+  screen: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', flexGrow: 1, backgroundColor: c.background, padding: spacing.gutter, paddingBottom: spacing.xxl, gap: spacing.lg },
   center: { flexGrow: 1, backgroundColor: c.background, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, padding: spacing.xl },
+  reviewProgress: { gap: spacing.sm },
   header: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm },
   progress: { ...type.label, color: c.ink, fontWeight: '700' },
   mastery: { ...type.label, color: c.muted, fontWeight: '700' },
   track: { height: 8, borderRadius: radius.pill, overflow: 'hidden', backgroundColor: c.line },
-  trackFill: { height: '100%', borderRadius: radius.pill, backgroundColor: c.forest },
-  card: { backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', minHeight: 240, justifyContent: 'center', gap: spacing.xl, padding: spacing.xl },
+  trackFill: { height: '100%', borderRadius: radius.pill, backgroundColor: c.brand },
+  card: { backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, borderRadius: radius.xl, borderCurve: 'continuous', minHeight: 240, justifyContent: 'center', gap: spacing.lg, padding: spacing.xl },
+  instruction: { ...type.eyebrow, color: c.brandText, textAlign: 'center' },
   prompt: { ...type.display, color: c.ink, textAlign: 'center' },
   answer: { alignItems: 'center', gap: spacing.sm },
   hindi: { ...hindiType(28), color: c.ink, textAlign: 'center' },
@@ -247,7 +252,7 @@ const useStyles = makeStyles((c) => ({
   audioRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.sm },
   audioButton: { minHeight: 46, borderRadius: radius.pill, backgroundColor: c.backgroundWarm, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md },
   audioText: { ...type.label, color: c.brandText },
-  hintNote: { ...type.caption, color: c.muted },
+  hintNote: { ...type.caption, color: c.muted, textAlign: 'center' },
   offlineNote: { ...type.caption, color: c.muted, textAlign: 'center' },
   error: { ...type.caption, color: c.danger, textAlign: 'center' },
   disabled: { opacity: 0.4 },
