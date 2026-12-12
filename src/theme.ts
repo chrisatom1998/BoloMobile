@@ -39,9 +39,9 @@ export const lightColors = {
   goldText: '#6B4A10',
 
   /** Soft lift under flat white surfaces (chips, path pills, rows). */
-  shadow: 'rgba(23, 37, 35, 0.07)',
+  shadow: 'rgba(23, 37, 35, 0.055)',
   /** Deeper lift under the one rust card on a screen. */
-  brandShadow: 'rgba(146, 58, 35, 0.28)',
+  brandShadow: 'rgba(146, 58, 35, 0.16)',
   /** Dims the screen behind a pull-down sheet. */
   scrim: 'rgba(23, 37, 35, 0.36)',
 
@@ -263,12 +263,12 @@ export function makeStyles<T extends NamedStyles>(factory: (colors: ThemeColors)
  * instead of an outline; spread it into a style whose background is `paperRaised`.
  */
 export function lift(c: ThemeColors) {
-  return { boxShadow: `0 2px 10px ${c.shadow}` } as const;
+  return { boxShadow: `0 2px 8px ${c.shadow}` } as const;
 }
 
 /** The deeper lift under the one rust card on a screen. */
 export function brandLift(c: ThemeColors) {
-  return { boxShadow: `0 10px 24px ${c.brandShadow}` } as const;
+  return { boxShadow: `0 5px 14px ${c.brandShadow}` } as const;
 }
 
 export function createSharedStyles(c: ThemeColors) {
