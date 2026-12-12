@@ -75,11 +75,12 @@ export default function HomeScreen() {
     : Platform.OS === 'web'
       ? spacing.lg + layout.webTabBarInset
       : spacing.lg;
-  // FlatList keeps `contentInsetAdjustmentBehavior="never"` so Today controls its top offset;
-  // on iOS and Android we add bottom tab-bar + safe-area clearance so scrolled bottom controls stay reachable.
-  const contentBottomPadding = Platform.OS === 'web'
-    ? spacing.xxl
-    : insets.bottom + nativeTabBarClearance + spacing.xxl;
+  // Native tabs on iOS can report the whole bar in the bottom inset.
+  // Only add our fallback when the inset covers the device safe area alone.
+  const bottomInset = Platform.OS === 'ios' && insets.bottom >= nativeTabBarClearance
+    ? insets.bottom
+    : insets.bottom + nativeTabBarClearance;
+  const contentBottomPadding = Platform.OS === 'web' ? spacing.xxl : bottomInset + spacing.xxl;
   const largeTextLayout = useLargeTextLayout();
   const { width: screenWidth } = useWindowDimensions();
   const { goal, learnerProfile, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews, phrases, practice, practiceHistory, reviewStreakDays, sceneProgress: savedSceneProgress, streak, streakDays, updateLearnerProfile } = state;

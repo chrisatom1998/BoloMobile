@@ -53,7 +53,7 @@ export default function PrimaryTabsLayout() {
       shadowColor={colors.line}
       tintColor={colors.brand}
     >
-      <NativeTabs.Trigger name="index">
+      <NativeTabs.Trigger name="index" contentStyle={{ backgroundColor: colors.background }}>
         <NativeTabs.Trigger.Icon md="home" sf={{ default: 'house', selected: 'house.fill' }} />
         <NativeTabs.Trigger.Label>Today</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>

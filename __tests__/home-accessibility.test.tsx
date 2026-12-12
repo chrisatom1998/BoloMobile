@@ -124,6 +124,19 @@ describe('home accessibility', () => {
     }
   });
 
+  it('avoids counting the iOS tab bar twice when it is already in the safe area', async () => {
+    const previous = mockSafeAreaInsets;
+    mockSafeAreaInsets = { ...previous, bottom: 83 };
+    try {
+      const view = await render(<HomeScreen />);
+      const bubble = StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style);
+      expect(bubble.bottom).toBeGreaterThanOrEqual(83);
+      expect(bubble.bottom).toBeLessThanOrEqual(83 + spacing.xxl);
+    } finally {
+      mockSafeAreaInsets = previous;
+    }
+  });
+
   it('adds bottom tab-bar and safe-area clearance on iOS and Android so bottom controls stay reachable', async () => {
     mockSafeAreaInsets = { bottom: 34, left: 0, right: 0, top: 59 };
     try {
