@@ -248,6 +248,16 @@ describe('HomeScreen primary journey', () => {
     expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: plan.lessonIds[3] } });
   });
 
+  it('connects the path and makes the current and upcoming states visible without changing the controls', async () => {
+    mockAppState.phrases = [];
+    const view = await render(<HomeScreen />);
+    expect(view.getByTestId('today-path-connector-0', { includeHiddenElements: true })).toBeTruthy();
+    expect(view.queryByTestId('today-path-connector-9', { includeHiddenElements: true })).toBeNull();
+    expect(view.getByTestId('today-path-play', { includeHiddenElements: true })).toBeTruthy();
+    expect(view.getByTestId('today-path-number-1', { includeHiddenElements: true })).toBeTruthy();
+    expect(view.queryByTestId('today-next-card')).toBeNull();
+  });
+
   it('gives every pill the same width and staggers them into a winding path', async () => {
     const view = await render(<HomeScreen />);
 
