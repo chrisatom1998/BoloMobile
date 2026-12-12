@@ -89,6 +89,14 @@ describe('home accessibility', () => {
     }
   });
 
+  it('reserves viewport space for the floating Asha control at large text sizes', async () => {
+    mockLargeText = true;
+    const view = await render(<HomeScreen />);
+    const listStyle = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style);
+    const bubbleStyle = StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style);
+    expect(listStyle.marginBottom).toBeGreaterThanOrEqual(bubbleStyle.bottom + bubbleStyle.height);
+  });
+
   it('keeps the iOS top padding at the list token with no tab bar inset', async () => {
     const view = await render(<HomeScreen />);
     expect(Platform.OS).toBe('ios');
