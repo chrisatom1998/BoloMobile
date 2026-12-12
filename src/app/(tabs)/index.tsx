@@ -503,7 +503,7 @@ const useStyles = makeStyles((c) => {
   pillTitle: { ...type.label, minWidth: 0, flex: 1, color: c.ink },
   pillTitleLater: { color: c.muted },
   pillTitleCurrent: { ...type.bodyLarge, fontWeight: '700', color: c.white },
-  playMarker: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
+  playMarker: { position: 'absolute', top: -spacing.xs, right: -spacing.xs, width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brand, borderColor: c.background, borderWidth: 2 },
   numberMarker: { position: 'absolute', top: -spacing.xs, right: -spacing.xs, width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.track, borderColor: c.background, borderWidth: 2 },
   numberText: { ...type.caption, color: c.muted, fontWeight: '600' },
   avatarRing: { borderRadius: radius.pill, backgroundColor: c.brandSoft },
