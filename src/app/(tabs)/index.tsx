@@ -247,9 +247,9 @@ export default function HomeScreen() {
   // A minimized live session already shows its own floating Asha bubble, so Today's steps aside.
   const showAshaBubble = !(floatingAsha.available && floatingAsha.minimized);
 
-  // Full-width or narrow rows have no safe side gutter for the floating portrait.
-  // Reserve viewport space, rather than only adding scroll-end padding.
-  const reserveBubbleSpace = showAshaBubble && (largeTextLayout || screenWidth < 360);
+  // The expanded step spans the entire centered column. Only let the list
+  // scroll beside Asha when the portrait fits outside that column.
+  const reserveBubbleSpace = showAshaBubble && (screenWidth - maxContentWidth) / 2 < spacing.gutter + ashaBubbleSize + spacing.sm;
   const bubbleClearance = contentBottomPadding - spacing.md + ashaBubbleSize + spacing.sm;
 
   const ashaAvatar = (lessonId: string, current = false) => (
@@ -433,7 +433,7 @@ export default function HomeScreen() {
         style={[sharedStyles.screen, reserveBubbleSpace && { marginBottom: bubbleClearance }]}
         testID="today-guided-plan-list"
       />
-      {/* Asha floats over the path's bottom corner, one tap from a conversation. */}
+      {/* Asha floats in the bottom corner, one tap from a conversation. */}
       {showAshaBubble ? (
         <Pressable
           accessibilityHint="Opens the Asha screen"
@@ -512,7 +512,7 @@ const useStyles = makeStyles((c) => {
   avatar: { width: layout.ashaInvitePortraitSize, height: layout.ashaInvitePortraitSize, borderRadius: radius.pill },
   doneBadge: { position: 'absolute', top: -spacing.xs, right: -spacing.xs, width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.gold, borderColor: c.background, borderWidth: 2 },
   sideButton: { width: layout.pathPillMinHeight, height: layout.pathPillMinHeight, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.paperRaised, ...raised },
-  sideButtonLarge: { width: '100%', height: undefined, minHeight: layout.pathPillMinHeight, flexDirection: 'row', justifyContent: 'flex-start', gap: spacing.md, borderRadius: radius.xxl, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+  sideButtonLarge: { width: '100%', marginBottom: spacing.lg, height: undefined, minHeight: layout.pathPillMinHeight, flexDirection: 'row', justifyContent: 'flex-start', gap: spacing.md, borderRadius: radius.xxl, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
   sideBadge: { position: 'absolute', top: 0, right: 0, minWidth: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brand, paddingHorizontal: spacing.xs },
   sideBadgeText: { ...type.caption, fontWeight: '700', color: c.white, fontVariant: ['lining-nums', 'tabular-nums'] },
   stepCard: { width: '100%', marginTop: spacing.md, gap: spacing.lg, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter, ...brandLift(c) },

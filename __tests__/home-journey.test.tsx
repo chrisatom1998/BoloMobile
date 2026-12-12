@@ -2,7 +2,7 @@
 jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
 
 import { fireEvent, render, within } from '@testing-library/react-native';
-import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { Dimensions, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import { lessonPlans } from '../src/data/lesson-plans';
 import { getScene } from '../src/data/scenes';
@@ -48,8 +48,9 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ bottom: 0, left: 0, right: 0, top: 0 }),
 }));
 
+let mockLargeText = false;
 jest.mock('@/hooks/use-large-text-layout', () => ({
-  useLargeTextLayout: () => false,
+  useLargeTextLayout: () => mockLargeText,
 }));
 
 jest.mock('@/state/app-state', () => ({
@@ -79,6 +80,7 @@ async function renderOpen() {
 describe('HomeScreen primary journey', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockLargeText = false;
     mockAppState.goal = 10;
     mockAppState.hydrated = true;
     mockAppState.duePhrases = [];
@@ -222,6 +224,7 @@ describe('HomeScreen primary journey', () => {
     const view = await render(<HomeScreen />);
 
     expect(view.queryByTestId('today-talk-with-asha')).toBeNull();
+    expect(StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style).marginBottom ?? 0).toBe(0);
   });
 
   it('lays the plan out as a path of Asha pills with the current lesson in rust', async () => {
@@ -251,8 +254,9 @@ describe('HomeScreen primary journey', () => {
   it('connects the path and makes the current and upcoming states visible without changing the controls', async () => {
     mockAppState.phrases = [];
     const view = await render(<HomeScreen />);
-    expect(view.getByTestId('today-path-connector-0', { includeHiddenElements: true })).toBeTruthy();
-    expect(view.queryByTestId('today-path-connector-9', { includeHiddenElements: true })).toBeNull();
+    const lessons = lessonPlans.find((plan) => plan.id === 'essentials')!.lessonIds;
+    const connectors = view.getAllByTestId(/^today-path-connector-\d+$/, { includeHiddenElements: true });
+    expect(connectors.map((node) => node.props.testID)).toEqual(lessons.slice(1).map((_, index) => `today-path-connector-${index}`));
     expect(view.getByTestId('today-path-play', { includeHiddenElements: true })).toBeTruthy();
     expect(view.getByTestId('today-path-number-1', { includeHiddenElements: true })).toBeTruthy();
     expect(view.queryByTestId('today-next-card')).toBeNull();
@@ -360,6 +364,30 @@ describe('HomeScreen primary journey', () => {
 
     await fireEvent.press(review);
     expect(mockRouterPush).toHaveBeenCalledWith('/review');
+  });
+
+  it.each([360, 393])('keeps the expanded step and review row above Asha at %i points', async (width) => {
+    mockAppState.reviewStreakDays = [dateKey()];
+    const size = { ...Dimensions.get('window'), width };
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(size);
+    try {
+      const view = await renderOpen();
+      expect(view.getByTestId('today-next-step')).toBeTruthy();
+      expect(view.getByTestId('today-review')).toBeTruthy();
+      const list = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style);
+      const bubble = StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style);
+      expect(list.marginBottom ?? 0).toBeGreaterThanOrEqual(bubble.bottom + bubble.height);
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
+  it('separates the full-width review button from the first lesson at large text sizes', async () => {
+    mockLargeText = true;
+    mockAppState.reviewStreakDays = [dateKey()];
+    const view = await render(<HomeScreen />);
+    const review = StyleSheet.flatten(view.getByTestId('today-review').props.style);
+    expect(review.marginBottom ?? 0).toBeGreaterThan(0);
   });
 
   it('skips review when nothing is due', async () => {
