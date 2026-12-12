@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 jest.mock('expo-router/unstable-native-tabs', () => {
   const React = jest.requireActual('react');
   const { Text, View } = jest.requireActual('react-native');
-  const Trigger = ({ children, name }: PropsWithChildren<{ name: string }>) => React.createElement(View, { testID: `tab-${name}` }, children);
+  const Trigger = ({ children, name, ...props }: PropsWithChildren<{ name: string }>) => React.createElement(View, { testID: `tab-${name}`, ...props }, children);
   Trigger.Icon = () => null;
   Trigger.Label = ({ children }: PropsWithChildren) => React.createElement(Text, null, children);
   Trigger.Badge = ({ children }: PropsWithChildren) => React.createElement(Text, { testID: 'tab-badge' }, children);
@@ -23,6 +23,7 @@ jest.mock('@/state/app-state', () => ({
 }));
 
 import PrimaryTabsLayout from '../src/app/(tabs)/_layout';
+import { colors } from '../src/theme';
 
 describe('primary tab navigation', () => {
   it('keeps the learning loop visible and surfaces due phrase count without changing tab routes', async () => {
@@ -39,6 +40,11 @@ describe('primary tab navigation', () => {
     expect(view.getByText('Progress')).toBeTruthy();
     expect(view.getByTestId('tab-badge').props.children).toBe('1');
     expect(view.getByTestId('native-tabs').props.disableTransparentOnScrollEdge).toBe(true);
+  });
+
+  it('keeps the paper background under the Today list and floating portrait', async () => {
+    const view = await render(<PrimaryTabsLayout />);
+    expect(view.getByTestId('tab-index').props.contentStyle?.backgroundColor).toBe(colors.background);
   });
 
   it('does not show an empty badge when nothing is due', async () => {

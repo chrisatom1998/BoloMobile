@@ -83,10 +83,21 @@ describe('home accessibility', () => {
   it('drops the stagger at accessibility text sizes so each pill gets the full width', async () => {
     mockLargeText = true;
     const view = await render(<HomeScreen />);
+    const connectors = view.getAllByTestId(/^today-path-connector-\d+$/, { includeHiddenElements: true });
+    const offsets = connectors.map((node) => StyleSheet.flatten(node.props.style).marginLeft);
+    expect(new Set(offsets).size).toBe(1);
 
     for (const index of [1, 2, 3]) {
       expect(StyleSheet.flatten(view.getByTestId(`today-path-lesson-${index}`).props.style)).toMatchObject({ marginLeft: 0, width: '100%' });
     }
+  });
+
+  it('reserves viewport space for the floating Asha control at large text sizes', async () => {
+    mockLargeText = true;
+    const view = await render(<HomeScreen />);
+    const listStyle = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style);
+    const bubbleStyle = StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style);
+    expect(listStyle.marginBottom).toBeGreaterThanOrEqual(bubbleStyle.bottom + bubbleStyle.height);
   });
 
   it('keeps the iOS top padding at the list token with no tab bar inset', async () => {
@@ -102,7 +113,8 @@ describe('home accessibility', () => {
       const listStyle = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.contentContainerStyle);
       expect(listStyle.paddingTop).toBe(spacing.lg + layout.webTabBarInset);
       // Room for the floating Asha button under the last pill.
-      expect(listStyle.paddingBottom).toBeGreaterThan(spacing.xxl);
+      const viewport = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style);
+      expect((viewport.marginBottom ?? 0) + listStyle.paddingBottom).toBeGreaterThan(spacing.xxl);
 
       const portrait = view.getByTestId('today-asha-portrait', { includeHiddenElements: true });
       expect(portrait.props.accessible).toBeUndefined();
@@ -112,19 +124,32 @@ describe('home accessibility', () => {
     }
   });
 
+  it('avoids counting the iOS tab bar twice when it is already in the safe area', async () => {
+    const previous = mockSafeAreaInsets;
+    mockSafeAreaInsets = { ...previous, bottom: 83 };
+    try {
+      const view = await render(<HomeScreen />);
+      const bubble = StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style);
+      expect(bubble.bottom).toBeGreaterThanOrEqual(83);
+      expect(bubble.bottom).toBeLessThanOrEqual(83 + spacing.xxl);
+    } finally {
+      mockSafeAreaInsets = previous;
+    }
+  });
+
   it('adds bottom tab-bar and safe-area clearance on iOS and Android so bottom controls stay reachable', async () => {
     mockSafeAreaInsets = { bottom: 34, left: 0, right: 0, top: 59 };
     try {
       const iosView = await render(<HomeScreen />);
-      const iosStyle = StyleSheet.flatten(iosView.getByTestId('today-guided-plan-list').props.contentContainerStyle);
-      expect(iosStyle.paddingBottom).toBeGreaterThanOrEqual(34 + 64 + spacing.xxl);
+      const iosList = iosView.getByTestId('today-guided-plan-list').props;
+      expect((StyleSheet.flatten(iosList.style).marginBottom ?? 0) + StyleSheet.flatten(iosList.contentContainerStyle).paddingBottom).toBeGreaterThanOrEqual(34 + 64 + spacing.xxl);
 
       const androidSpy = jest.replaceProperty(Platform, 'OS', 'android');
       mockSafeAreaInsets = { bottom: 48, left: 0, right: 0, top: 24 };
       try {
         const androidView = await render(<HomeScreen />);
-        const androidStyle = StyleSheet.flatten(androidView.getByTestId('today-guided-plan-list').props.contentContainerStyle);
-        expect(androidStyle.paddingBottom).toBeGreaterThanOrEqual(48 + 64 + spacing.xxl);
+        const androidList = androidView.getByTestId('today-guided-plan-list').props;
+        expect((StyleSheet.flatten(androidList.style).marginBottom ?? 0) + StyleSheet.flatten(androidList.contentContainerStyle).paddingBottom).toBeGreaterThanOrEqual(48 + 64 + spacing.xxl);
       } finally {
         androidSpy.restore();
       }

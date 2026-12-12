@@ -3,7 +3,8 @@ import { Image } from 'expo-image';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
 import { BookOpen, Check, ChevronDown, Flame, Mic, Play, Settings } from 'lucide-react-native';
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, Platform, StatusBar, Text, View } from 'react-native';
+import { FlatList, Platform, StatusBar, Text, useWindowDimensions, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { JournalDisplay } from '@/components/journal-chrome';
@@ -12,6 +13,7 @@ import { PlanPickerSheet } from '@/components/plan-picker-sheet';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { getScene } from '@/data/scenes';
 import { lessonPlans, type LessonPlan } from '@/data/lesson-plans';
+import { lessonPose, type AshaPose } from '@/lib/lesson-pose';
 import { selectNextLesson } from '@/lib/lesson-path';
 import { useCalendarDay } from '@/hooks/use-calendar-day';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
@@ -25,20 +27,19 @@ import { useAshaVoiceSession } from '@/state/asha-voice-session';
 import { brandLift, createButtonStyles, hindiType, layout, lift, makeStyles, maxContentWidth, radius, spacing, type NamedStyles, type, useSharedStyles, useTheme } from '@/theme';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
-/** Three crops of Asha's portrait, so the pills down the path do not all show the same picture. */
-/** One pose per lesson in a plan, in lesson order: she waves on the first pill and folds her hands on the last. */
-const ashaPoses = [
-  require('../../../assets/images/asha-pose-01-greetings.jpg'),
-  require('../../../assets/images/asha-pose-02-introductions.jpg'),
-  require('../../../assets/images/asha-pose-03-food-and-drink.jpg'),
-  require('../../../assets/images/asha-pose-04-market-bargaining.jpg'),
-  require('../../../assets/images/asha-pose-05-directions.jpg'),
-  require('../../../assets/images/asha-pose-06-travel.jpg'),
-  require('../../../assets/images/asha-pose-07-family.jpg'),
-  require('../../../assets/images/asha-pose-08-everyday-conversation.jpg'),
-  require('../../../assets/images/asha-pose-09-celebrations.jpg'),
-  require('../../../assets/images/asha-pose-10-goodbyes-and-thanks.jpg'),
-] as const;
+/** Topic-matched illustrations supplied by Chris. */
+const ashaPoses: Record<AshaPose, number> = {
+  greetings: require('../../../assets/images/asha-pose-01-greetings.jpg'),
+  introductions: require('../../../assets/images/asha-pose-02-introductions.jpg'),
+  food: require('../../../assets/images/asha-pose-03-food-and-drink.jpg'),
+  market: require('../../../assets/images/asha-pose-04-market-bargaining.jpg'),
+  directions: require('../../../assets/images/asha-pose-05-directions.jpg'),
+  travel: require('../../../assets/images/asha-pose-06-travel.jpg'),
+  family: require('../../../assets/images/asha-pose-07-family.jpg'),
+  everyday: require('../../../assets/images/asha-pose-08-everyday-conversation.jpg'),
+  celebrations: require('../../../assets/images/asha-pose-09-celebrations.jpg'),
+  goodbyes: require('../../../assets/images/asha-pose-10-goodbyes-and-thanks.jpg'),
+};
 /** The floating button keeps the face from the portrait on the Asha screen it opens. */
 const ashaFace = require('../../../assets/images/asha-face.jpg');
 /** Asha's floating button in Today's bottom corner. */
@@ -74,12 +75,14 @@ export default function HomeScreen() {
     : Platform.OS === 'web'
       ? spacing.lg + layout.webTabBarInset
       : spacing.lg;
-  // FlatList keeps `contentInsetAdjustmentBehavior="never"` so Today controls its top offset;
-  // on iOS and Android we add bottom tab-bar + safe-area clearance so scrolled bottom controls stay reachable.
-  const contentBottomPadding = Platform.OS === 'web'
-    ? spacing.xxl
-    : insets.bottom + nativeTabBarClearance + spacing.xxl;
+  // Native tabs on iOS can report the whole bar in the bottom inset.
+  // Only add our fallback when the inset covers the device safe area alone.
+  const bottomInset = Platform.OS === 'ios' && insets.bottom >= nativeTabBarClearance
+    ? insets.bottom
+    : insets.bottom + nativeTabBarClearance;
+  const contentBottomPadding = Platform.OS === 'web' ? spacing.xxl : bottomInset + spacing.xxl;
   const largeTextLayout = useLargeTextLayout();
+  const { width: screenWidth } = useWindowDimensions();
   const { goal, learnerProfile, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews, phrases, practice, practiceHistory, reviewStreakDays, sceneProgress: savedSceneProgress, streak, streakDays, updateLearnerProfile } = state;
   const { mode: motionMode } = useMotionPreference(motionPreference);
   const sceneProgress = useMemo(() => savedSceneProgress ?? {}, [savedSceneProgress]);
@@ -245,7 +248,12 @@ export default function HomeScreen() {
   // A minimized live session already shows its own floating Asha bubble, so Today's steps aside.
   const showAshaBubble = !(floatingAsha.available && floatingAsha.minimized);
 
-  const ashaAvatar = (index: number, current = false) => (
+  // The expanded step spans the entire centered column. Only let the list
+  // scroll beside Asha when the portrait fits outside that column.
+  const reserveBubbleSpace = showAshaBubble && (screenWidth - maxContentWidth) / 2 < spacing.gutter + ashaBubbleSize + spacing.sm;
+  const bubbleClearance = contentBottomPadding - spacing.md + ashaBubbleSize + spacing.sm;
+
+  const ashaAvatar = (lessonId: string, current = false) => (
     <View style={[styles.avatarRing, current && styles.avatarRingCurrent]}>
       <Image
         accessible={Platform.OS === 'web' ? undefined : false}
@@ -253,7 +261,7 @@ export default function HomeScreen() {
         cachePolicy="memory-disk"
         contentFit="cover"
         importantForAccessibility="no"
-        source={ashaPoses[index % ashaPoses.length]}
+        source={ashaPoses[lessonPose(lessonId)]}
         style={styles.avatar}
         transition={0}
       />
@@ -365,8 +373,17 @@ export default function HomeScreen() {
                   style={[styles.pill, current && styles.pillCurrent, largeTextLayout && styles.pillLarge, { marginLeft: pillOffset(index) }]}
                   testID={current ? 'today-next-row' : `today-path-lesson-${index}`}
                 >
-                  {ashaAvatar(index, current)}
-                  <Text numberOfLines={2} style={[styles.pillTitle, current ? styles.pillTitleCurrent : !done && styles.pillTitleLater]}>{title}</Text>
+                  {ashaAvatar(lessonId, current)}
+                  <Text numberOfLines={largeTextLayout ? undefined : 2} style={[styles.pillTitle, current ? styles.pillTitleCurrent : !done && styles.pillTitleLater]}>{title}</Text>
+                  {current ? (
+                    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.playMarker} testID="today-path-play">
+                      <Play color={colors.white} fill={colors.white} size={14} strokeWidth={2} />
+                    </View>
+                  ) : !done ? (
+                    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.numberMarker} testID={`today-path-number-${index}`}>
+                      <Text style={styles.numberText} maxFontSizeMultiplier={layout.headerFontScaleCap}>{index + 1}</Text>
+                    </View>
+                  ) : null}
                   {done ? (
                     <View style={styles.doneBadge} testID={`today-path-done-${index}`}>
                       <Check color={colors.ink} size={12} strokeWidth={3.4} />
@@ -376,6 +393,21 @@ export default function HomeScreen() {
                 {!largeTextLayout && index === reviewRow ? reviewButton : null}
               </View>
               {current && stepOpen ? stepCard : null}
+              {index < lessonCount - 1 ? (() => {
+                const from = pillOffset(index);
+                const to = pillOffset(index + 1);
+                const distance = Math.abs(to - from);
+                const width = distance + 4;
+                const start = from <= to ? 2 : width - 2;
+                const end = from <= to ? width - 2 : 2;
+                return (
+                  <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden={Platform.OS === 'web' ? true : undefined} style={[styles.connector, { marginLeft: Math.min(from, to) + spacing.md + layout.ashaInvitePortraitSize / 2 - 2 }]} testID={`today-path-connector-${index}`}>
+                    <Svg width={width} height={spacing.lg} viewBox={`0 0 ${width} ${spacing.lg}`}>
+                      <Path d={`M ${start} 0 C ${start} ${spacing.lg / 2}, ${end} ${spacing.lg / 2}, ${end} ${spacing.lg}`} fill="none" stroke={done ? colors.goldIcon : colors.lineStrong} strokeWidth={2} strokeLinecap="round" />
+                    </Svg>
+                  </View>
+                );
+              })() : null}
             </View>
           );
         })}
@@ -395,14 +427,14 @@ export default function HomeScreen() {
     <>
       <FlatList
         contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={[styles.list, { paddingTop: contentTopPadding, paddingBottom: contentBottomPadding + ashaBubbleSize }]}
+        contentContainerStyle={[styles.list, { paddingTop: contentTopPadding, paddingBottom: reserveBubbleSpace ? spacing.lg : contentBottomPadding + ashaBubbleSize }]}
         data={[]}
         renderItem={() => null}
         ListHeaderComponent={header}
-        style={sharedStyles.screen}
+        style={[sharedStyles.screen, reserveBubbleSpace && { marginBottom: bubbleClearance }]}
         testID="today-guided-plan-list"
       />
-      {/* Asha floats over the path's bottom corner, one tap from a conversation. */}
+      {/* Asha floats in the bottom corner, one tap from a conversation. */}
       {showAshaBubble ? (
         <Pressable
           accessibilityHint="Opens the Asha screen"
@@ -460,8 +492,9 @@ const useStyles = makeStyles((c) => {
   unitKicker: { ...type.eyebrow, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
   unitTitle: { ...type.display },
   unitMeta: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
-  path: { width: '100%', gap: spacing.lg, paddingTop: spacing.sm },
-  pathStep: { width: '100%', gap: spacing.md },
+  path: { width: '100%', paddingTop: spacing.sm },
+  pathStep: { width: '100%' },
+  connector: { height: spacing.lg, alignSelf: 'flex-start' },
   pathRow: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   // One width for every pill, so the stagger alone draws the winding path.
   pill: { width: '62%', minHeight: layout.pathPillMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.xxl, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingVertical: spacing.md, paddingLeft: spacing.md, paddingRight: spacing.lg, ...raised },
@@ -471,16 +504,19 @@ const useStyles = makeStyles((c) => {
   pillTitle: { ...type.label, minWidth: 0, flex: 1, color: c.ink },
   pillTitleLater: { color: c.muted },
   pillTitleCurrent: { ...type.bodyLarge, fontWeight: '700', color: c.white },
+  playMarker: { position: 'absolute', top: -spacing.xs, right: -spacing.xs, width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brand, borderColor: c.background, borderWidth: 2 },
+  numberMarker: { position: 'absolute', top: -spacing.xs, right: -spacing.xs, width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.track, borderColor: c.background, borderWidth: 2 },
+  numberText: { ...type.caption, color: c.muted, fontWeight: '600' },
   avatarRing: { borderRadius: radius.pill, backgroundColor: c.brandSoft },
   // The current step's portrait sits in a gold ring, the way the Asha screen frames her.
   avatarRingCurrent: { borderColor: c.gold, borderWidth: 3 },
   avatar: { width: layout.ashaInvitePortraitSize, height: layout.ashaInvitePortraitSize, borderRadius: radius.pill },
   doneBadge: { position: 'absolute', top: -spacing.xs, right: -spacing.xs, width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.gold, borderColor: c.background, borderWidth: 2 },
   sideButton: { width: layout.pathPillMinHeight, height: layout.pathPillMinHeight, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.paperRaised, ...raised },
-  sideButtonLarge: { width: '100%', height: undefined, minHeight: layout.pathPillMinHeight, flexDirection: 'row', justifyContent: 'flex-start', gap: spacing.md, borderRadius: radius.xxl, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+  sideButtonLarge: { width: '100%', marginBottom: spacing.lg, height: undefined, minHeight: layout.pathPillMinHeight, flexDirection: 'row', justifyContent: 'flex-start', gap: spacing.md, borderRadius: radius.xxl, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
   sideBadge: { position: 'absolute', top: 0, right: 0, minWidth: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brand, paddingHorizontal: spacing.xs },
   sideBadgeText: { ...type.caption, fontWeight: '700', color: c.white, fontVariant: ['lining-nums', 'tabular-nums'] },
-  stepCard: { width: '100%', gap: spacing.lg, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter, ...brandLift(c) },
+  stepCard: { width: '100%', marginTop: spacing.md, gap: spacing.lg, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter, ...brandLift(c) },
   stepCopy: { gap: spacing.xs },
   stepKicker: { ...type.eyebrow, color: c.onBrandText },
   stepSubtitle: { ...type.body, color: c.white },
