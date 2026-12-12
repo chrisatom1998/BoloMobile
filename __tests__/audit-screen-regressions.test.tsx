@@ -367,18 +367,26 @@ describe('previously uncovered audit screens', () => {
     expect(view.queryAllByTestId('progress-day-bar')).toHaveLength(0);
   });
 
-  it('caps a practiced day at the full bar and draws zero-minute days as 4 pt stubs', async () => {
-    mockAppState.practiceHistory = [{ date: dateKey(), seconds: 90, correct: 1, answers: 1, reviews: 0 }];
-    const view = await render(<ProgressScreen />);
-    const bars = view.getAllByTestId('progress-day-bar').map((bar) => StyleSheet.flatten(bar.props.style));
-    const filled = bars.filter((style) => style.height !== lightColors.track && style.backgroundColor !== lightColors.track);
-    expect(filled).toHaveLength(1);
-    expect(parseFloat(String(filled[0]?.height))).toBeLessThanOrEqual(100);
-    expect(filled[0]?.backgroundColor).toBe(lightColors.gold);
-    // Zero-minute days keep a 4 pt track stub so all seven days show.
-    const stubs = bars.filter((style) => style.backgroundColor === lightColors.track);
-    expect(stubs).toHaveLength(6);
-    expect(stubs.every((style) => style.height === 4)).toBe(true);
+  it('shows brief practice as a real bar and draws days without practice time as 4 pt stubs', async () => {
+    mockAppState.practiceHistory = [{ date: dateKey(), seconds: 30, correct: 1, answers: 1, reviews: 0 }];
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1 }, window: { ...window, fontScale: 1 } }));
+    try {
+      const view = await render(<ProgressScreen />);
+      expect(view.getByTestId('progress-week-total').props.accessibilityLabel).toBe('less than 1 minute practiced in the last 7 days');
+      expect(view.getByRole('image', { name: /Today, less than 1 minute/ })).toBeTruthy();
+      const bars = view.getAllByTestId('progress-day-bar').map((bar) => StyleSheet.flatten(bar.props.style));
+      const filled = bars.filter((style) => style.backgroundColor !== lightColors.track);
+      expect(filled).toHaveLength(1);
+      expect(filled[0]?.height).toBeGreaterThan(4);
+      expect(filled[0]?.backgroundColor).toBe(lightColors.gold);
+      const stubs = bars.filter((style) => style.backgroundColor === lightColors.track);
+      expect(stubs).toHaveLength(6);
+      expect(stubs.every((style) => style.height === 4)).toBe(true);
+    } finally {
+      await act(async () => Dimensions.set({ screen, window }));
+    }
   });
 
   it('lays progress stats out as a grid and shows a dash for accuracy before any answers', async () => {
@@ -450,7 +458,7 @@ describe('previously uncovered audit screens', () => {
     expect(styles.content.paddingBottom).toBeGreaterThanOrEqual(100);
   });
 
-  it('stacks the progress heading and uncaps its title at accessibility text sizes', async () => {
+  it('stacks the progress heading at accessibility text sizes', async () => {
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
     await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 2 }, window: { ...window, fontScale: 2 } }));
@@ -458,7 +466,6 @@ describe('previously uncovered audit screens', () => {
     try {
       const view = await render(<ProgressScreen />);
       expect(StyleSheet.flatten(view.getByTestId('progress-page-heading').props.style)).toMatchObject({ alignItems: 'stretch', flexDirection: 'column' });
-      expect(StyleSheet.flatten(view.getByText('What is taking root.').props.style).maxWidth).toBe('100%');
     }
     finally {
       await act(async () => Dimensions.set({ screen, window }));

@@ -135,7 +135,7 @@ describe('PhrasesScreen primary journey', () => {
     mockAppState.phraseReviews = {};
     const view = await render(<PhrasesScreen />);
 
-    expect(view.getByText('A quick practice keeps 8 phrases fresh.')).toBeTruthy();
+    expect(view.getByText('8 phrases due today')).toBeTruthy();
     expect(view.getAllByText(/Due now/u)).toHaveLength(8);
   });
 
@@ -143,7 +143,7 @@ describe('PhrasesScreen primary journey', () => {
     mockAppState.phrases = [mockPhrase];
     const view = await render(<PhrasesScreen />);
 
-    expect(view.getByText('New phrases come back for review tomorrow.')).toBeTruthy();
+    expect(view.getByText('No phrases due today.')).toBeTruthy();
     expect(view.getByText('नमस्ते')).toBeTruthy();
     expect(view.getByText(learnerPhraseLatin(mockPhrase.hi, mockPhrase.latin))).toBeTruthy();
     expect(view.getByText('Hello')).toBeTruthy();
@@ -164,6 +164,23 @@ describe('PhrasesScreen primary journey', () => {
     expect(speakTextMock).not.toHaveBeenCalled();
     // Speeds below half were unintelligible, so they are no longer offered.
     expect(view.queryByLabelText('Playback speed: 0.1×')).toBeNull();
+  });
+
+  it('reports the number of search matches in the saved-phrase library and resets it when cleared', async () => {
+    mockAppState.phrases = [mockPhrase, { en: 'One tea, please.', hi: 'एक चाय दीजिए।', latin: 'Ek chai dijiye.' }];
+    const view = await render(<PhrasesScreen />);
+
+    expect(view.getByText('2 saved')).toBeTruthy();
+    await fireEvent.changeText(view.getByLabelText('Search saved phrases'), 'chai');
+    expect(view.getByText('1 of 2 saved')).toBeTruthy();
+    expect(view.getByText('One tea, please.')).toBeTruthy();
+    expect(view.queryByText('Hello')).toBeNull();
+
+    await fireEvent.changeText(view.getByLabelText('Search saved phrases'), 'missing');
+    expect(view.getByText('0 of 2 saved').props.accessibilityLiveRegion).toBe('polite');
+    await fireEvent.press(view.getByRole('button', { name: 'Show all phrases' }));
+    expect(view.getByText('2 saved')).toBeTruthy();
+    expect(view.getByText('Hello')).toBeTruthy();
   });
 
   it('removes a phrase only after destructive confirmation', async () => {
