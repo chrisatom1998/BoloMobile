@@ -86,11 +86,19 @@ import { speakText } from '../src/lib/speech';
 
 const speakTextMock = speakText as jest.MockedFunction<typeof speakText>;
 
+/** Opens the lesson and taps through its "Before you start" page, when it has one. */
+async function openLesson() {
+  const view = await render(<SceneScreen />);
+  const start = view.queryByTestId('lesson-intro-start');
+  if (start) await fireEvent.press(start);
+  return view;
+}
+
 describe('scene audio exclusivity', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('offers pronunciation practice on demand after an answer and blocks scene playback while it runs', async () => {
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
 
     await waitFor(() => expect(speakTextMock).toHaveBeenCalledTimes(1));
     expect(speakTextMock).toHaveBeenCalledWith('नमस्ते! क्या लेंगे?\nHello! What will you have?');
