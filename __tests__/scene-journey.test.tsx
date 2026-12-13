@@ -296,6 +296,9 @@ describe('SceneScreen primary journey', () => {
     const view = await finishChaiLesson();
 
     expect(view.getByText('Remind me tomorrow at this time?')).toBeTruthy();
+    const order = collectTestIds(view.toJSON());
+    expect(order.indexOf('scene-completion-primary')).toBeGreaterThan(-1);
+    expect(order.indexOf('scene-completion-primary')).toBeLessThan(order.indexOf('lesson-reminder-offer'));
     expect(mockRequestNotificationPermissions).not.toHaveBeenCalled();
 
     await fireEvent.press(view.getByRole('button', { name: 'Not now' }));

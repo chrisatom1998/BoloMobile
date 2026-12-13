@@ -596,6 +596,17 @@ function SceneScreen() {
           ) : null}
           {showAllPhrases ? otherPhrases.map(phraseRow) : null}
         </View>
+        <View style={styles.finishActions}>
+          <Pressable accessibilityRole="button" onPress={leaveCompletedScene} style={sharedStyles.primaryButton} testID="scene-completion-primary"><Text style={sharedStyles.primaryButtonText}>{completionAction}</Text><ChevronRight color={colors.white} size={18} /></Pressable>
+          <View style={[styles.finishSecondaryRow, largeTextLayout && styles.finishSecondaryRowStacked]}>
+            <Pressable accessibilityRole="button" onPress={replay} style={[styles.secondaryButton, styles.finishSecondary]} testID="scene-completion-secondary"><RotateCcw color={colors.ink} size={18} /><Text style={styles.secondaryText}>Practice again</Text></Pressable>
+            {guidedLesson ? (
+              <Pressable accessibilityLabel="Back to Today" accessibilityRole="button" onPress={() => router.replace('/')} style={styles.tertiaryButton} testID="scene-completion-tertiary">
+                <Text style={styles.tertiaryText}>Today</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
         {reminderOffer === 'open' ? (
           <LessonReminderOffer
             onAnswered={(next) => {
@@ -610,17 +621,6 @@ function SceneScreen() {
             reminder={reminder}
           />
         ) : null}
-        <View style={styles.finishActions}>
-          <Pressable accessibilityRole="button" onPress={leaveCompletedScene} style={sharedStyles.primaryButton} testID="scene-completion-primary"><Text style={sharedStyles.primaryButtonText}>{completionAction}</Text><ChevronRight color={colors.white} size={18} /></Pressable>
-          <View style={[styles.finishSecondaryRow, largeTextLayout && styles.finishSecondaryRowStacked]}>
-            <Pressable accessibilityRole="button" onPress={replay} style={[styles.secondaryButton, styles.finishSecondary]} testID="scene-completion-secondary"><RotateCcw color={colors.ink} size={18} /><Text style={styles.secondaryText}>Practice again</Text></Pressable>
-            {guidedLesson ? (
-              <Pressable accessibilityLabel="Back to Today" accessibilityRole="button" onPress={() => router.replace('/')} style={styles.tertiaryButton} testID="scene-completion-tertiary">
-                <Text style={styles.tertiaryText}>Today</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
       </ScrollView>
     );
   }
