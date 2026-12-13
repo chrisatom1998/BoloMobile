@@ -67,7 +67,7 @@ export function resetPronunciationRecognizerStateForTests() {
   recognizerOff = false;
 }
 
-function selfAttempt(phrase: PronunciationPhrase, selfReason: SelfScoreReason, extra: Partial<PronunciationAttempt> = {}): PronunciationAttempt {
+function selfAttempt(phrase: AttemptPhrase, selfReason: SelfScoreReason, extra: Partial<PronunciationAttempt> = {}): PronunciationAttempt {
   return {
     mode: 'self',
     words: unmarkedWords(phrase),
@@ -92,7 +92,18 @@ function selfAttempt(phrase: PronunciationPhrase, selfReason: SelfScoreReason, e
  * playback and any minimized live Asha call are ended through the shared audio-session helpers,
  * so two surfaces never hold the microphone at once.
  */
-export function usePronunciationAttempt(phrase: PronunciationPhrase, onBeforeRecord?: () => void) {
+export type PronunciationAttemptOptions = {
+  /**
+   * False for a phrase that is not on the Pronunciation Scorer list (a lesson's say-it turn):
+   * the attempt is scored the same way but leaves the scorer's saved bests alone.
+   */
+  saveProgress?: boolean;
+};
+
+/** What an attempt needs from a phrase. A lesson passes its own phrase; the scorer passes one from its list. */
+export type AttemptPhrase = Pick<PronunciationPhrase, 'id' | 'hi' | 'ro'>;
+
+export function usePronunciationAttempt(phrase: AttemptPhrase, onBeforeRecord?: () => void, { saveProgress = true }: PronunciationAttemptOptions = {}) {
   const [phase, setPhase] = useState<AttemptPhase>('idle');
   const [attempt, setAttemptState] = useState<PronunciationAttempt | null>(null);
   const [liveLevels, setLiveLevels] = useState<number[]>([]);
@@ -239,7 +250,7 @@ export function usePronunciationAttempt(phrase: PronunciationPhrase, onBeforeRec
     const scored = outcome.transcript ? scoreTranscript(current, outcome.transcript) : null;
     if (scored) {
       hardFailures = 0;
-      baseRef.current = recordPronunciationScore(current.id, scored.score, 'auto', null);
+      baseRef.current = saveProgress ? recordPronunciationScore(current.id, scored.score, 'auto', null) : null;
       hapticSuccess();
       setAttempt({
         mode: 'auto',
@@ -273,7 +284,7 @@ export function usePronunciationAttempt(phrase: PronunciationPhrase, onBeforeRec
       durationMs: outcome.durationMs,
       recorded: outcome.durationMs > 0,
     }));
-  }, [cancelInFlight, phase, releaseAudio, setAttempt, showSelfAttempt]);
+  }, [cancelInFlight, phase, releaseAudio, saveProgress, setAttempt, showSelfAttempt]);
 
   const stop = useCallback(() => {
     if (phase !== 'recording') return;
@@ -308,9 +319,9 @@ export function usePronunciationAttempt(phrase: PronunciationPhrase, onBeforeRec
     }
     const score = scoreFromStatuses(words.map((word) => word.status));
     // Re-marking passes the same base back, so one attempt is counted once.
-    baseRef.current = recordPronunciationScore(phraseRef.current.id, score, 'self', baseRef.current);
+    if (saveProgress) baseRef.current = recordPronunciationScore(phraseRef.current.id, score, 'self', baseRef.current);
     setAttempt({ ...current, words, score });
-  }, [setAttempt]);
+  }, [saveProgress, setAttempt]);
 
   useEffect(() => {
     mountedRef.current = true;

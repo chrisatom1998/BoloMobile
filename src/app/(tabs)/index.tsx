@@ -13,7 +13,7 @@ import { PlanPickerSheet } from '@/components/plan-picker-sheet';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { getScene } from '@/data/scenes';
 import { lessonPlans, type LessonPlan } from '@/data/lesson-plans';
-import { lessonPose, type AshaPose } from '@/lib/lesson-pose';
+import { lessonPose } from '@/lib/lesson-pose';
 import { selectNextLesson } from '@/lib/lesson-path';
 import { useCalendarDay } from '@/hooks/use-calendar-day';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
@@ -25,23 +25,9 @@ import { buildTodayPlan, completedLessonIds, isFirstRun, type TodayStep } from '
 import { useAppState } from '@/state/app-state';
 import { useAshaVoiceSession } from '@/state/asha-voice-session';
 import { brandLift, createButtonStyles, hindiType, layout, lift, makeStyles, maxContentWidth, radius, spacing, type NamedStyles, type, useSharedStyles, useTheme } from '@/theme';
+import { ashaFaceSource as ashaFace, ashaPoseSources } from '@/components/asha-pose-image';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
-/** Topic-matched illustrations supplied by Chris. */
-const ashaPoses: Record<AshaPose, number> = {
-  greetings: require('../../../assets/images/asha-pose-01-greetings.jpg'),
-  introductions: require('../../../assets/images/asha-pose-02-introductions.jpg'),
-  food: require('../../../assets/images/asha-pose-03-food-and-drink.jpg'),
-  market: require('../../../assets/images/asha-pose-04-market-bargaining.jpg'),
-  directions: require('../../../assets/images/asha-pose-05-directions.jpg'),
-  travel: require('../../../assets/images/asha-pose-06-travel.jpg'),
-  family: require('../../../assets/images/asha-pose-07-family.jpg'),
-  everyday: require('../../../assets/images/asha-pose-08-everyday-conversation.jpg'),
-  celebrations: require('../../../assets/images/asha-pose-09-celebrations.jpg'),
-  goodbyes: require('../../../assets/images/asha-pose-10-goodbyes-and-thanks.jpg'),
-};
-/** The floating button keeps the face from the portrait on the Asha screen it opens. */
-const ashaFace = require('../../../assets/images/asha-face.jpg');
 /** Asha's floating button in Today's bottom corner. */
 const ashaBubbleSize = 68;
 /** Left insets that stagger the lesson pills into a winding path. */
@@ -261,7 +247,7 @@ export default function HomeScreen() {
         cachePolicy="memory-disk"
         contentFit="cover"
         importantForAccessibility="no"
-        source={ashaPoses[lessonPose(lessonId)]}
+        source={ashaPoseSources[lessonPose(lessonId)]}
         style={styles.avatar}
         transition={0}
       />

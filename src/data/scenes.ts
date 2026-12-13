@@ -10,7 +10,17 @@ export type Choice = {
   /** Plain-English correction shown after an incorrect answer. */
   feedback?: string;
 };
-export type BeatMode = 'choice' | 'wordOrder' | 'recallReveal' | 'sayAloud';
+/**
+ * How a turn is answered.
+ * - `choice`: pick the Hindi line out of three.
+ * - `meaning`: Asha says the phrase; pick what it means out of three English lines.
+ * - `sayAloud`: say the phrase to the microphone (or confirm it yourself where nothing can listen).
+ * - `chatGap`: fill the missing word of your reply in a short chat with Asha.
+ * - `wordOrder` and `recallReveal`: rebuild or recall the phrase; kept for imported lessons.
+ */
+export type BeatMode = 'choice' | 'meaning' | 'wordOrder' | 'recallReveal' | 'sayAloud' | 'chatGap';
+/** The three parts every guided lesson runs through, in this order. */
+export type LessonPart = 'hear' | 'say' | 'chat';
 export type Beat = {
   npc: string;
   translation: string;
@@ -26,11 +36,23 @@ export type Beat = {
   hearFirst?: boolean;
   /** A recall turn that asks for the phrase out loud instead of silently. Still no microphone. */
   recallAloud?: boolean;
+  /** The lesson part this turn belongs to. Omitted on hand-authored scenes, which are all replies. */
+  part?: LessonPart;
+  /** One line that sets the moment under the prompt, such as "Asha smiles and waits for you." */
+  setting?: string;
+  /** A short usage or culture note shown with the answer once the turn is done. */
+  note?: string;
+  /** Chat turns only: the line Asha says before the learner replies. */
+  opener?: Pick<Choice, 'hi' | 'latin' | 'en'>;
 };
 
 export const sceneCategories = ['All', 'Food', 'Travel', 'Everyday', 'Health', 'Social', 'Work'] as const;
 export type SceneCategory = Exclude<(typeof sceneCategories)[number], 'All'>;
-export type Scene = { id: string; category: SceneCategory; words: [string, string, string]; place: string; title: string; subtitle: string; level: string; beats: Beat[] };
+export type Scene = {
+  id: string; category: SceneCategory; words: [string, string, string]; place: string; title: string; subtitle: string; level: string; beats: Beat[];
+  /** The moment this lesson is for, in one English sentence. Shown before the lesson starts. */
+  setting?: string;
+};
 
 const coreScenes: [Scene, ...Scene[]] = [
 {id:'chai',category:'Food',words:['चाय','गरम','स्वागत'],place:'Delhi · 8:10 AM',title:'The chai stop',subtitle:'Order tea like a local',level:'Beginner',beats:[
