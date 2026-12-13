@@ -505,6 +505,8 @@ describe('SceneScreen primary journey', () => {
 
     // Before you start: the lesson's three parts, its phrase with a play button, and one way in.
     expect(view.getByTestId('lesson-intro')).toBeTruthy();
+    const neighbor = require('../assets/images/lessons/plan-essentials-01.webp');
+    expect(view.getByTestId('lesson-intro-illustration', { includeHiddenElements: true }).props.source).toEqual([neighbor]);
     expect(within(view.getByTestId('lesson-intro')).getByText('Lesson 1 of 10')).toBeTruthy();
     const parts = within(view.getByTestId('lesson-intro-parts'));
     for (const part of ['Hear it', 'Say it out loud', 'Reply to Asha']) expect(parts.getByText(part)).toBeTruthy();
@@ -547,6 +549,7 @@ describe('SceneScreen primary journey', () => {
     // Reply to Asha: a chat with one word of the reply missing, and three word tiles at the bottom.
     expect(view.getByLabelText('Turn 3 of 3')).toBeTruthy();
     expect(view.getByTestId('scene-chat')).toBeTruthy();
+    expect(view.getByTestId('scene-chat-illustration', { includeHiddenElements: true }).props.source).toEqual([neighbor]);
     expect(view.getByTestId('scene-chat-scene').props.children).toBe(scene.beats[2]!.translation);
     expect(view.getByTestId('scene-chat-opener')).toBeTruthy();
     expect(view.getByTestId('scene-chat-reply')).toBeTruthy();

@@ -26,6 +26,7 @@ import { lessonPlans } from '@/data/lesson-plans';
 import { getScene, type BeatMode } from '@/data/scenes';
 import { buildLessonGap } from '@/lib/lesson-gap';
 import { beatPart, lessonMinutes, lessonPartLabels, lessonParts } from '@/lib/lesson-parts';
+import { lessonArt } from '@/lib/lesson-art';
 import { lessonPose } from '@/lib/lesson-pose';
 import { useForegroundTimer } from '@/hooks/use-foreground-timer';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
@@ -671,6 +672,7 @@ function SceneScreen() {
               {showAiDetails ? <AiConsentGate /> : null}
             </View>
           ) : undefined}
+          illustration={lessonArt(activeScene.id)}
           kicker={guidedLesson?.planTitle ?? activeScene.category}
           minutes={lessonMinutes(activeScene.beats)}
           onClose={closeLesson}
@@ -861,7 +863,7 @@ function SceneScreen() {
               {byMeaning ? (
                 <>
                   <Text style={[styles.choiceEnglish, revealed && styles.choiceHindiCorrect, wrong && styles.choiceHindiWrong]}>{choice.en}</Text>
-                  {answered ? <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.choiceRomanized, revealed && styles.choiceMetaCorrect, wrong && styles.choiceMetaWrong]}>{hindiLabel.replace('\n', '  ·  ')}</Text> : null}
+                  {answered ? <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.choiceRomanized, revealed && styles.choiceMetaCorrect, wrong && styles.choiceMetaWrong]}>{hindiLabel.replace(/\n/gu, '  ·  ')}</Text> : null}
                 </>
               ) : (
                 <>
@@ -1175,6 +1177,7 @@ function SceneScreen() {
         <ChatThread
           gap={gap}
           history={chatHistory}
+          illustration={lessonArt(activeScene.id, beat)}
           onListenOpener={() => { if (beat.opener) play(beat.opener.hi); }}
           onListenScene={() => play(situationPromptSpeech ?? beat.npc)}
           opener={beat.opener}

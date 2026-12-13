@@ -38,6 +38,7 @@ type GuidedTurn = {
   part: LessonPart;
   mode: BeatMode;
   target: LessonSeed;
+  targetIndex: number;
   distractors: readonly [LessonSeed, LessonSeed];
   prompt: string;
   tip: string;
@@ -77,7 +78,7 @@ const chatGreeting = { hi: 'नमस्ते।', latin: 'Namaste.', en: 'Hell
  */
 function guidedTurns(plan: LessonPlanSeed, lessonIndex: number): GuidedTurn[] {
   const firstEver = plan.id === 'essentials' && lessonIndex === 0;
-  const seeds: (Omit<GuidedTurn, 'target' | 'distractors'> & { targetIndex: number })[] = [];
+  const seeds: (Omit<GuidedTurn, 'target' | 'distractors'>)[] = [];
   const phrase = (index: number) => plan.lessons[index]!;
   const said = (index: number) => trimTerminalPunctuation(phrase(index).latin);
   const meaning = (index: number) => trimTerminalPunctuation(phrase(index).en);
@@ -132,6 +133,7 @@ function guidedTurns(plan: LessonPlanSeed, lessonIndex: number): GuidedTurn[] {
 
   return seeds.map(({ targetIndex, ...turn }, turnIndex) => ({
     ...turn,
+    targetIndex,
     target: phrase(targetIndex),
     distractors: distractorsFor(plan, targetIndex, turnIndex),
   }));
@@ -334,6 +336,7 @@ export const plannedLessons: Scene[] = planSeeds.flatMap((plan) => plan.lessons.
     tip: turn.tip,
     mode: turn.mode,
     part: turn.part,
+    ...(turn.part === 'chat' ? { situationId: lessonId(plan.id, turn.targetIndex) } : {}),
     ...(turn.hearFirst ? { hearFirst: true } : {}),
     ...(turn.setting ? { setting: turn.setting } : {}),
     ...(turn.greeted ? { opener: chatGreeting } : {}),
