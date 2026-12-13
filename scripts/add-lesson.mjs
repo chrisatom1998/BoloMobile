@@ -172,14 +172,14 @@ async function add() {
   if (!addedCount) return true;
   if (flag('no-finish')) return check({ withRecordings: false, withAppTest: false });
 
-  if (hasCommand('afconvert')) {
+  if (hasCommand('afconvert') || hasCommand('ffmpeg')) {
     say('\nRecording Asha’s voice for the new lines…');
     if (spawnSync('node', ['scripts/generate-offline-hindi-audio.mjs'], { cwd: root, stdio: 'inherit' }).status !== 0) {
       say('The recording step did not finish. Check the internet connection, then run “npm run lesson:audio”.');
       return false;
     }
   } else {
-    say('\nAsha’s voice can only be recorded on a Mac. Run “npm run lesson:audio” there before this lesson ships.');
+    say('\nRecording Asha’s voice needs ffmpeg (on a Mac it works without it). Run “npm run lesson:audio” before this lesson ships.');
     return check({ withRecordings: false, withAppTest: true });
   }
   const ready = check({ withRecordings: true, withAppTest: true });

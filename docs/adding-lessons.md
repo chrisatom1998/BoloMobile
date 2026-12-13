@@ -30,14 +30,14 @@ letters), it says so and asks again. Nothing is saved until you answer "y" to "S
 
 When you finish, it does two more things by itself:
 
-1. Records Asha's voice for the new lines (this needs the Mac and the internet).
+1. Records Asha's voice for the new lines (this needs the internet).
 2. Checks that each new lesson builds correctly in the app.
 
 Then the lesson is ready to go out in a pull request like any other change.
 
 You can also just ask Claude: "add a lesson for 'Where is the bathroom?' to Get around town". Claude
-writes the Hindi, fills in the same answers and runs the same checks. The voice recording still has to
-run on the Mac.
+writes the Hindi, fills in the same answers, makes the picture, records Asha's voice and runs the same
+checks.
 
 ## Where a lesson can go
 
@@ -57,8 +57,19 @@ me" button and an "Add to the app" button that opens the pull request for you. A
 Each built-in lesson opens with a wide picture of the situation. An added lesson can have one too. It
 is optional: without one, the lesson shows Asha instead.
 
-The lesson builder page writes a picture prompt in the house style, takes the picture you drop back
-in, and sends it along with the lesson. By hand: save the picture as
+The picture is made automatically. When you press "Add to the app" on the lesson builder page without
+dropping a picture in, Claude makes one in the house style. To do the same yourself, run:
+
+```
+npm run lesson:picture
+```
+
+It makes a picture for every added lesson that has none, saves it in the right size and connects it to
+the lesson. It needs an OpenAI key (`OPENAI_API_KEY`) and ffmpeg. Look at each picture before it ships.
+To try one again: `npm run lesson:picture -- --lesson "Ask for the bill" --redo`.
+
+You can still bring your own picture. The lesson builder page writes a picture prompt in the house
+style, takes the picture you drop back in, and sends it along with the lesson. By hand: save the picture as
 `assets/images/lessons/added/<name>.webp` (553 by 272, about twice as wide as tall), add
 `"image": "<name>.webp"` to the lesson's block in `src/data/added-lessons.json`, then run
 `npm run lesson:images`.
@@ -70,7 +81,8 @@ in, and sends it along with the lesson. By hand: save the picture as
 | `npm run lesson:list` | Shows every plan and the lessons you have added. |
 | `npm run lesson:check` | Checks the added lessons and lists anything to fix, in plain words. |
 | `npm run lesson:images` | Refreshes the list that tells the app which picture goes with which added lesson. |
-| `npm run lesson:audio` | Records Asha's voice for any new lines (Mac only). |
+| `npm run lesson:picture` | Makes a picture for every added lesson that has none. |
+| `npm run lesson:audio` | Records Asha's voice for any new lines. Off a Mac it needs ffmpeg. |
 
 ## Fixing or removing a lesson
 

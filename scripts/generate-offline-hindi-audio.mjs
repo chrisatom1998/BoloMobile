@@ -45,6 +45,22 @@ function collectPlayableText(fileName) {
   return values.filter(Boolean);
 }
 
+function hasCommand(name) {
+  try {
+    execFileSync('which', [name], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A Mac has afconvert built in. Anywhere else (a cloud machine, Linux) ffmpeg makes the same kind of file.
+const useAfconvert = hasCommand('afconvert');
+function convertToM4a(mp3, target) {
+  if (useAfconvert) execFileSync('afconvert', [mp3, target, '-f', 'm4af', '-d', 'aac', '-b', '64000']);
+  else execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', mp3, '-vn', '-c:a', 'aac', '-b:a', '64k', target]);
+}
+
 async function generateAshaAudio(text) {
   for (let attempt = 1; attempt <= MAX_GENERATION_ATTEMPTS; attempt += 1) {
     try {
@@ -110,7 +126,7 @@ async function generateNextAsset() {
       }
       try {
         // Keep the bundled voice compact without changing Asha's provider voice.
-        execFileSync('afconvert', [asset.downloadedMp3, asset.target, '-f', 'm4af', '-d', 'aac', '-b', '64000']);
+        convertToM4a(asset.downloadedMp3, asset.target);
       } finally {
         if (shouldDeleteDownloadedMp3) rmSync(asset.downloadedMp3, { force: true });
       }
