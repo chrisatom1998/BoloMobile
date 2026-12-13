@@ -46,12 +46,30 @@ run on the Mac.
   Everyday, Health, Social or Work), a level, a place and three Hindi words. A new plan shows in the
   app once it has **3 lessons**, because each turn shows the phrase beside two others from the same plan.
 
+## The lesson builder page
+
+There is also a web page that does the same job with a form, a live preview, a "Write the Hindi for
+me" button and an "Add to the app" button that opens the pull request for you. Ask Claude for the
+"Bolo lesson builder" link.
+
+## Pictures
+
+Each built-in lesson opens with a wide picture of the situation. An added lesson can have one too. It
+is optional: without one, the lesson shows Asha instead.
+
+The lesson builder page writes a picture prompt in the house style, takes the picture you drop back
+in, and sends it along with the lesson. By hand: save the picture as
+`assets/images/lessons/added/<name>.webp` (553 by 272, about twice as wide as tall), add
+`"image": "<name>.webp"` to the lesson's block in `src/data/added-lessons.json`, then run
+`npm run lesson:images`.
+
 ## Other commands
 
 | Command | What it does |
 | --- | --- |
 | `npm run lesson:list` | Shows every plan and the lessons you have added. |
 | `npm run lesson:check` | Checks the added lessons and lists anything to fix, in plain words. |
+| `npm run lesson:images` | Refreshes the list that tells the app which picture goes with which added lesson. |
 | `npm run lesson:audio` | Records Asha's voice for any new lines (Mac only). |
 
 ## Fixing or removing a lesson

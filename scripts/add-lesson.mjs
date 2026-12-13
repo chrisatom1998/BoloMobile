@@ -2,12 +2,13 @@
 // It writes one entry per lesson to src/data/added-lessons.json; the app builds the lesson's screens from it.
 // Plain-words guide: docs/adding-lessons.md.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 import {
-  CATEGORIES, LEVELS, MIN_LESSONS_IN_NEW_PLAN, allPlans, fieldRules, findProblems, planIdFromTitle, readBuiltInPlans, readRecordedLines,
+  CATEGORIES, IMAGE_FOLDER, LEVELS, MIN_LESSONS_IN_NEW_PLAN, allPlans, fieldRules, findProblems, lessonArtModule, planIdFromTitle, readBuiltInPlans,
+  readRecordedLines,
 } from './lib/added-lesson-rules.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -33,9 +34,22 @@ function hasCommand(name) {
   }
 }
 
+const artModule = join(root, 'src/data/added-lesson-art.ts');
+const usesRealFile = !option('file');
+const pictureExists = (fileName) => existsSync(join(root, IMAGE_FOLDER, fileName));
+
+/** Rewrites the list that tells the app which picture belongs to which added lesson. */
+function writePictureList() {
+  writeFileSync(artModule, lessonArtModule(readAdded(), readBuiltInPlans(root)));
+}
+
 /** Checks the file and prints what it finds. Returns true when everything is ready. */
 function check({ withRecordings, withAppTest }) {
-  const problems = findProblems(readAdded(), readBuiltInPlans(root), withRecordings ? readRecordedLines(root) : undefined);
+  const builtInPlans = readBuiltInPlans(root);
+  const problems = findProblems(readAdded(), builtInPlans, withRecordings ? readRecordedLines(root) : undefined, usesRealFile ? pictureExists : undefined);
+  if (usesRealFile && !problems.length && readFileSync(artModule, 'utf8') !== lessonArtModule(readAdded(), builtInPlans)) {
+    problems.push('The picture list is out of date. Run “npm run lesson:images”.');
+  }
   if (problems.length) {
     say(`\nFound ${problems.length} thing${problems.length === 1 ? '' : 's'} to fix:`);
     for (const problem of problems) say(`  • ${problem}`);
@@ -177,8 +191,12 @@ let ok = true;
 if (command === 'add') ok = await add();
 else if (command === 'check') ok = check({ withRecordings: !flag('skip-recordings'), withAppTest: !flag('quick') });
 else if (command === 'list') list();
+else if (command === 'images') {
+  writePictureList();
+  say('Updated the picture list for added lessons.');
+}
 else {
-  say('Use: npm run lesson:add, npm run lesson:check or npm run lesson:list');
+  say('Use: npm run lesson:add, lesson:check, lesson:list, lesson:images or lesson:audio');
   ok = false;
 }
 process.exit(ok ? 0 : 1);

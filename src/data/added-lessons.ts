@@ -21,6 +21,8 @@ export type AddedLesson = {
   en: string;
   /** The "Good to know" line on the answer sheet. */
   note: string;
+  /** Optional picture for the lesson: a file name in assets/images/lessons/added/. */
+  image?: string;
 };
 
 export type AddedPlan = {
@@ -33,7 +35,7 @@ export type AddedPlan = {
   words: [string, string, string];
 };
 
-type PhraseSeed = Omit<AddedLesson, 'plan' | 'note'>;
+type PhraseSeed = Omit<AddedLesson, 'plan' | 'note' | 'image'>;
 type PlanSeed = AddedPlan & { color: string; lessons: PhraseSeed[] };
 
 const file = added as { plans: AddedPlan[]; lessons: AddedLesson[] };
@@ -66,7 +68,7 @@ export function mergeAddedLessons<Plan extends { id: string; lessons: PhraseSeed
     if (plans.some((existing) => existing.id === plan.id) || lessonCount(plan.id) < MIN_LESSONS_IN_NEW_PLAN) continue;
     plans.push({ ...plan, color: planColors[index % planColors.length]!, lessons: [] });
   }
-  for (const { plan: planId, note: _note, ...phrase } of source.lessons) {
+  for (const { plan: planId, note: _note, image: _image, ...phrase } of source.lessons) {
     plans.find((plan) => plan.id === planId)?.lessons.push(phrase);
   }
   return plans;

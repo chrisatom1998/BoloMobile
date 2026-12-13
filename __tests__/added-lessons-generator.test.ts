@@ -179,3 +179,36 @@ describe('npm run lesson:add', () => {
     expect(saved.lessons).toHaveLength(1);
   });
 });
+
+describe('pictures for added lessons', () => {
+  const rules = (code: string) => String(execFileSync('node', ['--input-type=module', '-e', `
+    import { readFileSync } from 'node:fs';
+    import { addedLessonIds, findProblems, lessonArtModule, readBuiltInPlans } from ${JSON.stringify(resolve(process.cwd(), 'scripts/lib/added-lesson-rules.mjs'))};
+    const added = JSON.parse(readFileSync(${JSON.stringify(fixture)}, 'utf8'));
+    const plans = readBuiltInPlans(${JSON.stringify(process.cwd())});
+    ${code}
+  `], { encoding: 'utf8' }));
+
+  it('lists each picture under the id the app gives its lesson', () => {
+    const output = rules(`
+      added.lessons[0].image = 'ask-for-a-little-more.webp';
+      added.lessons[2].image = 'ask-about-your-shoes.jpg';
+      console.log(addedLessonIds(added, plans).join(','));
+      console.log(lessonArtModule(added, plans));
+    `);
+    expect(output).toContain('plan-food-11,plan-at-the-temple-01,plan-at-the-temple-02,plan-at-the-temple-03');
+    expect(output).toContain('"plan-food-11": require("../../assets/images/lessons/added/ask-for-a-little-more.webp"),');
+    expect(output).toContain('"plan-at-the-temple-02": require("../../assets/images/lessons/added/ask-about-your-shoes.jpg"),');
+    expect(output).not.toContain('plan-at-the-temple-01"');
+  });
+
+  it('reports a missing or badly named picture', () => {
+    const output = rules(`
+      added.lessons[0].image = 'ask-for-a-little-more.webp';
+      added.lessons[1].image = 'My Picture.PNG';
+      console.log(findProblems(added, plans, undefined, () => false).join('\\n'));
+    `);
+    expect(output).toContain('Lesson “Ask for a little more”: the picture assets/images/lessons/added/ask-for-a-little-more.webp is missing.');
+    expect(output).toContain('Lesson “Ask to come in”: the picture name “My Picture.PNG” must be small letters, numbers and dashes');
+  });
+});

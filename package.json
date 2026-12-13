@@ -71,6 +71,7 @@
     "lesson:add": "node ./scripts/add-lesson.mjs add",
     "lesson:check": "node ./scripts/add-lesson.mjs check",
     "lesson:list": "node ./scripts/add-lesson.mjs list",
+    "lesson:images": "node ./scripts/add-lesson.mjs images",
     "lesson:audio": "node ./scripts/generate-offline-hindi-audio.mjs",
     "test": "jest --runInBand",
     "test:coverage": "jest --runInBand --coverage",
