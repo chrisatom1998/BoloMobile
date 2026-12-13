@@ -38,6 +38,8 @@ export type Beat = {
   recallAloud?: boolean;
   /** The lesson part this turn belongs to. Omitted on hand-authored scenes, which are all replies. */
   part?: LessonPart;
+  /** Chat warm-ups revisit a previous lesson's setting, even when the lesson title stays the same. */
+  situationId?: string;
   /** One line that sets the moment under the prompt, such as "Asha smiles and waits for you." */
   setting?: string;
   /** A short usage or culture note shown with the answer once the turn is done. */

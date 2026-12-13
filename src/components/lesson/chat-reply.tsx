@@ -1,7 +1,8 @@
 import { Volume2 } from 'lucide-react-native';
-import { Text, View } from 'react-native';
+import { Text, useWindowDimensions, View } from 'react-native';
 
 import { AshaPoseImage } from '@/components/asha-pose-image';
+import { SceneIllustration } from '@/components/lesson/scene-illustration';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { splitAtWord, type GapWord, type LessonGap } from '@/lib/lesson-gap';
 import type { ScriptPreference } from '@/state/app-state-types';
@@ -33,6 +34,8 @@ type ThreadProps = {
   onListenScene: () => void;
   openerAudioDisabled: boolean;
   onListenOpener: () => void;
+  /** Scene artwork shown edge to edge on top of the scene card. */
+  illustration?: number;
 };
 
 // Non-breaking spaces hold the gap open; the underline on them draws the blank.
@@ -79,9 +82,11 @@ function ReplyBubble({ line, faded = false, scriptPreference }: { line: ChatLine
  * The chat part of a lesson: a short conversation with Asha in which the learner's own line has
  * one word missing. Earlier lines stay above, faded, and each finished reply joins them.
  */
-export function ChatThread({ history, scene, opener, reply, gap, placed, state, praise, scriptPreference, sceneAudioDisabled, sceneAudioHint, onListenScene, openerAudioDisabled, onListenOpener }: ThreadProps) {
+export function ChatThread({ history, scene, opener, reply, gap, placed, state, praise, scriptPreference, sceneAudioDisabled, sceneAudioHint, onListenScene, openerAudioDisabled, onListenOpener, illustration }: ThreadProps) {
   const { colors } = useTheme();
   const styles = useStyles();
+  const { height: windowHeight } = useWindowDimensions();
+  const compact = windowHeight < 700;
   const done = state === 'correct' || state === 'revealed';
   const hindi = splitAtWord(reply.hi, gap.word.hi);
   const latin = splitAtWord(reply.latin, gap.word.latin);
@@ -98,10 +103,15 @@ export function ChatThread({ history, scene, opener, reply, gap, placed, state, 
       ))}
 
       <View style={styles.sceneCard} testID="scene-asha-card">
-        <Text style={styles.sceneText} testID="scene-chat-scene">{scene}</Text>
-        <Pressable accessibilityHint={sceneAudioHint} accessibilityLabel="Hear Asha" accessibilityRole="button" accessibilityState={{ disabled: sceneAudioDisabled }} disabled={sceneAudioDisabled} onPress={onListenScene} style={[styles.listen, sceneAudioDisabled && styles.disabled]} testID="scene-listen">
-          <Volume2 color={colors.brandText} size={16} />
-        </Pressable>
+        {illustration !== undefined ? (
+          <SceneIllustration source={illustration} style={[styles.sceneArt, compact && styles.sceneArtCompact]} testID="scene-chat-illustration" />
+        ) : null}
+        <View style={styles.sceneRow}>
+          <Text style={styles.sceneText} testID="scene-chat-scene">{scene}</Text>
+          <Pressable accessibilityHint={sceneAudioHint} accessibilityLabel="Hear Asha" accessibilityRole="button" accessibilityState={{ disabled: sceneAudioDisabled }} disabled={sceneAudioDisabled} onPress={onListenScene} style={[styles.listen, sceneAudioDisabled && styles.disabled]} testID="scene-listen">
+            <Volume2 color={colors.brandText} size={16} />
+          </Pressable>
+        </View>
       </View>
 
       {opener ? <AshaBubble audioDisabled={openerAudioDisabled} line={opener} onListen={onListenOpener} scriptPreference={scriptPreference} testID="scene-chat-opener" /> : null}
@@ -186,7 +196,10 @@ const useStyles = makeStyles((c) => ({
   thread: { gap: spacing.md },
   exchange: { gap: spacing.md },
   faded: { opacity: 0.55 },
-  sceneCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: c.backgroundWarm, borderRadius: radius.lg, borderCurve: 'continuous', paddingLeft: spacing.lg, paddingRight: spacing.sm, paddingVertical: spacing.sm },
+  sceneCard: { backgroundColor: c.backgroundWarm, borderRadius: radius.lg, borderCurve: 'continuous', overflow: 'hidden' },
+  sceneRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingLeft: spacing.lg, paddingRight: spacing.sm, paddingVertical: spacing.sm },
+  sceneArt: { width: '100%', height: 132 },
+  sceneArtCompact: { height: 116 },
   sceneText: { ...type.body, color: c.ink, flex: 1 },
   listen: { width: layout.touchTarget, height: layout.touchTarget, borderRadius: radius.pill, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.4 },

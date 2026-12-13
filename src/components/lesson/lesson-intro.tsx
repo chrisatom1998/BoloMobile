@@ -4,6 +4,7 @@ import { Platform, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AshaPoseImage } from '@/components/asha-pose-image';
+import { SceneIllustration } from '@/components/lesson/scene-illustration';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import type { LessonPart } from '@/data/scenes';
 import type { AshaPose } from '@/lib/lesson-pose';
@@ -32,6 +33,8 @@ type Props = {
   onClose: () => void;
   /** A quiet line under the phrases, such as the offline note. */
   footer?: ReactNode;
+  /** Landscape artwork for the lesson; shown in place of the pose when present. */
+  illustration?: number;
 };
 
 const PART_ICONS: Record<LessonPart, typeof Headphones> = { hear: Headphones, say: Mic, chat: MessageCircle };
@@ -40,7 +43,7 @@ const PART_ICONS: Record<LessonPart, typeof Headphones> = { hear: Headphones, sa
  * The page before a lesson: who you are talking to, what the lesson's parts are and how long
  * they take, and the phrases you are about to use, each one playable before you begin.
  */
-export function LessonIntro({ kicker, position, title, setting, pose, parts, minutes, phrases, scriptPreference, canPlay, onPlay, onStart, onClose, footer }: Props) {
+export function LessonIntro({ kicker, position, title, setting, pose, parts, minutes, phrases, scriptPreference, canPlay, onPlay, onStart, onClose, footer, illustration }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
@@ -64,7 +67,11 @@ export function LessonIntro({ kicker, position, title, setting, pose, parts, min
           </View>
 
           <View style={styles.hero}>
-            <AshaPoseImage pose={pose} style={styles.pose} testID="lesson-intro-pose" />
+            {illustration !== undefined ? (
+              <SceneIllustration source={illustration} style={styles.illustration} testID="lesson-intro-illustration" />
+            ) : (
+              <AshaPoseImage pose={pose} style={styles.pose} testID="lesson-intro-pose" />
+            )}
             <Text style={sharedStyles.eyebrow}>{kicker}</Text>
             <Text accessibilityRole="header" style={styles.title} testID="lesson-intro-title">{title}</Text>
             <Text style={styles.setting}>{setting}</Text>
@@ -141,6 +148,7 @@ const useStyles = makeStyles((c) => ({
   hero: { alignItems: 'center', gap: spacing.xs },
   // Asha's pose for this lesson, ringed in white like a framed portrait.
   pose: { width: POSE_SIZE, height: POSE_SIZE, borderRadius: radius.pill, borderWidth: 4, borderColor: c.paperRaised, backgroundColor: c.brandSoft, marginBottom: spacing.sm },
+  illustration: { width: '100%', maxWidth: 304, height: POSE_SIZE, borderRadius: radius.xxl, borderCurve: 'continuous', borderWidth: 4, borderColor: c.paperRaised, backgroundColor: c.brandSoft, overflow: 'hidden', alignSelf: 'center', marginBottom: spacing.sm },
   title: { ...type.title, color: c.ink, textAlign: 'center' },
   setting: { ...type.body, color: c.muted, textAlign: 'center' },
   card: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', paddingHorizontal: spacing.lg },
