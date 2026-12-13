@@ -25,7 +25,9 @@ const mockRequestNotificationPermissions = jest.fn();
 const mockScheduleNotification = jest.fn();
 const mockTogglePhrase = jest.fn(async (..._args: unknown[]) => 'saved' as 'saved' | 'removed' | 'full' | 'failed');
 const mockWordDefinitionSheet = jest.fn((_props: unknown) => null);
+const mockAddPracticeSeconds = jest.fn();
 const mockAppState = {
+  addPracticeSeconds: mockAddPracticeSeconds,
   aiConsent: true,
   checkpointScene: mockCheckpointScene,
   clientId: 'client-12345678',
@@ -165,7 +167,7 @@ function collectTestIds(node: unknown, ids: string[] = []) {
 }
 
 function resumeAt(lastBeatIndex: number, overrides: Partial<SceneAttempt> = {}) {
-  return { lastBeatIndex, attempt: { id: 'resume-attempt', score: 0, correct: 0, total: lastBeatIndex, weakPhrases: [], seconds: 0, answeredBeatIndex: null, ...overrides } };
+  return { lastBeatIndex, attempt: { id: 'resume-attempt', score: 0, correct: 0, total: lastBeatIndex, weakPhrases: [], seconds: 0, answeredBeatIndex: null, turns: getScene(mockSceneId)?.beats.length, ...overrides } };
 }
 
 /** Height a Pressable responds to: the label's line box plus hitSlop above and below (minHeight when set). */
@@ -268,8 +270,13 @@ describe('SceneScreen primary journey', () => {
     expect(view.queryByTestId('scene-streak')).toBeNull();
 
     // The round ends back on the finish screen: the score is unchanged and the phrase has moved to "Got it".
+    mockElapsedSeconds.mockReturnValue(60);
     await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+    mockElapsedSeconds.mockReturnValue(42);
     expect(mockMarkSceneComplete).toHaveBeenCalledTimes(1);
+    // Its 18 seconds still count as practice time, without a second lesson completion.
+    expect(mockAddPracticeSeconds).toHaveBeenCalledTimes(1);
+    expect(mockAddPracticeSeconds).toHaveBeenCalledWith(18);
     expect(view.getByText('1 of 2')).toBeTruthy();
     expect(view.queryByTestId('scene-completion-phrase-again')).toBeNull();
     expect(view.queryByTestId('scene-completion-fix')).toBeNull();
@@ -569,6 +576,36 @@ describe('SceneScreen primary journey', () => {
     }
   });
 
+  it('restarts a planned lesson saved before its turns were rebuilt', async () => {
+    mockSceneId = 'plan-food-02';
+    // Saved by the older ten-turn lesson: a valid-looking position, but no turn count.
+    mockAppState.sceneProgress = { [mockSceneId]: { lastBeatIndex: 6, attempt: { id: 'old-attempt', score: 300, correct: 6, total: 6, weakPhrases: [], seconds: 90, answeredBeatIndex: null } } };
+    const old = await openLesson();
+    expect(old.getByLabelText('Turn 1 of 7')).toBeTruthy();
+    expect(old.getByText(/This saved lesson no longer matches its turns/)).toBeTruthy();
+    await old.unmount();
+
+    // The same position saved by the rebuilt lesson resumes where it left off.
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(6) };
+    const current = await openLesson();
+    expect(current.getByLabelText('Turn 7 of 7')).toBeTruthy();
+    expect(current.queryByText(/This saved lesson no longer matches its turns/)).toBeNull();
+    // A lesson whose turn count has changed since it was saved restarts too.
+    await current.unmount();
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(6, { turns: 10 }) };
+    const changed = await openLesson();
+    expect(changed.getByLabelText('Turn 1 of 7')).toBeTruthy();
+  });
+
+  it('saves nothing while the Before you start page is up', async () => {
+    mockSceneId = 'plan-essentials-01';
+    const view = await render(<SceneScreen />);
+    expect(view.getByTestId('lesson-intro')).toBeTruthy();
+    await view.unmount();
+    // Looking at a lesson and closing it leaves no checkpoint and no practice time behind.
+    expect(mockCheckpointScene).not.toHaveBeenCalled();
+  });
+
   it('lets the learner skip or type the speaking turn, and retry a typed miss', async () => {
     mockSceneId = 'plan-essentials-01';
     mockAppState.sceneProgress = { [mockSceneId]: resumeAt(1, { correct: 1 }) };
@@ -618,7 +655,10 @@ describe('SceneScreen primary journey', () => {
 
     // A wrong word sits in the gap until the learner tries again or asks for the answer.
     expect(view.getByLabelText('Turn 6 of 7')).toBeTruthy();
+    // A screen reader hears the reply with its gap in place, then the word that did not fit.
+    expect(view.getByTestId('scene-chat-reply').props.accessibilityLabel).toMatch(/^Your reply: .*blank.* It means: /u);
     await fireEvent.press(view.getByTestId('scene-choice-1'));
+    expect(view.getByTestId('scene-chat-reply').props.accessibilityLabel).toMatch(/does not fit\. It means: /u);
     expect(view.getByTestId('scene-result-feedback').props.children).toMatch(/^That word comes from/u);
     expect(view.queryByTestId('scene-chat-reply-done')).toBeNull();
     await fireEvent.press(view.getByRole('button', { name: 'Show answer' }));
@@ -981,6 +1021,9 @@ describe('SceneScreen primary journey', () => {
     expect(completionTestIds.indexOf('scene-completion-secondary')).toBeLessThan(completionTestIds.indexOf('scene-completion-chat'));
     await fireEvent.press(view.getByRole('button', { name: 'Chat with Asha about it' }));
     expect(mockRouterPush).toHaveBeenCalledWith('/live');
+    // Asha is handed the lesson and its phrase as the learner's opening message.
+    const { takePendingLessonChat } = jest.requireActual('../src/lib/lesson-chat-handoff') as typeof import('../src/lib/lesson-chat-handoff');
+    expect(takePendingLessonChat()).toMatch(/^I just finished the lesson “A warm hello”\. .*नमस्ते। \(Hello\)\.$/u);
     const nextTitle = getScene('plan-essentials-02')!.title;
     await fireEvent.press(view.getByRole('button', { name: `Next: ${nextTitle}` }));
 

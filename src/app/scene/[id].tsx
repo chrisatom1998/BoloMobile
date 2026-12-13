@@ -24,6 +24,7 @@ import { WordDefinitionSheet } from '@/components/word-definition-sheet';
 import { buildAlternateFeedback } from '@/data/lesson-feedback';
 import { lessonPlans } from '@/data/lesson-plans';
 import { getScene, type BeatMode } from '@/data/scenes';
+import { lessonChatOpener, setPendingLessonChat } from '@/lib/lesson-chat-handoff';
 import { buildLessonGap } from '@/lib/lesson-gap';
 import { beatPart, lessonMinutes, lessonPartLabels, lessonParts } from '@/lib/lesson-parts';
 import { lessonArt } from '@/lib/lesson-art';
@@ -81,7 +82,7 @@ function SceneScreen() {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const sceneId = Array.isArray(id) ? id[0] : id;
-  const { aiConsent, checkpointScene, clientId, learnerProfile, updateLearnerProfile, markSceneComplete, motionPreference = DEFAULT_MOTION_PREFERENCE, phrases, reminder: storedReminder, sceneProgress, setReminder, togglePhrase } = useAppState();
+  const { addPracticeSeconds, aiConsent, checkpointScene, clientId, learnerProfile, updateLearnerProfile, markSceneComplete, motionPreference = DEFAULT_MOTION_PREFERENCE, phrases, reminder: storedReminder, sceneProgress, setReminder, togglePhrase } = useAppState();
   const reminder = storedReminder ?? defaultReminderSettings();
   const scriptPreference = learnerProfile?.scriptPreference ?? 'both';
   const [practiceName, setPracticeName] = useState(learnerProfile?.displayName ?? '');
@@ -125,7 +126,9 @@ function SceneScreen() {
   const checkpointMatchesLesson = Boolean(scene && savedProgress?.attempt
     && Number.isInteger(savedPosition) && savedPosition >= 0 && savedPosition < scene.beats.length
     && Number.isInteger(savedProgress.attempt.total)
-    && savedProgress.attempt.total >= savedPosition && savedProgress.attempt.total <= savedPosition + 1);
+    && savedProgress.attempt.total >= savedPosition && savedProgress.attempt.total <= savedPosition + 1
+    // A planned lesson saved before its turns were rebuilt has no turn count, and its position means something else now.
+    && (savedProgress.attempt.turns === undefined ? !scene.id.startsWith('plan-') : savedProgress.attempt.turns === scene.beats.length));
   const [incompatibleCheckpoint, setIncompatibleCheckpoint] = useState(() => Boolean(savedProgress?.attempt) && !checkpointMatchesLesson);
   const [initialAttempt] = useState(() => checkpointMatchesLesson ? savedProgress?.attempt : undefined);
   const [initialBeatIndex, setInitialBeatIndex] = useState(() => scene && initialAttempt && (savedProgress?.lastBeatIndex ?? 0) < scene.beats.length ? savedProgress?.lastBeatIndex ?? 0 : 0);
@@ -135,10 +138,12 @@ function SceneScreen() {
   const currentUsesName = sourceScene?.beats[beatIndex]?.choices.some((choice) => choice.correct && /मेरा नाम (?:\.\.\.|…)/u.test(choice.hi)) ?? false;
   const needsName = currentUsesName && !practiceName.trim();
   const [attemptId] = useState(() => randomUUID());
-  const attemptRef = useRef<SceneAttempt>(initialAttempt ?? { id: attemptId, score: 0, correct: 0, total: 0, weakPhrases: [], seconds: 0, answeredBeatIndex: null });
+  const attemptRef = useRef<SceneAttempt>(initialAttempt ?? { id: attemptId, score: 0, correct: 0, total: 0, weakPhrases: [], seconds: 0, answeredBeatIndex: null, turns: scene?.beats.length });
   const elapsedBeforeResumeRef = useRef(initialAttempt?.seconds ?? 0);
   const progressBeatRef = useRef(initialBeatIndex);
   const completedRef = useRef(false);
+  const fixRoundStartRef = useRef(0);
+  const introOpenRef = useRef(introOpen);
   const [picked, setPicked] = useState<number | null>(null);
   const [resolution, setResolution] = useState<null | 'correct' | 'incorrect'>(null);
   const [choiceNonce, setChoiceNonce] = useState(0);
@@ -186,7 +191,8 @@ function SceneScreen() {
   useEffect(() => {
     if (!sceneId || !sourceScene) return;
     const save = () => {
-      if (completedRef.current) return;
+      // Nothing is saved while the "Before you start" page is up: looking at a lesson is not starting it.
+      if (completedRef.current || introOpenRef.current) return;
       checkpointScene?.(sceneId, progressBeatRef.current, { ...attemptRef.current, seconds: elapsedBeforeResumeRef.current + elapsedSeconds() });
     };
     const interval = setInterval(save, 5000);
@@ -378,7 +384,7 @@ function SceneScreen() {
     const previous = attemptRef.current;
     const attempt = { ...previous, score: previous.score + (isCorrect ? 50 : 0), correct: previous.correct + Number(isCorrect), total: previous.total + 1,
       weakPhrases: isCorrect ? previous.weakPhrases : [...new Set([...previous.weakPhrases, target.hi])],
-      seconds: elapsedBeforeResumeRef.current + elapsedSeconds(), answeredBeatIndex: beatIndex };
+      seconds: elapsedBeforeResumeRef.current + elapsedSeconds(), answeredBeatIndex: beatIndex, turns: activeScene.beats.length };
     attemptRef.current = attempt;
     setCorrectCount(attempt.correct);
     setAnswerCount(attempt.total);
@@ -488,8 +494,10 @@ function SceneScreen() {
     hapticSelect();
     void stopSpeaking();
     clearAudioError();
-    // Time on the page before the lesson is not practice time.
+    // Time on the page before the lesson is not practice time, including an earlier look that was closed again.
     resetTimer();
+    elapsedBeforeResumeRef.current = 0;
+    introOpenRef.current = false;
     setIntroOpen(false);
   }
 
@@ -502,6 +510,7 @@ function SceneScreen() {
     clearAudioError();
     advancedTurnRef.current = null;
     autoPlayedBeatRef.current = null;
+    fixRoundStartRef.current = elapsedSeconds();
     setReview({ queue, position: 0 });
     setBeatIndex(queue[0]!);
     resetTurn();
@@ -517,6 +526,7 @@ function SceneScreen() {
       const reviewPosition = review.position + 1;
       // The mistakes round ends back on the finish screen. The lesson was already marked complete before it began.
       if (reviewPosition >= review.queue.length) {
+        creditFixRound();
         setReview(null);
         setDone(true);
         return;
@@ -568,7 +578,7 @@ function SceneScreen() {
     setFixedPhrases([]);
     setStreak(0);
     setReview(null);
-    attemptRef.current = { id: randomUUID(), score: 0, correct: 0, total: 0, weakPhrases: [], seconds: 0, answeredBeatIndex: null };
+    attemptRef.current = { id: randomUUID(), score: 0, correct: 0, total: 0, weakPhrases: [], seconds: 0, answeredBeatIndex: null, turns: activeScene.beats.length };
     elapsedBeforeResumeRef.current = 0;
     progressBeatRef.current = 0;
     completedRef.current = false;
@@ -590,8 +600,19 @@ function SceneScreen() {
     router.replace('/');
   }
 
+  /** The mistakes round's time still counts as practice, without counting the lesson a second time. */
+  function creditFixRound() {
+    const extraSeconds = Math.max(0, elapsedSeconds() - fixRoundStartRef.current);
+    fixRoundStartRef.current = elapsedSeconds();
+    if (extraSeconds <= 0) return;
+    addPracticeSeconds?.(extraSeconds);
+    setFinishedSeconds((seconds) => seconds + extraSeconds);
+  }
+
   function closeLesson() {
     void stopSpeaking();
+    // Leaving part-way through the mistakes round keeps the time already spent in it.
+    if (review) creditFixRound();
     if (router.canGoBack()) {
       router.back();
       return;
@@ -624,7 +645,12 @@ function SceneScreen() {
           minutes={Math.max(1, Math.round(finishedSeconds / 60))}
           motionKey={`${activeScene.id}-complete`}
           motionMode={motionMode}
-          onChat={() => { void stopSpeaking(); router.push('/live' as Href); }}
+          onChat={() => {
+            void stopSpeaking();
+            // Asha opens in chat with this lesson and its phrases as the first message.
+            setPendingLessonChat(lessonChatOpener(activeScene.title, practicedPhrases));
+            router.push('/live' as Href);
+          }}
           onClose={closeLesson}
           onFixMistakes={startFixRound}
           onPlay={(hi) => play(hi)}

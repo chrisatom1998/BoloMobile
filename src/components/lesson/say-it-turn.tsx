@@ -116,7 +116,10 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
     const answer = typed.trim();
     if (locked || !answer) return;
     const scored = scoreTranscript({ hi: target.hi, ro: target.latin }, answer);
-    resolve(scored && scored.score >= TYPE_IT_PASS_SCORE ? 'correct' : 'incorrect', { via: 'typed', heard: answer });
+    // One word more or less can flip the meaning ("nahin"), so a typed answer needs every word and nothing left over.
+    // A close spelling still counts.
+    const complete = scored !== null && scored.extras.length === 0 && scored.words.every((word) => word.status !== 'missed');
+    resolve(complete && scored.score >= TYPE_IT_PASS_SCORE ? 'correct' : 'incorrect', { via: 'typed', heard: answer });
   }
 
   const status = phase === 'requesting'
