@@ -72,7 +72,16 @@ async function generateAshaAudio(text) {
   throw new Error("Asha's bundled audio generation could not be retried.");
 }
 
-const texts = [...new Set(sourceFiles.flatMap(collectPlayableText))].sort();
+// Lessons added with `npm run lesson:add`: Asha speaks each phrase, its Hindi setup and a new plan's three words.
+function collectAddedLessonText() {
+  const added = JSON.parse(readFileSync(join(root, 'src/data/added-lessons.json'), 'utf8'));
+  return [
+    ...added.lessons.flatMap((lesson) => [lesson.hi, lesson.cueHi]),
+    ...added.plans.flatMap((plan) => plan.words),
+  ].map((text) => String(text ?? '').trim()).filter(Boolean);
+}
+
+const texts = [...new Set([...sourceFiles.flatMap(collectPlayableText), ...collectAddedLessonText()])].sort();
 
 mkdirSync(outputDirectory, { recursive: true });
 const assets = texts.map((text) => {

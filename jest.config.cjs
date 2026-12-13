@@ -7,7 +7,10 @@ module.exports = {
     "^@/(.*)$": "<rootDir>/src/$1",
     "^heroui-native(?:/.*)?$": "<rootDir>/__mocks__/heroui-native.js",
     "^react-native-gesture-handler$": "<rootDir>/__mocks__/react-native-gesture-handler.js",
-    "\\.(css)$": "<rootDir>/__mocks__/style.js"
+    "\\.(css)$": "<rootDir>/__mocks__/style.js",
+    // Tests of the built-in catalog see no added lessons, so adding a lesson never breaks their counts.
+    // added-lessons.test.ts checks the real file.
+    "^(?:\\.|\\.\\./src/data)/added-lessons\\.json$": "<rootDir>/__mocks__/added-lessons.json"
   },
   "testPathIgnorePatterns": [
     "/node_modules/",
