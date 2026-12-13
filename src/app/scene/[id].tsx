@@ -861,7 +861,7 @@ function SceneScreen() {
               {byMeaning ? (
                 <>
                   <Text style={[styles.choiceEnglish, revealed && styles.choiceHindiCorrect, wrong && styles.choiceHindiWrong]}>{choice.en}</Text>
-                  {answered ? <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.choiceRomanized, revealed && styles.choiceMetaCorrect, wrong && styles.choiceMetaWrong]}>{hindiLabel.replace('\n', '  ·  ')}</Text> : null}
+                  {answered ? <Text accessibilityLanguage={scriptPreference === 'latin' ? undefined : 'hi-IN'} style={[styles.choiceRomanized, revealed && styles.choiceMetaCorrect, wrong && styles.choiceMetaWrong]}>{hindiLabel.replace(/\n/gu, '  ·  ')}</Text> : null}
                 </>
               ) : (
                 <>
