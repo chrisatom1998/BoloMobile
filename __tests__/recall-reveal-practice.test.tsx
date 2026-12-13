@@ -4,7 +4,8 @@ import { StyleSheet } from 'react-native';
 jest.mock('lucide-react-native', () => ({
   Check: () => null,
   Eye: () => null,
-  X: () => null,
+  RotateCcw: () => null,
+  Volume2: () => null,
 }));
 
 jest.mock('@/lib/haptics', () => ({
@@ -40,17 +41,41 @@ describe('RecallRevealPractice', () => {
     const view = await renderPractice();
 
     expect(view.getByText('I am well.')).toBeTruthy();
-    expect(view.getByTestId('scene-recall-reveal-hidden')).toBeTruthy();
+    expect(view.queryByTestId('scene-recall-reveal-answer')).toBeNull();
     expect(view.queryByText('मैं ठीक हूँ।')).toBeNull();
+    expect(view.queryByText('Main theek hoon.')).toBeNull();
     expect(view.queryByLabelText('Needs work')).toBeNull();
+    // The screen's prompt is the only instruction; the practice adds none of its own.
+    expect(view.queryByText(/Silently rebuild|out loud from memory|Answer hidden|Grade yourself honestly/)).toBeNull();
 
     await fireEvent.press(view.getByLabelText('Reveal the Hindi answer'));
 
     expect(view.getByTestId('scene-recall-reveal-answer')).toBeTruthy();
+    expect(view.getByText('I am well.')).toBeTruthy();
     expect(view.getByText('मैं ठीक हूँ।')).toBeTruthy();
     expect(view.getByText('Main theek hoon.')).toBeTruthy();
     expect(view.getByLabelText('Needs work')).toBeTruthy();
     expect(view.getByLabelText('Got it')).toBeTruthy();
+    expect(view.getByText('“Needs work” adds this phrase to review.')).toBeTruthy();
+    expect(view.queryByLabelText('Reveal the Hindi answer')).toBeNull();
+  });
+
+  it('offers Listen and 0.75× on the revealed answer only when the screen supplies playback', async () => {
+    const onPlay = jest.fn();
+    const view = await render(
+      <RecallRevealPractice onPlay={onPlay} onResolve={jest.fn()} targetEn="I am well." targetHi="मैं ठीक हूँ।" targetLatin="Main theek hoon." />,
+    );
+    expect(view.queryByLabelText('Hear the phrase')).toBeNull();
+
+    await fireEvent.press(view.getByLabelText('Reveal the Hindi answer'));
+    await fireEvent.press(view.getByLabelText('Hear the phrase'));
+    expect(onPlay).toHaveBeenLastCalledWith(1);
+    await fireEvent.press(view.getByLabelText('Hear the phrase slowly'));
+    expect(onPlay).toHaveBeenLastCalledWith(0.75);
+
+    const withoutAudio = await renderPractice();
+    await fireEvent.press(withoutAudio.getByLabelText('Reveal the Hindi answer'));
+    expect(withoutAudio.queryByLabelText('Hear the phrase')).toBeNull();
   });
 
   it('scores Got it exactly once and locks both grades', async () => {
@@ -89,7 +114,8 @@ describe('RecallRevealPractice', () => {
     expect(reveal.props.accessibilityState).toEqual({ disabled: true });
     await fireEvent.press(reveal);
 
-    expect(view.getByTestId('scene-recall-reveal-hidden')).toBeTruthy();
+    expect(view.queryByTestId('scene-recall-reveal-answer')).toBeNull();
+    expect(view.queryByText('मैं ठीक हूँ।')).toBeNull();
     expect(onResolve).not.toHaveBeenCalled();
   });
 

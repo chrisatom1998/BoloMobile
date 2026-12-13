@@ -61,43 +61,43 @@ type PracticeActivity = {
 
 const practiceActivities: readonly PracticeActivity[] = [
   { mode: 'choice', build: ({ target }) => ({
-    prompt: `Listen first, then pick the Hindi for “${trimTerminalPunctuation(target.en)}”.`,
-    tip: `Tap Listen to hear Asha again, then choose the line that sounds like “${trimTerminalPunctuation(target.en)}”.`,
+    prompt: `How do you say “${trimTerminalPunctuation(target.en)}”?`,
+    tip: `Listen to Asha set the scene, then choose the line that means “${trimTerminalPunctuation(target.en)}”.`,
   }) },
   { mode: 'recallReveal', build: ({ target }) => ({
-    prompt: `Before revealing, recall the Hindi for “${trimTerminalPunctuation(target.en)}”.`,
+    prompt: 'How would you say this in Hindi?',
     tip: `If it will not come, start with the first word of “${target.latin}” and let the rest follow.`,
   }) },
   { mode: 'choice', build: ({ target, plan }) => ({
-    prompt: `Match the meaning: which line means “${trimTerminalPunctuation(target.en)}”?`,
+    prompt: `Which line means “${trimTerminalPunctuation(target.en)}”?`,
     tip: `The other two are real ${plan.category.toLowerCase()} phrases for different moments—compare the Hindi lines before you choose.`,
   }) },
   { mode: 'choice', build: ({ target }) => ({
-    prompt: `Tap the Hindi for “${trimTerminalPunctuation(target.en)}”, then say it out loud once.`,
+    prompt: `Choose “${trimTerminalPunctuation(target.en)}”, then say it aloud.`,
     tip: `Saying it aloud after you tap helps it stick; there is no microphone check on this turn.`,
   }) },
   { mode: 'wordOrder', build: ({ target }) => ({
-    prompt: `Piece it together: build the Hindi for “${trimTerminalPunctuation(target.en)}”.`,
+    prompt: `Build the Hindi for “${trimTerminalPunctuation(target.en)}”.`,
     tip: `Track “${target.latin}” from front to back; Hindi usually saves its verb for the very end.`,
   }) },
   { mode: 'choice', build: ({ target }) => ({
-    prompt: `From memory: which Hindi line means “${trimTerminalPunctuation(target.en)}”?`,
+    prompt: `Can you find “${trimTerminalPunctuation(target.en)}”?`,
     tip: `Think of the first word before you look at the choices.`,
   }) },
   { mode: 'choice', build: ({ target }) => ({
-    prompt: `Picture the moment, then choose how to say “${trimTerminalPunctuation(target.en)}”.`,
+    prompt: `How would you say “${trimTerminalPunctuation(target.en)}”?`,
     tip: `Read Asha’s setup again; a phrase with a moment attached is much harder to lose.`,
   }) },
   { mode: 'choice', build: ({ target }) => ({
-    prompt: `Choose the complete Hindi line for “${trimTerminalPunctuation(target.en)}”.`,
+    prompt: `Find the full phrase for “${trimTerminalPunctuation(target.en)}”.`,
     tip: `A single keyword only points at the idea; the right answer says all of it.`,
   }) },
   { mode: 'choice', build: ({ target }) => ({
-    prompt: `Rule out the other two, then keep “${trimTerminalPunctuation(target.en)}”.`,
+    prompt: `Pick the best match for “${trimTerminalPunctuation(target.en)}”.`,
     tip: `Both wrong answers are useful phrases from this plan—they are simply answering a different question.`,
   }) },
   { mode: 'choice', build: ({ target }) => ({
-    prompt: `Lock it in: tap the Hindi for “${trimTerminalPunctuation(target.en)}”.`,
+    prompt: `Choose the Hindi for “${trimTerminalPunctuation(target.en)}”.`,
     tip: `Aim for it to arrive on its own next time, before you have to reach for it.`,
   }) },
 ];
@@ -342,7 +342,7 @@ function openingExchangeBeats(plan: LessonPlanSeed, lessonIndex: number): Beat[]
       translation: 'Asha greets you with a smile.',
       hearFirst: true,
       mode: 'choice',
-      prompt: 'Hear it: tap the greeting Asha just said.',
+      prompt: 'What did Asha say?',
       tip: `Tap Listen to hear Asha again. She says “${said}.”`,
       choices: practiceChoices(target, [phrase(8), phrase(9)]),
     },
@@ -351,7 +351,7 @@ function openingExchangeBeats(plan: LessonPlanSeed, lessonIndex: number): Beat[]
       translation: 'Asha is waiting for your hello.',
       hearFirst: true,
       mode: 'sayAloud',
-      prompt: 'Say it back: greet Asha out loud.',
+      prompt: 'Greet her out loud.',
       tip: `Three beats: na-mas-te. Nothing is recorded on this turn, so say “${said}” as many times as you like.`,
       choices: practiceChoices(target, [phrase(2), phrase(3)]),
     },
@@ -360,7 +360,7 @@ function openingExchangeBeats(plan: LessonPlanSeed, lessonIndex: number): Beat[]
       translation: target.cue,
       mode: 'recallReveal',
       recallAloud: true,
-      prompt: 'Use it: greet your neighbor out loud, then check yourself.',
+      prompt: 'Greet your neighbor out loud in Hindi.',
       tip: 'It is the same word you just said to Asha.',
       choices: practiceChoices(target, [phrase(4), phrase(6)]),
     },

@@ -5,7 +5,7 @@ import { Alert, Dimensions, Platform, ScrollView, StyleSheet } from 'react-nativ
 import { lessonHindiLabel } from '../src/lib/lesson-display';
 import type { SceneAttempt, ScriptPreference } from '../src/state/app-state-types';
 import { romanizeDevanagari } from '../src/lib/devanagari-romanization';
-import { lift, lightColors } from '../src/theme';
+import { lightColors } from '../src/theme';
 
 let mockSceneId = 'chai';
 const mockRouterReplace = jest.fn();
@@ -185,7 +185,9 @@ describe('SceneScreen primary journey', () => {
     const wrong = view.getByLabelText(choiceLabel('chai', 0, 1));
 
     await fireEvent.press(wrong);
-    expect(view.getByText('Not that one.')).toBeTruthy();
+    // The explanation sits inside the wrong card itself instead of a separate title.
+    expect(view.getByTestId('scene-result-feedback').props.children).toBe('That means “Where is the tea?”');
+    expect(within(view.getByLabelText(choiceLabel('chai', 0, 1, 1))).getByTestId('scene-result-feedback')).toBeTruthy();
     // The right answer stays hidden after a miss, so the learner can try again or ask for it.
     expect(view.queryByLabelText(choiceLabel('chai', 0, 0, 1))).toBeNull();
     expect(view.queryByRole('button', { name: 'Continue' })).toBeNull();
@@ -237,15 +239,17 @@ describe('SceneScreen primary journey', () => {
     expect(practiced.getByText('एक चाय दीजिए।')).toBeTruthy();
     expect(practiced.getByRole('button', { name: 'Show the other phrase' })).toBeTruthy();
     expect(practiced.getAllByText('Listen')).toHaveLength(1);
-    expect(view.getByText('Scene complete')).toBeTruthy();
+    expect(view.getByText('Scene complete!')).toBeTruthy();
     const completion = view.getByTestId('scene-completion-motion');
     expect(within(completion).getByTestId('scene-completion-headline').props.accessibilityLanguage).toBe('hi-IN');
     expect(within(completion).getByTestId('scene-completion-gloss').props.children).toBe('You did it!');
     const completionTestIds = collectTestIds(view.toJSON());
+    // The portrait and title lead, then the Hindi headline directly followed by its English gloss.
+    expect(completionTestIds.indexOf('scene-completion-title'))
+      .toBeLessThan(completionTestIds.indexOf('scene-completion-headline'));
     expect(completionTestIds.indexOf('scene-completion-headline') + 1)
       .toBe(completionTestIds.indexOf('scene-completion-gloss'));
-    expect(completionTestIds.indexOf('scene-completion-gloss'))
-      .toBeLessThan(completionTestIds.indexOf('scene-completion-title'));
+    expect(view.getByTestId('scene-completion-portrait', { includeHiddenElements: true })).toBeTruthy();
 
     await fireEvent.press(view.getByRole('button', { name: 'Back to Today' }));
     expect(mockRouterReplace).toHaveBeenCalledWith('/');
@@ -258,11 +262,11 @@ describe('SceneScreen primary journey', () => {
   it('plays the answer slowly and lists the practiced phrases with audio on the finish screen', async () => {
     const view = await render(<SceneScreen />);
     await fireEvent.press(view.getByLabelText('Hear Asha slowly'));
-    expect(speakTextMock).toHaveBeenLastCalledWith(getScene('chai')!.beats[0]!.npc, undefined, 0.72);
+    expect(speakTextMock).toHaveBeenLastCalledWith(getScene('chai')!.beats[0]!.npc, undefined, 0.75);
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0)));
     const firstTarget = getScene('chai')!.beats[0]!.choices.find((choice) => choice.correct)!;
     await fireEvent.press(view.getByLabelText('Hear the answer slowly'));
-    expect(speakTextMock).toHaveBeenLastCalledWith(firstTarget.hi, undefined, 0.72);
+    expect(speakTextMock).toHaveBeenLastCalledWith(firstTarget.hi, undefined, 0.75);
     await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 1)));
     await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
@@ -276,7 +280,7 @@ describe('SceneScreen primary journey', () => {
     await fireEvent.press(phrases.getByLabelText(`Hear ${firstTarget.latin}`));
     expect(speakTextMock).toHaveBeenLastCalledWith(firstTarget.hi);
     await fireEvent.press(phrases.getByLabelText(`Hear ${firstTarget.latin} slowly`));
-    expect(speakTextMock).toHaveBeenLastCalledWith(firstTarget.hi, undefined, 0.72);
+    expect(speakTextMock).toHaveBeenLastCalledWith(firstTarget.hi, undefined, 0.75);
   });
 
   async function finishChaiLesson() {
@@ -460,25 +464,35 @@ describe('SceneScreen primary journey', () => {
     await act(async () => { await Promise.resolve(); });
     expect(speakTextMock).toHaveBeenCalledWith('नमस्ते।');
     expect(view.getByText('Asha greets you with a smile.')).toBeTruthy();
+    expect(view.getByText('What did Asha say?')).toBeTruthy();
+    expect(view.getByTestId('scene-asha-portrait', { includeHiddenElements: true })).toBeTruthy();
     expect(within(view.getByTestId('scene-asha-card')).queryByText(/नमस्ते/u)).toBeNull();
     await fireEvent.press(view.getByLabelText(choiceAccessibilityLabel(target)));
+    // The answered turn folds the picture into a compact recap that now spells out the greeting.
     expect(within(view.getByTestId('scene-asha-recap')).getByText(/नमस्ते/u)).toBeTruthy();
     await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
 
-    // Say it back: the phrase is on screen with Listen and Slow, and the learner confirms it themselves.
-    expect(view.getByText('Say it back: greet Asha out loud.')).toBeTruthy();
+    // Say it back: the phrase is on screen once; hearing it is Asha's Listen and 0.75× above, not a second set of buttons.
+    expect(view.getByText('Greet her out loud.')).toBeTruthy();
     expect(view.getByTestId('scene-say-aloud')).toBeTruthy();
     expect(view.queryByTestId('scene-choices')).toBeNull();
-    await fireEvent.press(view.getByLabelText('Hear the phrase slowly'));
+    expect(view.queryByLabelText('Hear the phrase')).toBeNull();
+    expect(view.queryByLabelText('Hear the phrase slowly')).toBeNull();
+    expect(view.getAllByText(target.hi)).toHaveLength(1);
+    speakTextMock.mockClear();
+    await fireEvent.press(view.getByLabelText('Hear Asha slowly'));
+    expect(speakTextMock).toHaveBeenLastCalledWith(target.hi, undefined, 0.75);
     await fireEvent.press(view.getByLabelText('I said it'));
     expect(view.getByText('Nicely said!')).toBeTruthy();
     expect(view.queryByTestId('scene-speak')).toBeNull();
     await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
 
-    // Use it: a new moment, recalled without a list to pick from.
+    // Use it: a new moment, recalled without a list to pick from. The prompt is the only instruction.
     expect(view.getByLabelText('Turn 3 of 3')).toBeTruthy();
-    expect(view.getByText('Say the Hindi out loud from memory, then tap Reveal to check yourself.')).toBeTruthy();
+    expect(view.getByText('Greet your neighbor out loud in Hindi.')).toBeTruthy();
+    expect(view.queryByText('Say the Hindi out loud from memory, then tap Reveal to check yourself.')).toBeNull();
     expect(view.getByText(scene.beats[2]!.translation)).toBeTruthy();
+    expect(view.getAllByText(target.en)).toHaveLength(1);
     expect(view.queryByTestId('scene-choices')).toBeNull();
     await fireEvent.press(view.getByLabelText('Reveal the Hindi answer'));
     await fireEvent.press(view.getByLabelText('Got it'));
@@ -565,20 +579,39 @@ describe('SceneScreen primary journey', () => {
 
     expect(view.queryByTestId('scene-result-feedback')).toBeNull();
     await fireEvent.press(view.getByLabelText(choiceAccessibilityLabel(wrong)));
+    // The explanation is attached to the wrong choice itself.
     expect(view.getByTestId('scene-result-feedback').props.children)
-      .toBe(`That line means “${wrong.en.replace(/[.!?。]+$/, '')}.” Try once more, or show the answer.`);
+      .toBe(`That means “${wrong.en}”`);
+    expect(within(view.getByTestId('scene-choices')).getByTestId('scene-result-feedback')).toBeTruthy();
 
     await fireEvent.press(view.getByRole('button', { name: 'Show answer' }));
     expect(view.getByTestId('scene-result-feedback').props.children).toBe(wrong.feedback);
+    expect(view.getByLabelText(choiceAccessibilityLabel(wrong, wrong)).props.accessibilityValue).toEqual({ text: wrong.feedback });
+    expect(within(view.getByTestId('scene-choices')).getByTestId('scene-result-feedback')).toBeTruthy();
   });
 
-  it('pins the unified feedback sheet outside the scroll view and compacts Asha’s prompt after answering', async () => {
+  it('keeps the picture and prompt in place after a first miss, pinning only Try again and Show answer', async () => {
     const view = await render(<SceneScreen />);
     expect(view.getByTestId('scene-asha-card')).toBeTruthy();
     expect(view.queryByTestId('scene-asha-recap')).toBeNull();
     expect(view.queryByTestId('scene-feedback-sheet')).toBeNull();
 
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0, 1)));
+
+    // The retry state looks like the question with the wrong card marked, not a different screen.
+    expect(view.getByTestId('scene-asha-card')).toBeTruthy();
+    expect(view.queryByTestId('scene-asha-recap')).toBeNull();
+    expect(view.getByText('Ask for one cup of tea.')).toBeTruthy();
+    const bar = within(view.getByTestId('scene-feedback-sheet'));
+    expect(bar.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(bar.getByRole('button', { name: 'Show answer' })).toBeTruthy();
+    expect(bar.queryByTestId('scene-feedback')).toBeNull();
+    expect(within(view.getByTestId('scene-scroll')).queryByTestId('scene-feedback-sheet')).toBeNull();
+  });
+
+  it('pins the unified feedback sheet outside the scroll view and compacts the picture after the answer is shown', async () => {
+    const view = await render(<SceneScreen />);
+    await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0, 0)));
 
     expect(view.queryByTestId('scene-asha-card')).toBeNull();
     expect(view.getByTestId('scene-asha-recap')).toBeTruthy();
@@ -688,8 +721,9 @@ describe('SceneScreen primary journey', () => {
     await fireEvent.press(view.getByLabelText(choiceAccessibilityLabel(beat.choices[1]!)));
     // Before the answer is shown, only the learner's own pick explains itself in English.
     const choicesMissed = view.getByTestId('scene-choices');
+    expect(within(choicesMissed).getByTestId('scene-result-feedback').props.children).toBe(`That means “${beat.choices[1]!.en}”`);
     for (const choice of beat.choices) {
-      expect(within(choicesMissed).queryAllByText(choice.en)).toHaveLength(choice === beat.choices[1] ? 1 : 0);
+      expect(within(choicesMissed).queryAllByText(choice.en)).toHaveLength(0);
     }
     await fireEvent.press(view.getByRole('button', { name: 'Show answer' }));
 
@@ -714,7 +748,7 @@ describe('SceneScreen primary journey', () => {
     }
   });
 
-  it('presents Asha’s prompt in a flat lifted card and answers as outlined white cards with distinct correct and wrong states', async () => {
+  it('presents the situation as art on the page and answers as outlined white cards with distinct correct and wrong states', async () => {
     const beat = getScene('chai')!.beats[0]!;
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
@@ -722,10 +756,13 @@ describe('SceneScreen primary journey', () => {
     try {
       const view = await render(<SceneScreen />);
       expect(StyleSheet.flatten(view.getByTestId('scene-asha-row').props.style)).toMatchObject({ alignItems: 'center', flexDirection: 'row' });
-      // A flat white card lifted by a soft shadow, with no outline.
-      const ashaCard = StyleSheet.flatten(view.getByTestId('scene-asha-card').props.style);
-      expect(ashaCard).toMatchObject({ backgroundColor: lightColors.paperRaised, boxShadow: lift(lightColors).boxShadow });
-      expect(ashaCard.borderWidth).toBeUndefined();
+      // The picture sits straight on the cream page: no card, shadow or outline around it.
+      const hero = StyleSheet.flatten(view.getByTestId('scene-asha-card').props.style);
+      expect(hero.backgroundColor).toBeUndefined();
+      expect(hero.boxShadow).toBeUndefined();
+      expect(hero.borderWidth).toBeUndefined();
+      // A classic scene is a rounded 2.3:1 landscape.
+      expect(StyleSheet.flatten(view.getByTestId('scene-lesson-art', { includeHiddenElements: true }).props.style)).toMatchObject({ aspectRatio: 2.3 });
     } finally {
       await act(async () => Dimensions.set({ screen, window }));
     }
@@ -771,7 +808,7 @@ describe('SceneScreen primary journey', () => {
       .map((button) => String(button.props.accessibilityLabel))).toEqual(displayOrder);
 
     await fireEvent.press(view.getByLabelText(choiceAccessibilityLabel(selectedDistractor)));
-    expect(view.getByText('Not that one.')).toBeTruthy();
+    expect(view.getByTestId('scene-result-feedback')).toBeTruthy();
     await fireEvent.press(view.getByRole('button', { name: 'Show answer' }));
 
     expect(view.getByLabelText(choiceAccessibilityLabel(selectedDistractor, selectedDistractor)).props.accessibilityState)
@@ -831,7 +868,7 @@ describe('SceneScreen primary journey', () => {
     expect(completionTestIds.indexOf('scene-completion-primary')).toBeLessThan(completionTestIds.indexOf('scene-completion-secondary'));
     expect(completionTestIds.indexOf('scene-completion-secondary')).toBeLessThan(completionTestIds.indexOf('scene-completion-tertiary'));
     const backToToday = view.getByRole('button', { name: 'Back to Today' });
-    expect(backToToday.props.style).toEqual(expect.objectContaining({ minHeight: 44 }));
+    expect(backToToday.props.style.minHeight).toBeGreaterThanOrEqual(44);
     await fireEvent.press(backToToday);
     expect(mockRouterReplace).toHaveBeenCalledWith('/');
     await fireEvent.press(view.getByRole('button', { name: 'Next lesson' }));
@@ -944,6 +981,12 @@ describe('SceneScreen primary journey', () => {
     const beat = getScene(mockSceneId)!.beats[0]!;
     const view = await render(<SceneScreen />);
     expect(view.getByText(beat.translation)).toBeTruthy();
+    // The long Hindi narration stays folded away until the learner opens "Hindi text".
+    expect(view.queryByText(romanizeDevanagari(beat.npc))).toBeNull();
+    const toggle = view.getByRole('button', { name: 'Hindi text' });
+    expect(toggle.props.accessibilityState).toEqual({ expanded: false });
+    await fireEvent.press(toggle);
+    expect(view.getByRole('button', { name: 'Hindi text' }).props.accessibilityState).toEqual({ expanded: true });
     expect(view.getByText(romanizeDevanagari(beat.npc))).toBeTruthy();
     await act(async () => { await Promise.resolve(); });
     expect(speakTextMock).not.toHaveBeenCalled();
@@ -1011,7 +1054,7 @@ describe('lesson audit regressions', () => {
     expect(mockMarkSceneComplete).toHaveBeenCalledWith('chai', 27, {
       attemptId: 'new-attempt', correct: 1, total: 2, score: 50, weakPhrases: ['एक चाय दीजिए।'],
     });
-    expect(final.getByText('right first try')).toBeTruthy();
+    expect(final.getByText('right on the first try')).toBeTruthy();
     expect(final.queryByText('points')).toBeNull();
   });
 
@@ -1209,7 +1252,7 @@ describe('lesson audit regressions', () => {
     await fireEvent.press(listen);
     expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।');
     await fireEvent.press(slow);
-    expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।', undefined, 0.72);
+    expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।', undefined, 0.75);
     speech.hasOfflineSpeech.mockReturnValue(true);
   });
 
@@ -1225,9 +1268,10 @@ describe('lesson audit regressions', () => {
 
       await fireEvent.changeText(nameView.getByTestId('scene-practice-name'), 'Priya');
       await fireEvent.press(nameView.getByTestId('scene-name-continue'));
-      const ashaPortrait = nameView.getByTestId('scene-asha-portrait', { includeHiddenElements: true });
-      expect(ashaPortrait.props.accessible).toBeUndefined();
-      expect(ashaPortrait.props['aria-hidden']).toBe(true);
+      // The lesson's own picture (a portrait of Asha or a scene) is decorative too.
+      const lessonPicture = nameView.getByTestId(/^scene-(asha-portrait|lesson-art)$/, { includeHiddenElements: true });
+      expect(lessonPicture.props.accessible).toBeUndefined();
+      expect(lessonPicture.props['aria-hidden']).toBe(true);
     } finally {
       Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
     }

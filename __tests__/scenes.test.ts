@@ -47,16 +47,16 @@ describe('Bolo scenario catalog', () => {
   it('keeps every planned lesson on its titled phrase and only practices phrases already taught', () => {
     const plannedScenes = scenes.filter((scene) => scene.id.startsWith('plan-'));
     const activities = [
-      { marker: 'Listen first', mode: 'choice' },
-      { marker: 'Before revealing', mode: 'recallReveal' },
-      { marker: 'Match the meaning', mode: 'choice' },
-      { marker: 'then say it out loud once', mode: 'choice' },
-      { marker: 'Piece it together', mode: 'wordOrder' },
-      { marker: 'From memory', mode: 'choice' },
-      { marker: 'Picture the moment', mode: 'choice' },
-      { marker: 'complete Hindi line', mode: 'choice' },
-      { marker: 'Rule out', mode: 'choice' },
-      { marker: 'Lock it in', mode: 'choice' },
+      { marker: 'How do you say', mode: 'choice' },
+      { marker: 'How would you say this in Hindi?', mode: 'recallReveal' },
+      { marker: 'Which line means', mode: 'choice' },
+      { marker: 'then say it aloud', mode: 'choice' },
+      { marker: 'Build the Hindi for', mode: 'wordOrder' },
+      { marker: 'Can you find', mode: 'choice' },
+      { marker: 'How would you say “', mode: 'choice' },
+      { marker: 'Find the full phrase for', mode: 'choice' },
+      { marker: 'Pick the best match for', mode: 'choice' },
+      { marker: 'Choose the Hindi for', mode: 'choice' },
     ];
 
     for (const [sceneIndex, scene] of plannedScenes.entries()) {
@@ -108,7 +108,11 @@ describe('Bolo scenario catalog', () => {
   it('opens with a short hear it, say it back, use it exchange that needs no microphone', () => {
     const opening = scenes.find((scene) => scene.id === 'plan-essentials-01')!;
     expect(opening.beats.map((beat) => beat.mode)).toEqual(['choice', 'sayAloud', 'recallReveal']);
-    expect(opening.beats.map((beat) => beat.prompt.split(':')[0])).toEqual(['Hear it', 'Say it back', 'Use it']);
+    expect(opening.beats.map((beat) => beat.prompt)).toEqual([
+      'What did Asha say?',
+      'Greet her out loud.',
+      'Greet your neighbor out loud in Hindi.',
+    ]);
     // Only one turn asks the learner to pick from a list, and it is answered by ear.
     expect(opening.beats.filter((beat) => beat.mode === 'choice')).toHaveLength(1);
     expect(opening.beats.map((beat) => beat.hearFirst === true)).toEqual([true, true, false]);

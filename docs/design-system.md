@@ -16,6 +16,20 @@ The structure follows a course-path app; the colours and type stay Bolo's.
 - **Chips** are white pills with the lift; the selected chip is ink.
 - **Progress** is shown as a thin 6 pt bar on `track`, filled in rust.
 
+## Lesson player
+
+Start with the situation. Asha greets the learner in a circular portrait with Listen and slow playback together. When the learner meets the neighbor, switch to a wide illustration of the stairwell. Use one rounded scene image above the instructions for other situations. Keep the cue in text so the picture is never required to answer.
+
+- Keep the English context and a single Georgia prompt together. Let beginners expand the Hindi narration. Respect script preferences and keep listening answers hidden until the learner answers.
+- A choice is graded on tap. Explain a wrong choice beside it. Keep retry and reveal available. During spoken practice show the phrase once and make it clear when no microphone is needed.
+- In the recap, put phrases worth another listen before the action that leaves the lesson.
+
+### Adding illustrations
+
+The local WebP files in `assets/images/lessons/` show Indian people in everyday situations. Match the warm paper, rust and gold palette. Keep faces, hands and key objects near the center of the wide frame. Leave text to the interface.
+
+Use a literal asset path in `src/lib/lesson-art.ts` for every new situation. Guided practice and imported exercises use the original Hindi cue to find the situation, so a turn that revisits an earlier phrase also revisits its scene. Standalone conversations use their scene ID. Run `npm test -- --runTestsByPath __tests__/lesson-art.test.ts` to check coverage.
+
 ## Type roles (`type`)
 
 | Role | Face | Size / line | Weight | Use |
