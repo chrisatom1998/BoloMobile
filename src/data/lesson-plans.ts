@@ -301,6 +301,16 @@ function lessonId(planId: string, lessonIndex: number) {
   return `plan-${planId}-${String(lessonIndex + 1).padStart(2, '0')}`;
 }
 
+// Practice can revisit a different lesson's situation. Creator drafts also reuse these cues.
+// Index the original narration, which stays the same across modes, scripts and personalized names.
+const lessonBySituation = new Map(planSeeds.flatMap((plan) =>
+  plan.lessons.map((lesson, index) => [lesson.cueHi, lessonId(plan.id, index)] as const),
+));
+
+export function situationLessonId(narration: string) {
+  return lessonBySituation.get(narration);
+}
+
 export const lessonPlans: LessonPlan[] = planSeeds.map((plan, planIndex) => ({
   ...plan,
   order: planIndex + 1,
