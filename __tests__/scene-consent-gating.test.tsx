@@ -84,6 +84,14 @@ jest.mock('@/state/app-state', () => ({
 
 import SceneScreen from '../src/app/scene/[id]';
 
+/** Opens the lesson and taps through its "Before you start" page, when it has one. */
+async function openLesson() {
+  const view = await render(<SceneScreen />);
+  const start = view.queryByTestId('lesson-intro-start');
+  if (start) await fireEvent.press(start);
+  return view;
+}
+
 describe('scene pronunciation consent gating', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -92,7 +100,7 @@ describe('scene pronunciation consent gating', () => {
   });
 
   it('mounts pronunciation practice only after connected AI processing is agreed to, the turn is answered, and Speak is opened', async () => {
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     await fireEvent.press(view.getByLabelText(/^एक चाय दीजिए/u));
 
     expect(view.queryByTestId('scene-speak')).toBeNull();

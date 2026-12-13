@@ -16,6 +16,12 @@ tags:
 - tapOn:
     text: "Open"
     optional: true
+- extendedWaitUntil:
+    visible:
+      id: "lesson-intro-start"
+    timeout: 20000
+- tapOn:
+    id: "lesson-intro-start"
 - scrollUntilVisible:
     element:
       id: "scene-choice-0"

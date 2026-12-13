@@ -10,6 +10,7 @@ import { lift, lightColors } from '../src/theme';
 let mockSceneId = 'chai';
 const mockRouterReplace = jest.fn();
 const mockRouterDismissTo = jest.fn();
+const mockRouterPush = jest.fn();
 const mockRouterBack = jest.fn();
 const mockRouterCanGoBack = jest.fn(() => true);
 const mockElapsedSeconds = jest.fn(() => 42);
@@ -61,7 +62,7 @@ jest.mock('expo-crypto', () => ({ randomUUID: jest.fn(() => 'new-attempt') }));
 jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
   useLocalSearchParams: () => ({ id: mockSceneId }),
-  useRouter: () => ({ back: mockRouterBack, canGoBack: mockRouterCanGoBack, dismissTo: mockRouterDismissTo, replace: mockRouterReplace }),
+  useRouter: () => ({ back: mockRouterBack, canGoBack: mockRouterCanGoBack, dismissTo: mockRouterDismissTo, push: mockRouterPush, replace: mockRouterReplace }),
 }));
 
 jest.mock('lucide-react-native', () => ({
@@ -178,6 +179,14 @@ function tapTargetHeight(pressable: { props: { hitSlop?: number | { top?: number
   return Math.max(minHeight, lineHeight + slop);
 }
 
+/** Opens the lesson and taps through its "Before you start" page, when it has one. */
+async function openLesson() {
+  const view = await render(<SceneScreen />);
+  const start = view.queryByTestId('lesson-intro-start');
+  if (start) await fireEvent.press(start);
+  return view;
+}
+
 describe('SceneScreen primary journey', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -197,7 +206,7 @@ describe('SceneScreen primary journey', () => {
   });
 
   it('locks answers after a wrong choice, completes a correct final turn, and replays', async () => {
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     const wrong = view.getByLabelText(choiceLabel('chai', 0, 1));
 
     await fireEvent.press(wrong);
@@ -214,28 +223,10 @@ describe('SceneScreen primary journey', () => {
     await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
     expect(view.getByLabelText('Turn 2 of 2')).toBeTruthy();
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 1)));
-    expect(view.getByText('Natural choice!')).toBeTruthy();
+    expect(view.getByText('Sahi! That’s right.')).toBeTruthy();
     expect(view.queryByText('50')).toBeNull();
 
-    // The missed phrase comes back once before the lesson finishes, without changing the first-try score.
-    expect(view.queryByRole('button', { name: 'Finish' })).toBeNull();
-    await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
-    expect(mockMarkSceneComplete).not.toHaveBeenCalled();
-    expect(view.getByLabelText('Review 1 of 1')).toBeTruthy();
-    expect(view.getByTestId('scene-review-note')).toBeTruthy();
-    // The dots now count review turns, and the one in progress is not filled until it is answered.
-    const reviewDot = () => StyleSheet.flatten(view.getByTestId('scene-beat-segment-0', { includeHiddenElements: true }).props.style).backgroundColor;
-    expect(view.queryByTestId('scene-beat-segment-1', { includeHiddenElements: true })).toBeNull();
-    const openDot = reviewDot();
-    mockTouchTimer.mockClear();
-    await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0)));
-    // Review answers are not scored, but they keep the active-time timer running.
-    expect(mockTouchTimer).toHaveBeenCalledTimes(1);
-    expect(reviewDot()).not.toBe(openDot);
-    expect(view.getByText('Natural choice!')).toBeTruthy();
-    // Option A removes the per-turn "1 correct" HUD pill; the final score still reports on completion.
-    expect(view.queryByText('1 correct')).toBeNull();
-
+    // The lesson finishes on its last turn; the missed phrase is offered as an optional round afterwards.
     await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
     expect(mockMarkSceneComplete).toHaveBeenCalledTimes(1);
     expect(mockMarkSceneComplete).toHaveBeenCalledWith('chai', 42, {
@@ -247,12 +238,10 @@ describe('SceneScreen primary journey', () => {
     });
     expect(view.getByTestId('scene-completion-scroll')).toBeTruthy();
     expect(view.queryByTestId('scene-scroll')).toBeNull();
-    // The missed phrase is shown first; the one answered right stays folded away.
-    const practiced = within(view.getByTestId('scene-completion-phrases'));
-    expect(practiced.getByText('Worth another listen')).toBeTruthy();
-    expect(practiced.getByText('एक चाय दीजिए।')).toBeTruthy();
-    expect(practiced.getByRole('button', { name: 'Show the other phrase' })).toBeTruthy();
-    expect(practiced.getAllByText('Listen')).toHaveLength(1);
+    // The missed phrase and the one answered right are sorted into their own groups.
+    expect(within(view.getByTestId('scene-completion-phrase-again')).getByText('एक चाय दीजिए।')).toBeTruthy();
+    expect(within(view.getByTestId('scene-completion-phrase-good')).getByText('चीनी कम, कृपया।')).toBeTruthy();
+    expect(view.getByText('1 of 2')).toBeTruthy();
     expect(view.getByText('Scene complete')).toBeTruthy();
     const completion = view.getByTestId('scene-completion-motion');
     expect(within(completion).getByTestId('scene-completion-headline').props.accessibilityLanguage).toBe('hi-IN');
@@ -263,40 +252,64 @@ describe('SceneScreen primary journey', () => {
     expect(completionTestIds.indexOf('scene-completion-gloss'))
       .toBeLessThan(completionTestIds.indexOf('scene-completion-title'));
 
+    await fireEvent.press(view.getByRole('button', { name: 'Fix my 1 mistake' }));
+    expect(view.getByLabelText('Review 1 of 1')).toBeTruthy();
+    expect(view.getByTestId('scene-review-note')).toBeTruthy();
+    // The dots now count review turns, and the one in progress is not filled until it is answered.
+    const reviewDot = () => StyleSheet.flatten(view.getByTestId('scene-beat-segment-0', { includeHiddenElements: true }).props.style).backgroundColor;
+    expect(view.queryByTestId('scene-beat-segment-1', { includeHiddenElements: true })).toBeNull();
+    const openDot = reviewDot();
+    mockTouchTimer.mockClear();
+    await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0)));
+    // Review answers are not scored, but they keep the active-time timer running.
+    expect(mockTouchTimer).toHaveBeenCalledTimes(1);
+    expect(reviewDot()).not.toBe(openDot);
+    expect(view.getByText('Sahi! That’s right.')).toBeTruthy();
+    expect(view.queryByTestId('scene-streak')).toBeNull();
+
+    // The round ends back on the finish screen: the score is unchanged and the phrase has moved to "Got it".
+    await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+    expect(mockMarkSceneComplete).toHaveBeenCalledTimes(1);
+    expect(view.getByText('1 of 2')).toBeTruthy();
+    expect(view.queryByTestId('scene-completion-phrase-again')).toBeNull();
+    expect(view.queryByTestId('scene-completion-fix')).toBeNull();
+
     await fireEvent.press(view.getByRole('button', { name: 'Back to Today' }));
     expect(mockRouterReplace).toHaveBeenCalledWith('/');
 
+    mockResetTimer.mockClear();
     await fireEvent.press(view.getByRole('button', { name: 'Practice again' }));
     expect(mockResetTimer).toHaveBeenCalledTimes(1);
     expect(view.getByLabelText('Turn 1 of 2')).toBeTruthy();
   });
 
-  it('plays the answer slowly and lists the practiced phrases with audio on the finish screen', async () => {
-    const view = await render(<SceneScreen />);
+  it('plays the answer slowly, counts answers in a row, and replays practiced phrases on the finish screen', async () => {
+    const view = await openLesson();
     await fireEvent.press(view.getByLabelText('Hear Asha slowly'));
     expect(speakTextMock).toHaveBeenLastCalledWith(getScene('chai')!.beats[0]!.npc, undefined, 0.72);
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0)));
+    expect(view.queryByTestId('scene-streak')).toBeNull();
     const firstTarget = getScene('chai')!.beats[0]!.choices.find((choice) => choice.correct)!;
     await fireEvent.press(view.getByLabelText('Hear the answer slowly'));
     expect(speakTextMock).toHaveBeenLastCalledWith(firstTarget.hi, undefined, 0.72);
+    // A hand-written scene keeps its usage tip as the "Good to know" note.
+    expect(view.getByTestId('scene-note')).toBeTruthy();
     await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 1)));
+    expect(view.getByLabelText('2 in a row. Keep going!')).toBeTruthy();
     await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
 
     const phrases = within(view.getByTestId('scene-completion-phrases'));
-    // Nothing was missed, so the phrases stay folded away until asked for.
-    expect(phrases.queryByText('Worth another listen')).toBeNull();
-    expect(phrases.queryByText(firstTarget.hi)).toBeNull();
-    await fireEvent.press(phrases.getByRole('button', { name: 'Show the 2 phrases you practiced' }));
-    expect(phrases.getByText(firstTarget.hi)).toBeTruthy();
+    // Nothing was missed, so there is no "Practice again" group and no mistakes round.
+    expect(phrases.getAllByTestId('scene-completion-phrase-good')).toHaveLength(2);
+    expect(phrases.queryByTestId('scene-completion-phrase-again')).toBeNull();
+    expect(view.queryByTestId('scene-completion-fix')).toBeNull();
     await fireEvent.press(phrases.getByLabelText(`Hear ${firstTarget.latin}`));
     expect(speakTextMock).toHaveBeenLastCalledWith(firstTarget.hi);
-    await fireEvent.press(phrases.getByLabelText(`Hear ${firstTarget.latin} slowly`));
-    expect(speakTextMock).toHaveBeenLastCalledWith(firstTarget.hi, undefined, 0.72);
   });
 
   async function finishChaiLesson() {
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0)));
     await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 1)));
@@ -384,7 +397,7 @@ describe('SceneScreen primary journey', () => {
   });
 
   it('closes the lesson from its own header button', async () => {
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
 
     await fireEvent.press(view.getByRole('button', { name: 'Close lesson' }));
     expect(mockRouterBack).toHaveBeenCalledTimes(1);
@@ -396,47 +409,61 @@ describe('SceneScreen primary journey', () => {
     expect(mockRouterReplace).toHaveBeenCalledWith('/');
   });
 
-  it('integrates word-order and recall-reveal beats with the shared scene journey', async () => {
-    mockSceneId = 'plan-essentials-06';
-    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(4) };
-    const wordTarget = getScene(mockSceneId)?.beats[4]?.choices.find((choice) => choice.correct);
-    expect(wordTarget).toBeTruthy();
-    const wordView = await render(<SceneScreen />);
-
-    expect(wordView.getByTestId('scene-word-order')).toBeTruthy();
-    expect(wordView.queryByTestId('scene-choices')).toBeNull();
-    for (const [index] of wordOrderTokens(wordTarget!.hi).entries()) {
-      await fireEvent.press(wordView.getByTestId(`scene-word-order-tile-${index}`));
+  /** No bundled lesson uses the older turn types any more, so switch a tea-stall turn over for the check. */
+  async function withBeatModes(modes: ('wordOrder' | 'recallReveal' | undefined)[], run: () => Promise<void>) {
+    const beats = getScene('chai')!.beats;
+    const original = beats.map((beat) => beat.mode);
+    modes.forEach((mode, index) => { beats[index]!.mode = mode; });
+    try {
+      await run();
+    } finally {
+      original.forEach((mode, index) => { beats[index]!.mode = mode; });
     }
-    await fireEvent.press(wordView.getByLabelText('Check my sentence'));
-    expect(wordView.getByText('Natural choice!')).toBeTruthy();
-    await fireEvent.press(wordView.getByRole('button', { name: 'Continue' }));
-    expect(mockCheckpointScene).toHaveBeenCalledWith(mockSceneId, 5, expect.objectContaining({ answeredBeatIndex: 4, correct: 1 }));
-    await wordView.unmount();
+  }
 
-    mockSceneId = 'plan-essentials-04';
-    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(9) };
-    const recallTarget = getScene(mockSceneId)?.beats[9]?.choices.find((choice) => choice.correct);
-    expect(recallTarget).toBeTruthy();
-    const recallView = await render(<SceneScreen />);
+  it('integrates word-order and recall-reveal beats with the shared scene journey', async () => {
+    await withBeatModes(['wordOrder', 'recallReveal'], async () => {
+      const [wordBeat, recallBeat] = getScene('chai')!.beats;
+      const wordTarget = wordBeat!.choices.find((choice) => choice.correct)!;
+      const recallTarget = recallBeat!.choices.find((choice) => choice.correct)!;
+      const view = await openLesson();
 
-    expect(recallView.getByTestId('scene-recall-reveal')).toBeTruthy();
-    expect(recallView.queryByText(recallTarget!.hi)).toBeNull();
-    await fireEvent.press(recallView.getByLabelText('Reveal the Hindi answer'));
-    await fireEvent.press(recallView.getByLabelText('Needs work'));
-    expect(recallView.getByText('Keep practicing this phrase.')).toBeTruthy();
-    // The missed recall turn is asked once more, as the same kind of practice.
-    await fireEvent.press(recallView.getByRole('button', { name: 'Continue' }));
-    expect(recallView.getByLabelText('Review 1 of 1')).toBeTruthy();
-    await fireEvent.press(recallView.getByLabelText('Reveal the Hindi answer'));
-    await fireEvent.press(recallView.getByLabelText('Needs work'));
-    await fireEvent.press(recallView.getByRole('button', { name: 'Finish' }));
-    expect(mockMarkSceneComplete).toHaveBeenCalledWith(mockSceneId, 42, {
-      attemptId: expect.any(String),
-      correct: 0,
-      score: 0,
-      total: 10,
-      weakPhrases: [recallTarget!.hi],
+      expect(view.getByTestId('scene-word-order')).toBeTruthy();
+      expect(view.queryByTestId('scene-choices')).toBeNull();
+      // The older turn types keep Asha's line in one row above them, with nothing docked at the bottom.
+      expect(view.getByTestId('scene-asha-card')).toBeTruthy();
+      expect(view.queryByTestId('scene-answer-dock')).toBeNull();
+      for (const [index] of wordOrderTokens(wordTarget.hi).entries()) {
+        await fireEvent.press(view.getByTestId(`scene-word-order-tile-${index}`));
+      }
+      await fireEvent.press(view.getByLabelText('Check my sentence'));
+      expect(view.getByText('Sahi! That’s right.')).toBeTruthy();
+      await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
+      expect(mockCheckpointScene).toHaveBeenCalledWith('chai', 1, expect.objectContaining({ answeredBeatIndex: 0, correct: 1 }));
+
+      expect(view.getByTestId('scene-recall-reveal')).toBeTruthy();
+      expect(view.queryByText(recallTarget.hi)).toBeNull();
+      await fireEvent.press(view.getByLabelText('Reveal the Hindi answer'));
+      await fireEvent.press(view.getByLabelText('Needs work'));
+      expect(view.getByText('Keep practicing this phrase.')).toBeTruthy();
+      await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+      expect(mockMarkSceneComplete).toHaveBeenCalledWith('chai', 42, {
+        attemptId: expect.any(String),
+        correct: 1,
+        score: 50,
+        total: 2,
+        weakPhrases: [recallTarget.hi],
+      });
+      // The missed recall turn comes back in the mistakes round as the same kind of practice.
+      await fireEvent.press(view.getByRole('button', { name: 'Fix my 1 mistake' }));
+      expect(view.getByLabelText('Review 1 of 1')).toBeTruthy();
+      await fireEvent.press(view.getByLabelText('Reveal the Hindi answer'));
+      await fireEvent.press(view.getByLabelText('Needs work'));
+      await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+      // Still missed, so the round stays on offer.
+      expect(view.getByRole('button', { name: 'Fix my 1 mistake' })).toBeTruthy();
+      expect(mockMarkSceneComplete).toHaveBeenCalledTimes(1);
+      await view.unmount();
     });
   });
 
@@ -448,7 +475,7 @@ describe('SceneScreen primary journey', () => {
     beat.mode = 'wordOrder';
     try {
       const target = beat.choices.find((choice) => choice.correct)!;
-      const view = await render(<SceneScreen />);
+      const view = await openLesson();
 
       expect(view.getByTestId('scene-choices')).toBeTruthy();
       expect(view.queryByTestId('scene-word-order')).toBeNull();
@@ -464,50 +491,151 @@ describe('SceneScreen primary journey', () => {
     }
   });
 
-  it('runs the opening lesson as hear it, say it back, use it without the microphone', async () => {
+  it('runs the opening lesson as hear it, say it out loud, reply to Asha', async () => {
     mockSceneId = 'plan-essentials-01';
     mockAppState.aiConsent = false;
     const scene = getScene(mockSceneId)!;
     const target = scene.beats[0]!.choices.find((choice) => choice.correct)!;
+    // Default text size, so the answers dock at the bottom edge.
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1 }, window: { ...window, fontScale: 1 } }));
+    try {
     const view = await render(<SceneScreen />);
+
+    // Before you start: the lesson's three parts, its phrase with a play button, and one way in.
+    expect(view.getByTestId('lesson-intro')).toBeTruthy();
+    expect(within(view.getByTestId('lesson-intro')).getByText('Lesson 1 of 10')).toBeTruthy();
+    const parts = within(view.getByTestId('lesson-intro-parts'));
+    for (const part of ['Hear it', 'Say it out loud', 'Reply to Asha']) expect(parts.getByText(part)).toBeTruthy();
+    expect(speakTextMock).not.toHaveBeenCalled();
+    await fireEvent.press(view.getByTestId('lesson-intro-play-0'));
+    expect(speakTextMock).toHaveBeenLastCalledWith(target.hi);
+    speakTextMock.mockClear();
+    await fireEvent.press(view.getByRole('button', { name: /Start lesson/u }));
 
     // Hear it: Asha's greeting plays as the turn opens, and its text stays hidden until answered.
     expect(view.getByLabelText('Turn 1 of 3')).toBeTruthy();
+    expect(view.getByTestId('scene-part').props.children).toBe('Hear it');
     await act(async () => { await Promise.resolve(); });
     expect(speakTextMock).toHaveBeenCalledWith('नमस्ते।');
-    expect(view.getByText('Asha greets you with a smile.')).toBeTruthy();
+    expect(view.getByTestId('scene-asha-listen-only')).toBeTruthy();
     expect(within(view.getByTestId('scene-asha-card')).queryByText(/नमस्ते/u)).toBeNull();
+    // The answers wait in the dock at the bottom edge, outside the scrolling lesson.
+    expect(within(view.getByTestId('scene-answer-dock')).getByTestId('scene-choices')).toBeTruthy();
+    expect(within(view.getByTestId('scene-scroll')).queryByTestId('scene-choices')).toBeNull();
     await fireEvent.press(view.getByLabelText(choiceAccessibilityLabel(target)));
     expect(within(view.getByTestId('scene-asha-recap')).getByText(/नमस्ते/u)).toBeTruthy();
+    expect(view.queryByTestId('scene-answer-dock')).toBeNull();
+    // A planned lesson teaches with its own note instead of an in-character reply.
+    expect(view.getByTestId('scene-note')).toBeTruthy();
+    expect(view.queryByTestId('scene-result-reply')).toBeNull();
     await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
 
-    // Say it back: the phrase is on screen with Listen and Slow, and the learner confirms it themselves.
+    // Say it out loud: with nothing able to listen here, the learner confirms it themselves.
     expect(view.getByText('Say it back: greet Asha out loud.')).toBeTruthy();
-    expect(view.getByTestId('scene-say-aloud')).toBeTruthy();
+    expect(view.getByTestId('scene-say-it')).toBeTruthy();
     expect(view.queryByTestId('scene-choices')).toBeNull();
     await fireEvent.press(view.getByLabelText('Hear the phrase slowly'));
-    await fireEvent.press(view.getByLabelText('I said it'));
+    expect(speakTextMock).toHaveBeenLastCalledWith(target.hi, undefined, 0.72);
+    await fireEvent.press(view.getByTestId('scene-say-it-mic'));
     expect(view.getByText('Nicely said!')).toBeTruthy();
+    expect(view.getByLabelText('2 in a row. Keep going!')).toBeTruthy();
     expect(view.queryByTestId('scene-speak')).toBeNull();
     await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
 
-    // Use it: a new moment, recalled without a list to pick from.
+    // Reply to Asha: a chat with one word of the reply missing, and three word tiles at the bottom.
     expect(view.getByLabelText('Turn 3 of 3')).toBeTruthy();
-    expect(view.getByText('Say the Hindi out loud from memory, then tap Reveal to check yourself.')).toBeTruthy();
-    expect(view.getByText(scene.beats[2]!.translation)).toBeTruthy();
-    expect(view.queryByTestId('scene-choices')).toBeNull();
-    await fireEvent.press(view.getByLabelText('Reveal the Hindi answer'));
-    await fireEvent.press(view.getByLabelText('Got it'));
+    expect(view.getByTestId('scene-chat')).toBeTruthy();
+    expect(view.getByTestId('scene-chat-scene').props.children).toBe(scene.beats[2]!.translation);
+    expect(view.getByTestId('scene-chat-opener')).toBeTruthy();
+    expect(view.getByTestId('scene-chat-reply')).toBeTruthy();
+    const tray = within(within(view.getByTestId('scene-answer-dock')).getByTestId('scene-gap-tray'));
+    expect(tray.getAllByRole('button')).toHaveLength(3);
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    expect(view.getByTestId('scene-chat-reply-done')).toBeTruthy();
+    expect(view.getByTestId('scene-chat-praise')).toBeTruthy();
     await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
     expect(mockMarkSceneComplete).toHaveBeenCalledWith(mockSceneId, 42, expect.objectContaining({ correct: 3, total: 3, weakPhrases: [] }));
-    expect(view.getByText('3/3')).toBeTruthy();
+    expect(view.getByText('3 of 3')).toBeTruthy();
+    expect(view.getByText('Lesson complete')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Chat with Asha about it' })).toBeTruthy();
+    await view.unmount();
+    } finally {
+      await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
+  it('lets the learner skip or type the speaking turn, and retry a typed miss', async () => {
+    mockSceneId = 'plan-essentials-01';
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(1, { correct: 1 }) };
+    const target = getScene(mockSceneId)!.beats[1]!.choices.find((choice) => choice.correct)!;
+    const view = await openLesson();
+
+    // A saved lesson picks up at its turn without showing the "Before you start" page again.
+    expect(view.queryByTestId('lesson-intro')).toBeNull();
+    await fireEvent.press(view.getByTestId('scene-say-it-type'));
+    await fireEvent.changeText(view.getByTestId('scene-say-it-input'), 'shukriya');
+    await fireEvent.press(view.getByTestId('scene-say-it-check'));
+    expect(view.getByText('Not quite.')).toBeTruthy();
+    expect(view.getByTestId('scene-result-feedback').props.children).toContain('shukriya');
+    await fireEvent.press(view.getByRole('button', { name: 'Try again' }));
+    expect(view.queryByTestId('scene-feedback-sheet')).toBeNull();
+
+    await fireEvent.press(view.getByTestId('scene-say-it-skip'));
+    expect(view.getByText('Skipped for now.')).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Try again' })).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
+    expect(mockCheckpointScene).toHaveBeenLastCalledWith(mockSceneId, 2, expect.objectContaining({ answeredBeatIndex: 1, correct: 1, weakPhrases: [target.hi] }));
+  });
+
+  it('walks a seven-turn lesson through a meaning turn and a missed chat reply', async () => {
+    mockSceneId = 'plan-essentials-02';
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Chris' };
+    const scene = getScene(mockSceneId)!;
+    const view = await openLesson();
+    expect(view.getByLabelText('Turn 1 of 7')).toBeTruthy();
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
+
+    // What does Asha mean? The line is on screen, the answers are in English, and Translate is held back.
+    expect(view.getByText(scene.beats[1]!.prompt)).toBeTruthy();
+    expect(view.getByTestId('scene-asha-line')).toBeTruthy();
+    expect(view.queryByTestId('scene-translate')).toBeNull();
+    await fireEvent.press(view.getByTestId('scene-choice-1'));
+    expect(view.getByTestId('scene-result-feedback').props.children).toMatch(/^That one would be/u);
+    await fireEvent.press(view.getByRole('button', { name: 'Try again' }));
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    for (let turn = 3; turn <= 5; turn += 1) {
+      await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
+      const mic = view.queryByTestId('scene-say-it-mic');
+      await fireEvent.press(mic ?? view.getByTestId('scene-choice-0'));
+    }
+    await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
+
+    // A wrong word sits in the gap until the learner tries again or asks for the answer.
+    expect(view.getByLabelText('Turn 6 of 7')).toBeTruthy();
+    await fireEvent.press(view.getByTestId('scene-choice-1'));
+    expect(view.getByTestId('scene-result-feedback').props.children).toMatch(/^That word comes from/u);
+    expect(view.queryByTestId('scene-chat-reply-done')).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: 'Show answer' }));
+    expect(view.getByTestId('scene-chat-reply-done')).toBeTruthy();
+    expect(view.queryByTestId('scene-chat-praise')).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
+
+    // The earlier exchange stays above the new one, so the chat reads as one conversation.
+    expect(view.getByTestId('scene-chat-history-0')).toBeTruthy();
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+    expect(mockMarkSceneComplete).toHaveBeenCalledWith(mockSceneId, 42, expect.objectContaining({ correct: 5, total: 7 }));
+    expect(view.getByRole('button', { name: 'Fix my 2 mistakes' })).toBeTruthy();
+    expect(view.getByRole('button', { name: /^Next: / })).toBeTruthy();
   });
 
   it('reveals natural word order across a no-score retry', async () => {
-    mockSceneId = 'plan-essentials-06';
-    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(4) };
-    const target = getScene(mockSceneId)!.beats[4]!.choices.find((choice) => choice.correct)!;
-    const view = await render(<SceneScreen />);
+    await withBeatModes(['wordOrder'], async () => {
+    const target = getScene('chai')!.beats[0]!.choices.find((choice) => choice.correct)!;
+    const view = await openLesson();
     const initialTileOrder = within(view.getByTestId('scene-word-order-choices'))
       .getAllByRole('button')
       .map((button) => String(button.props.accessibilityLabel));
@@ -528,9 +656,9 @@ describe('SceneScreen primary journey', () => {
     expect(recoveryActions.getByRole('button', { name: 'Try again' })).toBeTruthy();
     expect(recoveryActions.getByRole('button', { name: 'Continue' })).toBeTruthy();
     const incorrectTestIds = collectTestIds(view.toJSON());
-    // The unified feedback sheet is pinned under the scrolling lesson, with feedback, save, tools, and actions in order.
+    // The answer sheet is pinned under the scrolling lesson, with feedback, save, tools, and actions in order.
     expect(incorrectTestIds.indexOf('scene-feedback'))
-      .toBeLessThan(incorrectTestIds.indexOf('scene-save'));
+      .toBeLessThan(incorrectTestIds.indexOf('scene-tool-strip'));
     expect(incorrectTestIds.indexOf('scene-tool-strip'))
       .toBeLessThan(incorrectTestIds.indexOf('scene-answer-actions'));
     expect(within(view.getByTestId('scene-scroll')).queryByTestId('scene-feedback-sheet')).toBeNull();
@@ -547,7 +675,9 @@ describe('SceneScreen primary journey', () => {
     }
     await fireEvent.press(view.getByLabelText('Check my sentence'));
     await fireEvent.press(view.getByRole('button', { name: 'Continue' }));
-    expect(mockCheckpointScene).toHaveBeenCalledWith(mockSceneId, 5, expect.objectContaining({ answeredBeatIndex: 4, correct: 0 }));
+    expect(mockCheckpointScene).toHaveBeenCalledWith('chai', 1, expect.objectContaining({ answeredBeatIndex: 0, correct: 0 }));
+    await view.unmount();
+    });
   });
 
   it('keeps choice order on Try again and cannot add score after the first miss', async () => {
@@ -555,7 +685,7 @@ describe('SceneScreen primary journey', () => {
     const beat = getScene('chai')!.beats[0]!;
     const target = beat.choices.find((choice) => choice.correct)!;
     const wrong = beat.choices.find((choice) => !choice.correct)!;
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     const initialOrder = within(view.getByTestId('scene-choices'))
       .getAllByRole('button')
       .map((button) => String(button.props.accessibilityLabel));
@@ -577,7 +707,7 @@ describe('SceneScreen primary journey', () => {
     const beat = getScene(mockSceneId)!.beats[0]!;
     const wrong = beat.choices.find((choice) => !choice.correct)!;
     expect(wrong.feedback).toBeTruthy();
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
 
     expect(view.queryByTestId('scene-result-feedback')).toBeNull();
     await fireEvent.press(view.getByLabelText(choiceAccessibilityLabel(wrong)));
@@ -589,7 +719,7 @@ describe('SceneScreen primary journey', () => {
   });
 
   it('pins the unified feedback sheet outside the scroll view and compacts Asha’s prompt after answering', async () => {
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     expect(view.getByTestId('scene-asha-card')).toBeTruthy();
     expect(view.queryByTestId('scene-asha-recap')).toBeNull();
     expect(view.queryByTestId('scene-feedback-sheet')).toBeNull();
@@ -605,7 +735,7 @@ describe('SceneScreen primary journey', () => {
 
   it('includes the complete lesson when resuming and starts a new attempt on replay', async () => {
     mockAppState.sceneProgress = { chai: resumeAt(1) };
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     expect(view.getByLabelText('Turn 2 of 2')).toBeTruthy();
 
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 1)));
@@ -635,7 +765,7 @@ describe('SceneScreen primary journey', () => {
 
   it('ignores a repeated Finish press from the same scene beat', async () => {
     mockAppState.sceneProgress = { chai: resumeAt(1) };
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 1)));
     const finish = view.getByRole('button', { name: 'Finish' });
 
@@ -647,7 +777,7 @@ describe('SceneScreen primary journey', () => {
 
   it('shows a safe not-found route and returns to the scene catalog', async () => {
     mockSceneId = 'missing-scene';
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
 
     expect(view.getByText('Lesson not found')).toBeTruthy();
     await fireEvent.press(view.getByRole('button', { name: 'Back to Today' }));
@@ -655,7 +785,7 @@ describe('SceneScreen primary journey', () => {
   });
 
   it('keeps the natural answer hidden until the learner answers', async () => {
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
 
     expect(view.queryByLabelText('Save phrase')).toBeNull();
     expect(view.queryByTestId('scene-tool-strip')).toBeNull();
@@ -687,7 +817,7 @@ describe('SceneScreen primary journey', () => {
 
   it('shows Devanagari and Romanized Hindi before a choice and reveals English for every option once the answer is shown', async () => {
     const beat = getScene('chai')!.beats[0]!;
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     const choicesBefore = view.getByTestId('scene-choices');
     const buttonsBefore = within(choicesBefore).getAllByRole('button');
     const initialChoiceOrder = buttonsBefore.map((button) => String(button.props.accessibilityLabel));
@@ -736,17 +866,17 @@ describe('SceneScreen primary journey', () => {
     const screen = Dimensions.get('screen');
     await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1 }, window: { ...window, fontScale: 1 } }));
     try {
-      const view = await render(<SceneScreen />);
-      expect(StyleSheet.flatten(view.getByTestId('scene-asha-row').props.style)).toMatchObject({ alignItems: 'center', flexDirection: 'row' });
-      // A flat white card lifted by a soft shadow, with no outline.
-      const ashaCard = StyleSheet.flatten(view.getByTestId('scene-asha-card').props.style);
+      const view = await openLesson();
+      // Asha's line sits in a flat white speech bubble lifted by a soft shadow, with no outline.
+      const ashaCard = StyleSheet.flatten(view.getByTestId('scene-asha-bubble').props.style);
       expect(ashaCard).toMatchObject({ backgroundColor: lightColors.paperRaised, boxShadow: lift(lightColors).boxShadow });
+      expect(StyleSheet.flatten(view.getByTestId('scene-speaker-buttons').props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
       expect(ashaCard.borderWidth).toBeUndefined();
     } finally {
       await act(async () => Dimensions.set({ screen, window }));
     }
 
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     const wrongChoice = beat.choices.find((choice) => !choice.correct)!;
     const correctChoice = beat.choices.find((choice) => choice.correct)!;
     expect(StyleSheet.flatten(view.getByLabelText(choiceAccessibilityLabel(wrongChoice)).props.style)).toMatchObject({
@@ -771,7 +901,7 @@ describe('SceneScreen primary journey', () => {
     const beat = getScene('chai')!.beats[0]!;
     const target = beat.choices[0]!;
     const selectedDistractor = beat.choices[1]!;
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     const displayOrder = within(view.getByTestId('scene-choices'))
       .getAllByRole('button')
       .map((button) => String(button.props.accessibilityLabel));
@@ -801,7 +931,7 @@ describe('SceneScreen primary journey', () => {
 
   it('creates one shuffle per presentation while ordinary rerenders and reveal keep it stable', async () => {
     const shuffleSpy = jest.spyOn(shuffleChoiceModule, 'shuffleChoices');
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     expect(shuffleSpy).toHaveBeenCalledTimes(1);
 
     await fireEvent.press(view.getByLabelText('Show Asha’s hint'));
@@ -821,7 +951,7 @@ describe('SceneScreen primary journey', () => {
     activeScene.beats = [originalBeats[0]!];
 
     try {
-      const view = await render(<SceneScreen />);
+      const view = await openLesson();
       expect(shuffleSpy).toHaveBeenCalledTimes(1);
       await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0)));
       await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
@@ -838,19 +968,18 @@ describe('SceneScreen primary journey', () => {
   it('continues from a completed guided lesson to its next sibling', async () => {
     mockSceneId = 'plan-essentials-01';
     mockAppState.sceneProgress = { [mockSceneId]: resumeAt(2) };
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
 
-    await fireEvent.press(view.getByLabelText('Reveal the Hindi answer'));
-    await fireEvent.press(view.getByLabelText('Got it'));
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
     await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+    // One clear next step first, then practice, then the quieter chat link.
     const completionTestIds = collectTestIds(view.toJSON());
     expect(completionTestIds.indexOf('scene-completion-primary')).toBeLessThan(completionTestIds.indexOf('scene-completion-secondary'));
-    expect(completionTestIds.indexOf('scene-completion-secondary')).toBeLessThan(completionTestIds.indexOf('scene-completion-tertiary'));
-    const backToToday = view.getByRole('button', { name: 'Back to Today' });
-    expect(backToToday.props.style).toEqual(expect.objectContaining({ minHeight: 44 }));
-    await fireEvent.press(backToToday);
-    expect(mockRouterReplace).toHaveBeenCalledWith('/');
-    await fireEvent.press(view.getByRole('button', { name: 'Next lesson' }));
+    expect(completionTestIds.indexOf('scene-completion-secondary')).toBeLessThan(completionTestIds.indexOf('scene-completion-chat'));
+    await fireEvent.press(view.getByRole('button', { name: 'Chat with Asha about it' }));
+    expect(mockRouterPush).toHaveBeenCalledWith('/live');
+    const nextTitle = getScene('plan-essentials-02')!.title;
+    await fireEvent.press(view.getByRole('button', { name: `Next: ${nextTitle}` }));
 
     expect(mockRouterReplace).toHaveBeenCalledWith({
       pathname: '/scene/[id]',
@@ -860,12 +989,10 @@ describe('SceneScreen primary journey', () => {
 
   it('returns the final guided lesson to its completed plan', async () => {
     mockSceneId = 'plan-essentials-10';
-    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(9) };
-    const finalTarget = getScene(mockSceneId)?.beats[9]?.choices.find((choice) => choice.correct);
-    expect(finalTarget).toBeTruthy();
-    const view = await render(<SceneScreen />);
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(6) };
+    const view = await openLesson();
 
-    await fireEvent.press(view.getByLabelText(choiceAccessibilityLabel(finalTarget!)));
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
     await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
     await fireEvent.press(view.getByRole('button', { name: 'View completed plan' }));
 
@@ -877,7 +1004,7 @@ describe('SceneScreen primary journey', () => {
 
   it('saves and removes the current natural answer', async () => {
     const target = scenes[0]?.beats[0]?.choices.find((choice) => choice.correct)!;
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0)));
 
     const save = view.getByLabelText('Save phrase');
@@ -897,7 +1024,7 @@ describe('SceneScreen primary journey', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     mockTogglePhrase.mockResolvedValueOnce('full');
     const target = scenes[0]?.beats[0]?.choices.find((choice) => choice.correct)!;
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0)));
 
     await fireEvent.press(view.getByLabelText('Save phrase'));
@@ -906,15 +1033,16 @@ describe('SceneScreen primary journey', () => {
     alert.mockRestore();
   });
 
-  it('opens the word definition sheet on demand from Unpack words and disables it without AI consent', async () => {
+  it('opens the word definition sheet on demand from Unpack words and hides it without AI consent', async () => {
     mockAppState.learnerProfile.scriptPreference = 'latin';
     mockAppState.aiConsent = false;
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0)));
 
-    const disabledUnpack = view.getByTestId('scene-unpack-words');
-    expect(disabledUnpack.props.accessibilityState).toEqual({ disabled: true });
-    await fireEvent.press(disabledUnpack);
+    // Word-by-word meanings are Asha coaching, so the answer sheet only offers them once coaching is on.
+    expect(view.queryByTestId('scene-unpack-words')).toBeNull();
+    expect(view.queryByTestId('scene-speak')).toBeNull();
+    expect(view.getByTestId('scene-answer-listen')).toBeTruthy();
     expect(mockWordDefinitionSheet).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false }));
 
     mockAppState.aiConsent = true;
@@ -941,7 +1069,7 @@ describe('SceneScreen primary journey', () => {
   });
 
   it('renders AI playback failures as alerts and stops playback on unmount', async () => {
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
 
     // Consume the situation's auto-play before arming the manual-playback failure.
     await waitFor(() => expect(speakTextMock).toHaveBeenCalled());
@@ -955,12 +1083,13 @@ describe('SceneScreen primary journey', () => {
     expect(stopSpeakingMock).toHaveBeenCalled();
   });
 
-  it('leads guided starter lessons with English and keeps their Hindi narration behind Listen', async () => {
+  it('sets a guided chat turn in English and keeps its Hindi narration behind Listen', async () => {
     mockSceneId = 'plan-essentials-03';
-    const beat = getScene(mockSceneId)!.beats[0]!;
-    const view = await render(<SceneScreen />);
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(5) };
+    const beat = getScene(mockSceneId)!.beats[5]!;
+    const view = await openLesson();
     expect(view.getByText(beat.translation)).toBeTruthy();
-    expect(view.getByText(romanizeDevanagari(beat.npc))).toBeTruthy();
+    expect(view.queryByText(beat.npc)).toBeNull();
     await act(async () => { await Promise.resolve(); });
     expect(speakTextMock).not.toHaveBeenCalled();
     await fireEvent.press(view.getByLabelText('Hear Asha'));
@@ -973,13 +1102,14 @@ describe('SceneScreen primary journey', () => {
     await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 2 }, window: { ...window, fontScale: 2 } }));
 
     try {
-      const view = await render(<SceneScreen />);
+      const view = await openLesson();
       expect(StyleSheet.flatten(view.getByTestId('scene-progress-header').props.style)).toMatchObject({ flexDirection: 'column' });
-      expect(StyleSheet.flatten(view.getByTestId('scene-asha-row').props.style)).toMatchObject({ flexDirection: 'column' });
+      // At large text the answers scroll with the lesson instead of being pinned over it.
+      expect(view.queryByTestId('scene-answer-dock')).toBeNull();
+      expect(within(view.getByTestId('scene-scroll')).getByTestId('scene-choices')).toBeTruthy();
       expect(StyleSheet.flatten(view.getByLabelText(choiceLabel('chai', 0)).props.style)).toMatchObject({ alignItems: 'stretch', flexDirection: 'column' });
 
       await fireEvent.press(view.getByLabelText(choiceLabel('chai', 0)));
-      expect(StyleSheet.flatten(view.getByTestId('scene-result').props.style)).toMatchObject({ alignItems: 'stretch', flexDirection: 'column' });
       expect(StyleSheet.flatten(view.getByRole('button', { name: 'Continue' }).props.style)).toMatchObject({ alignSelf: 'stretch', justifyContent: 'center' });
     }
     finally {
@@ -1005,23 +1135,19 @@ describe('lesson audit regressions', () => {
   afterEach(() => mockCheckpointScene.mockReset());
 
   it('keeps a wrong first attempt, weak phrase and elapsed time through retry, reload and completion', async () => {
-    const first = await render(<SceneScreen />);
+    const first = await openLesson();
     await fireEvent.press(first.getByTestId('scene-choice-1'));
     expect(mockAppState.sceneProgress.chai?.attempt).toMatchObject({ correct: 0, total: 1, weakPhrases: ['एक चाय दीजिए।'], seconds: 12 });
     await fireEvent.press(first.getByTestId('scene-try-again'));
     await first.unmount();
     mockElapsedSeconds.mockReturnValue(8);
-    const resumed = await render(<SceneScreen />);
+    const resumed = await openLesson();
     await fireEvent.press(resumed.getByTestId('scene-choice-0'));
     await fireEvent.press(resumed.getByTestId('scene-continue'));
     await resumed.unmount();
     mockElapsedSeconds.mockReturnValue(7);
-    const final = await render(<SceneScreen />);
+    const final = await openLesson();
     expect(final.getByLabelText('Turn 2 of 2')).toBeTruthy();
-    await fireEvent.press(final.getByTestId('scene-choice-0'));
-    await fireEvent.press(final.getByTestId('scene-continue'));
-    // The phrase missed before the reloads still comes back for one review turn.
-    expect(final.getByLabelText('Review 1 of 1')).toBeTruthy();
     await fireEvent.press(final.getByTestId('scene-choice-0'));
     await fireEvent.press(final.getByTestId('scene-continue'));
     expect(mockMarkSceneComplete).toHaveBeenCalledWith('chai', 27, {
@@ -1029,29 +1155,33 @@ describe('lesson audit regressions', () => {
     });
     expect(final.getByText('right first try')).toBeTruthy();
     expect(final.queryByText('points')).toBeNull();
+    // The phrase missed before the reloads is still offered as a mistakes round.
+    expect(final.getByRole('button', { name: 'Fix my 1 mistake' })).toBeTruthy();
   });
 
   it('does not count a correct answer twice when reloading before Continue', async () => {
-    const first = await render(<SceneScreen />);
+    const first = await openLesson();
     await fireEvent.press(first.getByTestId('scene-choice-0'));
     await first.unmount();
-    const resumed = await render(<SceneScreen />);
+    const resumed = await openLesson();
     await fireEvent.press(resumed.getByTestId('scene-choice-0'));
     expect(mockAppState.sceneProgress.chai?.attempt).toMatchObject({ correct: 1, total: 1, score: 50 });
   });
 
   it('explains why an old position-only checkpoint restarts without inventing previous scores', async () => {
     mockAppState.sceneProgress.chai = { lastBeatIndex: 1 };
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     expect(view.getByLabelText('Turn 1 of 2')).toBeTruthy();
     expect(view.getByText(/This older saved lesson has no answer history/)).toBeTruthy();
   });
 
   it.each(['latin', 'devanagari', 'both'] as ScriptPreference[])('uses %s for situations and choices while retaining source Hindi for saved answers', async (preference) => {
     mockAppState.learnerProfile.scriptPreference = preference;
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     const beat = getScene('chai')!.beats[0]!;
-    expect(view.getByText(lessonHindiLabel(beat.npc, preference))).toBeTruthy();
+    const stage = within(view.getByTestId('scene-asha-card'));
+    expect(Boolean(stage.queryByText(beat.npc))).toBe(preference !== 'latin');
+    expect(Boolean(stage.queryByText(romanizeDevanagari(beat.npc)))).toBe(preference !== 'devanagari');
     const choices = within(view.getByTestId('scene-choices'));
     expect(Boolean(choices.queryByText(beat.choices[0]!.hi))).toBe(preference !== 'latin');
     expect(Boolean(choices.queryByText(beat.choices[0]!.latin))).toBe(preference !== 'devanagari');
@@ -1075,7 +1205,7 @@ describe('lesson audit regressions', () => {
     { position: 1, total: 0 },
   ])('resets an incompatible checkpoint at $position with $total answers without carrying its score forward', async ({ position, total }) => {
     mockAppState.sceneProgress.chai = resumeAt(position, { total, correct: total, score: total * 50, seconds: 99 });
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     expect(view.getByLabelText('Turn 1 of 2')).toBeTruthy();
     expect(view.getByText(/This saved lesson no longer matches its turns/)).toBeTruthy();
     await fireEvent.press(view.getByTestId('scene-choice-0'));
@@ -1087,7 +1217,7 @@ describe('lesson audit regressions', () => {
 
   it('drops the mismatched-checkpoint warning after Practice again starts a fresh run', async () => {
     mockAppState.sceneProgress.chai = resumeAt(1, { total: 0, correct: 0, score: 0, seconds: 99 });
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     expect(view.getByText(/This saved lesson no longer matches its turns/)).toBeTruthy();
     await fireEvent.press(view.getByTestId('scene-choice-0'));
     await fireEvent.press(view.getByTestId('scene-continue'));
@@ -1101,7 +1231,7 @@ describe('lesson audit regressions', () => {
 
   it('drops the legacy-checkpoint warning after Practice again starts a fresh run', async () => {
     mockAppState.sceneProgress.chai = { lastBeatIndex: 1 };
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     expect(view.getByText(/This older saved lesson has no answer history/)).toBeTruthy();
     await fireEvent.press(view.getByTestId('scene-choice-0'));
     await fireEvent.press(view.getByTestId('scene-continue'));
@@ -1113,7 +1243,7 @@ describe('lesson audit regressions', () => {
 
   it('asks for the name on its own step, then keeps it in the answer', async () => {
     mockSceneId = 'plan-essentials-02';
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     expect(view.queryByTestId('scene-word-order')).toBeNull();
     expect(view.getByTestId('scene-name-continue').props.accessibilityState.disabled).toBe(true);
     await fireEvent.changeText(view.getByTestId('scene-practice-name'), ' Chris ');
@@ -1121,8 +1251,9 @@ describe('lesson audit regressions', () => {
     expect(mockAppState.updateLearnerProfile).toHaveBeenCalledWith({ displayName: 'Chris' });
     expect(view.queryByTestId('scene-name-step')).toBeNull();
     expect(view.getByText('Practicing as Chris')).toBeTruthy();
-    for (const index of [0, 1, 2, 3]) await fireEvent.press(view.getByTestId(`scene-word-order-tile-${index}`));
-    await fireEvent.press(view.getByTestId('scene-word-order-check'));
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    // Asha's own line shows the name too, once the answer is out.
+    expect(within(view.getByTestId('scene-asha-recap')).getByText('My name is Chris')).toBeTruthy();
     await fireEvent.press(view.getByLabelText('Save phrase'));
     expect(mockTogglePhrase).toHaveBeenCalledWith(expect.objectContaining({ hi: 'मेरा नाम Chris है।', latin: 'Mera naam Chris hai.', en: 'My name is Chris' }));
   });
@@ -1130,9 +1261,9 @@ describe('lesson audit regressions', () => {
   it('skips the name step when a name is saved and lets the learner change it', async () => {
     mockSceneId = 'plan-essentials-02';
     mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Asha' };
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     expect(view.queryByTestId('scene-name-step')).toBeNull();
-    expect(view.getByTestId('scene-word-order-tile-0').props.accessibilityState.disabled).toBe(false);
+    expect(view.getByTestId('scene-choice-0').props.accessibilityState.disabled).toBe(false);
     await fireEvent.press(view.getByTestId('scene-change-name'));
     expect(view.getByTestId('scene-practice-name').props.value).toBe('Asha');
     await fireEvent.changeText(view.getByTestId('scene-practice-name'), 'Chris');
@@ -1142,7 +1273,7 @@ describe('lesson audit regressions', () => {
 
   it('keeps Continue reachable above the keyboard on the name step', async () => {
     mockSceneId = 'plan-essentials-02';
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     // iOS: a padding KeyboardAvoidingView shrinks the step above the keyboard. Continue is a footer
     // sibling of the scroll view, so a taller heading (larger text) scrolls inside the step and the
     // button stays on screen. KeyboardAvoidingView keeps `behavior` on the composite element; its host
@@ -1166,7 +1297,7 @@ describe('lesson audit regressions', () => {
   it('gives the Change name link a 44pt tap target without growing the text', async () => {
     mockSceneId = 'plan-essentials-02';
     mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Asha' };
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     const change = view.getByTestId('scene-change-name');
     expect(tapTargetHeight(change, view.getByText('Change'))).toBeGreaterThanOrEqual(44);
     expect(StyleSheet.flatten(change.props.style)?.minHeight).toBeUndefined();
@@ -1183,13 +1314,16 @@ describe('lesson audit regressions', () => {
   it('works offline by default and keeps the consent details optional', async () => {
     mockAppState.aiConsent = false;
     const view = await render(<SceneScreen />);
+    // The offer sits on the "Before you start" page; the lesson itself stays free of it.
     expect(view.getByTestId('scene-ai-details').props.accessibilityState.expanded).toBe(false);
     expect(view.getByText('Works offline · Add Asha coaching')).toBeTruthy();
     expect(view.queryByTestId('scene-offline-continue')).toBeNull();
-    await fireEvent.press(view.getByTestId('scene-choice-0'));
-    expect(view.getByTestId('scene-continue')).toBeTruthy();
     await fireEvent.press(view.getByTestId('scene-ai-details'));
     expect(view.getByTestId('scene-ai-details').props.accessibilityState.expanded).toBe(true);
+    await fireEvent.press(view.getByTestId('lesson-intro-start'));
+    expect(view.queryByTestId('scene-ai-details')).toBeNull();
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    expect(view.getByTestId('scene-continue')).toBeTruthy();
   });
 
   it('uses padding keyboard avoidance on Android for the name step', async () => {
@@ -1197,7 +1331,7 @@ describe('lesson audit regressions', () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
     mockSceneId = 'plan-essentials-02';
     try {
-      const view = await render(<SceneScreen />);
+      const view = await openLesson();
       const avoider = view.getByTestId('scene-name-step-keyboard');
       expect(StyleSheet.flatten(avoider.props.style).paddingBottom).toBe(0);
     } finally {
@@ -1212,9 +1346,8 @@ describe('lesson audit regressions', () => {
     mockSceneId = 'plan-essentials-02';
     mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Priya Sharma' };
 
-    const view = await render(<SceneScreen />);
-    for (const index of [0, 1, 2, 3, 4]) await fireEvent.press(view.getByTestId(`scene-word-order-tile-${index}`));
-    await fireEvent.press(view.getByTestId('scene-word-order-check'));
+    const view = await openLesson();
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
 
     const answerAudio = view.getByTestId('scene-tool-strip');
     const listen = within(answerAudio).getByRole('button', { name: 'Hear the answer' });
@@ -1234,7 +1367,7 @@ describe('lesson audit regressions', () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
     mockSceneId = 'plan-essentials-02';
     try {
-      const nameView = await render(<SceneScreen />);
+      const nameView = await openLesson();
       const namePortrait = nameView.getByTestId('scene-name-asha-portrait', { includeHiddenElements: true });
       expect(namePortrait.props.accessible).toBeUndefined();
       expect(namePortrait.props['aria-hidden']).toBe(true);
@@ -1252,7 +1385,7 @@ describe('lesson audit regressions', () => {
   it('closes only the mid-lesson Change-name step when tapping X, and updates weakPhrases when the name changes', async () => {
     mockSceneId = 'plan-essentials-02';
     mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Asha' };
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
 
     // Tapping X during mid-lesson Change returns to the turn instead of exiting the lesson.
     await fireEvent.press(view.getByTestId('scene-change-name'));
@@ -1262,9 +1395,8 @@ describe('lesson audit regressions', () => {
     expect(mockRouterBack).not.toHaveBeenCalled();
     expect(mockRouterReplace).not.toHaveBeenCalled();
 
-    // Miss beat 0 ("मेरा नाम Asha है।") by tapping tiles in reverse order, then retry and change name.
-    for (const index of [3, 2, 1, 0]) await fireEvent.press(view.getByTestId(`scene-word-order-tile-${index}`));
-    await fireEvent.press(view.getByTestId('scene-word-order-check'));
+    // Miss beat 0 ("मेरा नाम Asha है।") with a wrong pick, then retry and change name.
+    await fireEvent.press(view.getByTestId('scene-choice-1'));
     expect(mockCheckpointScene).toHaveBeenLastCalledWith(
       'plan-essentials-02',
       0,
@@ -1286,7 +1418,7 @@ describe('lesson audit regressions', () => {
   it('speaks only the Hindi phrase when tapping Listen on a hearFirst turn with AI consent', async () => {
     mockSceneId = 'plan-essentials-01';
     mockAppState.aiConsent = true;
-    const view = await render(<SceneScreen />);
+    const view = await openLesson();
     await waitFor(() => expect(speakTextMock).toHaveBeenCalledWith('नमस्ते।'));
     speakTextMock.mockClear();
 
@@ -1298,7 +1430,7 @@ describe('lesson audit regressions', () => {
   it('resets scroll position on next() across an initial run and after replay()', async () => {
     const scrollToSpy = jest.spyOn(ScrollView.prototype, 'scrollTo').mockImplementation(() => {});
     try {
-      const view = await render(<SceneScreen />);
+      const view = await openLesson();
       await fireEvent.press(view.getByTestId('scene-choice-0'));
 
       scrollToSpy.mockClear();
@@ -1324,29 +1456,19 @@ describe('lesson audit regressions', () => {
     const screen = Dimensions.get('screen');
     await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1 }, window: { ...window, fontScale: 1 } }));
     try {
-      const view = await render(<SceneScreen />);
+      const view = await openLesson();
 
       expect(view.getByTestId('status-bar-scrim')).toBeTruthy();
       expect(within(view.getByTestId('scene-scroll')).queryByTestId('status-bar-scrim')).toBeNull();
-      expect(StyleSheet.flatten(view.getByTestId('scene-asha-row').props.style)).toMatchObject({
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-      });
       expect(StyleSheet.flatten(view.getByTestId('scene-speaker-buttons').props.style)).toMatchObject({
         flexDirection: 'row',
         flexWrap: 'wrap',
-        flexShrink: 1,
       });
+      // The answer dock is a sibling of the scrolling lesson, like the scrim.
+      expect(within(view.getByTestId('scene-scroll')).queryByTestId('scene-answer-dock')).toBeNull();
+      expect(view.getByTestId('scene-answer-dock')).toBeTruthy();
     } finally {
       await act(async () => Dimensions.set({ screen, window }));
     }
-  });
-
-  it('explains why word-unpack chips are disabled when AI coaching consent is off', async () => {
-    mockAppState.aiConsent = false;
-    const view = await render(<SceneScreen />);
-    await fireEvent.press(view.getByTestId('scene-choice-0'));
-
-    expect(view.getByTestId('scene-words-hint').props.children).toContain('Turn on Asha coaching');
   });
 });

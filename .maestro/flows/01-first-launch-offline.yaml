@@ -41,6 +41,12 @@ tags:
     centerElement: true
     timeout: 20000
 - tapOn: "A warm hello, lesson 1 of 10, Next lesson"
+- extendedWaitUntil:
+    visible:
+      id: "lesson-intro-start"
+    timeout: 20000
+- tapOn:
+    id: "lesson-intro-start"
 - assertVisible: "Turn 1 of 3"
 - scrollUntilVisible:
     element:
