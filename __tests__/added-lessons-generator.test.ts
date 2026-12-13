@@ -97,7 +97,7 @@ describe('npm run lesson:check', () => {
   it('asks for Asha recordings that are missing', () => {
     const result = run(['check', '--quick', '--file', fixture]);
     expect(result.ok).toBe(false);
-    expect(result.output).toContain('Asha has no recording for “थोड़ा और दीजिए।” yet. Run “npm run lesson:audio” on the Mac.');
+    expect(result.output).toContain('Asha has no recording for “थोड़ा और दीजिए।” yet. Run “npm run lesson:audio”.');
     expect(result.output).toContain('Plan “At the temple”: Asha has no recording for “मंदिर” yet.');
   });
 

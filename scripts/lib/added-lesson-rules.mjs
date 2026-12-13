@@ -177,14 +177,14 @@ export function findProblems(added, builtInPlans, recordedLines, pictureExists) 
     }
     if (recordedLines) {
       for (const line of [hi, text(lesson?.cueHi)]) {
-        if (line && DEVANAGARI.test(line) && !recordedLines.has(line)) problems.push(`${name}: Asha has no recording for “${line}” yet. Run “npm run lesson:audio” on the Mac.`);
+        if (line && DEVANAGARI.test(line) && !recordedLines.has(line)) problems.push(`${name}: Asha has no recording for “${line}” yet. Run “npm run lesson:audio”.`);
       }
     }
   }
   if (recordedLines) {
     for (const plan of added.plans) {
       for (const word of Array.isArray(plan?.words) ? plan.words : []) {
-        if (text(word) && !recordedLines.has(text(word))) problems.push(`Plan “${text(plan.title)}”: Asha has no recording for “${text(word)}” yet. Run “npm run lesson:audio” on the Mac.`);
+        if (text(word) && !recordedLines.has(text(word))) problems.push(`Plan “${text(plan.title)}”: Asha has no recording for “${text(word)}” yet. Run “npm run lesson:audio”.`);
       }
     }
   }
