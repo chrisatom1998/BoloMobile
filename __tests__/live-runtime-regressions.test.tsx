@@ -3469,3 +3469,40 @@ describe('live screen platform layout, chat mic guidance, and live call bar', ()
     }
   });
 });
+
+describe('lesson chat handoff', () => {
+  const handoff = jest.requireActual('../src/lib/lesson-chat-handoff') as typeof import('../src/lib/lesson-chat-handoff');
+  const api = jest.requireMock('@/services/bolo-api') as { sendMobileChat: jest.Mock };
+
+  it('opens Chat on a fresh conversation and sends the lesson opener once', async () => {
+    const opener = handoff.lessonChatOpener('Say your name', [{ hi: 'नमस्ते।', latin: 'Namaste.', en: 'Hello.' }]);
+    expect(opener).toBe('I just finished the lesson “Say your name”. Can we practice it in a short chat? The phrases were: नमस्ते। (Hello).');
+    api.sendMobileChat.mockResolvedValue({ transcript: opener, reply: 'Let us practice.', language: 'en' });
+    handoff.setPendingLessonChat(opener);
+    const view = await render(<LiveScreen />);
+
+    await waitFor(() => expect(api.sendMobileChat).toHaveBeenCalledTimes(1));
+    // The earlier conversation is not sent along as context.
+    expect(api.sendMobileChat).toHaveBeenCalledWith(expect.objectContaining({ text: opener, messages: [] }), expect.anything());
+    expect(view.getByTestId('live-chat-list')).toBeTruthy();
+    // The opener is used once; coming back to the screen does not send it again.
+    expect(handoff.takePendingLessonChat()).toBeNull();
+    await view.unmount();
+  });
+
+  it('keeps the opener inside the chat limit and sends nothing when none is waiting', async () => {
+    const many = Array.from({ length: 40 }, (_, index) => ({ hi: `वाक्यांश ${index}।`, latin: `Vaakyaansh ${index}.`, en: `Phrase number ${index}.` }));
+    const long = handoff.lessonChatOpener('A long lesson', many);
+    expect(long.length).toBeLessThanOrEqual(500);
+    expect(long.endsWith('.')).toBe(true);
+    expect(handoff.lessonChatOpener('No phrases', [])).toBe('I just finished the lesson “No phrases”. Can we practice it in a short chat?');
+    handoff.setPendingLessonChat('   ');
+    expect(handoff.takePendingLessonChat()).toBeNull();
+
+    api.sendMobileChat.mockClear();
+    const view = await render(<LiveScreen />);
+    await flushMicrotasks();
+    expect(api.sendMobileChat).not.toHaveBeenCalled();
+    await view.unmount();
+  });
+});

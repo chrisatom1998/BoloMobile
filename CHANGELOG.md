@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Lessons are rebuilt around three parts.** Every planned lesson now opens on a "Before you start" page and runs Hear it, Say it out loud (a real microphone turn using on-device speech recognition, with Skip and Type), and Reply to Asha (a chat with a missing word). The answer sheet adds a "Good to know" note and an in-a-row count, and the finish screen sorts phrases into "Got it" and "Practice again" with an optional mistakes-only round.
+
 ### Breaking
 
 - **iOS production builds need a GPT-Live endpoint.** Live voice moved to GPT-Live, and iOS release builds now reject a missing or blank Live URL ([#40](https://github.com/chrisatom1998/BoloMobile/pull/40)).

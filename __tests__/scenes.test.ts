@@ -4,6 +4,15 @@ jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
 import { sceneCategories, scenes } from '../src/data/scenes';
 import { offlineHindiAudio } from '../src/data/offline-hindi-audio';
 import { lessonPlans } from '../src/data/lesson-plans';
+import { lessonNotes } from '../src/data/lesson-notes';
+import { buildLessonGap, splitAtWord } from '../src/lib/lesson-gap';
+import { lessonMinutes, lessonParts } from '../src/lib/lesson-parts';
+import type { Beat } from '../src/data/scenes';
+
+const plannedScenes = scenes.filter((scene) => scene.id.startsWith('plan-'));
+const correctChoice = (beat: Beat) => beat.choices.find((choice) => choice.correct)!;
+// 87 turns in the 30 hand-written scenes, plus 10 plans of one 3-turn lesson and nine 7-turn lessons.
+const BEAT_COUNT = 87 + 10 * (3 + 9 * 7);
 
 describe('Bolo scenario catalog', () => {
   it('contains the complete, categorized lesson catalog', () => {
@@ -32,9 +41,9 @@ describe('Bolo scenario catalog', () => {
   it('keeps every turn playable and unambiguous', () => {
     const beats = scenes.flatMap((scene) => scene.beats);
 
-    expect(beats).toHaveLength(1080);
-    // The opening lesson is a three-turn exchange; every other planned lesson keeps ten turns.
-    expect(scenes.filter((scene) => scene.id.startsWith('plan-')).every((scene) => scene.beats.length === (scene.id === 'plan-essentials-01' ? 3 : 10))).toBe(true);
+    expect(beats).toHaveLength(BEAT_COUNT);
+    // Each plan opens with a three-turn lesson; every later lesson has seven turns.
+    expect(plannedScenes.every((scene, index) => scene.beats.length === (index % 10 === 0 ? 3 : 7))).toBe(true);
     for (const beat of beats) {
       expect(beat.npc.trim()).not.toBe('');
       expect(beat.translation.trim()).not.toBe('');
@@ -44,50 +53,56 @@ describe('Bolo scenario catalog', () => {
     }
   });
 
-  it('keeps every planned lesson on its titled phrase and only practices phrases already taught', () => {
-    const plannedScenes = scenes.filter((scene) => scene.id.startsWith('plan-'));
-    const activities = [
-      { marker: 'Listen first', mode: 'choice' },
-      { marker: 'Before revealing', mode: 'recallReveal' },
-      { marker: 'Match the meaning', mode: 'choice' },
-      { marker: 'then say it out loud once', mode: 'choice' },
-      { marker: 'Piece it together', mode: 'wordOrder' },
-      { marker: 'From memory', mode: 'choice' },
-      { marker: 'Picture the moment', mode: 'choice' },
-      { marker: 'complete Hindi line', mode: 'choice' },
-      { marker: 'Rule out', mode: 'choice' },
-      { marker: 'Lock it in', mode: 'choice' },
-    ];
-
+  it('gives all 100 planned lessons the hear it, say it, reply to Asha shape', () => {
+    expect(plannedScenes).toHaveLength(100);
     for (const [sceneIndex, scene] of plannedScenes.entries()) {
-      const lessonIndex = sceneIndex % 10;
-      const prompts = scene.beats.map((beat) => beat.prompt);
-      expect(new Set(prompts).size).toBe(scene.beats.length);
-      for (const [turnIndex, beat] of scene.beats.entries()) {
-        if (scene.id === 'plan-essentials-01') continue;
-        const activity = activities[(4 * lessonIndex + turnIndex) % activities.length]!;
-        expect(beat.prompt).toContain(activity.marker);
-        expect(beat.mode ?? 'choice').toBe(activity.mode);
-        // Prompts never promise a microphone check or spell out the romanized answer.
-        expect(beat.prompt).not.toMatch(/Whisper it|Set the tone/u);
-      }
+      const first = sceneIndex % 10 === 0;
+      expect(scene.setting?.trim()).toBeTruthy();
+      expect(scene.beats.map((beat) => beat.part)).toEqual(first ? ['hear', 'say', 'chat'] : ['hear', 'hear', 'hear', 'say', 'say', 'chat', 'chat']);
+      expect(scene.beats.map((beat) => beat.mode ?? 'choice')).toEqual(first
+        ? ['choice', 'sayAloud', 'chatGap']
+        : ['choice', 'meaning', 'choice', 'sayAloud', 'sayAloud', 'chatGap', 'chatGap']);
+      // No lesson falls back to the older turn types.
+      expect(scene.beats.some((beat) => beat.mode === 'wordOrder' || beat.mode === 'recallReveal')).toBe(false);
+      expect(new Set(scene.beats.map((beat) => beat.prompt)).size).toBe(scene.beats.length);
+      expect(lessonParts(scene.beats).map((part) => part.part)).toEqual(['hear', 'say', 'chat']);
+      expect(lessonMinutes(scene.beats)).toBeGreaterThanOrEqual(3);
 
-      const correctChoices = scene.beats.map((beat) => beat.choices.find((choice) => choice.correct)!);
-      expect(correctChoices[0]!.en).toBe(scene.subtitle);
-      for (const [turnIndex, beat] of scene.beats.entries()) {
-        if (turnIndex === 0 || turnIndex === scene.beats.length - 1 || beat.mode === 'recallReveal' || beat.mode === 'wordOrder') {
-          expect(correctChoices[turnIndex]!.en).toBe(scene.subtitle);
+      // The lesson opens by ear, on its titled phrase, and ends by using that phrase in a reply.
+      expect(scene.beats[0]!.hearFirst).toBe(true);
+      expect(correctChoice(scene.beats[0]!).en).toBe(scene.subtitle);
+      expect(correctChoice(scene.beats.at(-1)!).en).toBe(scene.subtitle);
+
+      for (const beat of scene.beats) {
+        const target = correctChoice(beat);
+        expect(`${beat.prompt} ${beat.tip}`).not.toMatch(/microphone check|record yourself/iu);
+        // Every turn carries a "Good to know" note for its phrase.
+        expect(beat.note).toBe(lessonNotes[target.hi]);
+        expect(beat.note?.trim()).toBeTruthy();
+        if (beat.part === 'chat') {
+          // A chat turn sets a moment in English, and one word of the reply can always be lifted out.
+          const gap = buildLessonGap(beat.choices);
+          expect(gap).not.toBeNull();
+          expect(gap!.options).toHaveLength(3);
+          expect(new Set(gap!.options.map((option) => option.hi)).size).toBe(3);
+          expect(splitAtWord(target.hi, gap!.word.hi)).not.toBeNull();
+          expect(splitAtWord(target.latin, gap!.word.latin)).not.toBeNull();
+        } else {
+          // In a hear or say turn Asha speaks the phrase itself.
+          expect(beat.npc).toBe(target.hi);
         }
       }
     }
+  });
 
+  it('only practices phrases the plan has already taught', () => {
     for (let planIndex = 0; planIndex < lessonPlans.length; planIndex += 1) {
       const planScenes = plannedScenes.slice(planIndex * 10, planIndex * 10 + 10);
-      const titledPhrases = planScenes.map((scene) => scene.beats[0]!.choices.find((choice) => choice.correct)!.hi);
+      const titledPhrases = planScenes.map((scene) => correctChoice(scene.beats[0]!).hi);
       for (const [lessonIndex, scene] of planScenes.entries()) {
         const practiced = new Set<string>();
         for (const beat of scene.beats) {
-          const target = beat.choices.find((choice) => choice.correct)!;
+          const target = correctChoice(beat);
           const targetIndex = titledPhrases.indexOf(target.hi);
           // Nothing is tested before the lesson that teaches it.
           expect(targetIndex).toBeGreaterThanOrEqual(0);
@@ -99,28 +114,12 @@ describe('Bolo scenario catalog', () => {
         }
         if (lessonIndex > 0) expect(practiced.size).toBeGreaterThanOrEqual(2);
       }
-      // Repeated turns on one phrase rotate their wrong answers instead of showing the same three cards.
-      const firstLessonChoiceSets = new Set(planScenes[0]!.beats.map((beat) => beat.choices.map((choice) => choice.hi).sort().join('|')));
-      expect(firstLessonChoiceSets.size).toBeGreaterThan(1);
     }
   });
 
-  it('opens with a short hear it, say it back, use it exchange that needs no microphone', () => {
-    const opening = scenes.find((scene) => scene.id === 'plan-essentials-01')!;
-    expect(opening.beats.map((beat) => beat.mode)).toEqual(['choice', 'sayAloud', 'recallReveal']);
-    expect(opening.beats.map((beat) => beat.prompt.split(':')[0])).toEqual(['Hear it', 'Say it back', 'Use it']);
-    // Only one turn asks the learner to pick from a list, and it is answered by ear.
-    expect(opening.beats.filter((beat) => beat.mode === 'choice')).toHaveLength(1);
-    expect(opening.beats.map((beat) => beat.hearFirst === true)).toEqual([true, true, false]);
-    for (const beat of opening.beats) {
-      expect(beat.choices.find((choice) => choice.correct)!.hi).toBe('नमस्ते।');
-      expect(`${beat.prompt} ${beat.tip}`).not.toMatch(/microphone check|record yourself/iu);
-    }
-    // The last turn moves the greeting to a different moment from the first two.
-    expect(opening.beats[2]!.translation).not.toBe(opening.beats[0]!.translation);
-    // No other lesson autoplays Asha's line or uses the say-it-back turn yet.
-    const others = scenes.filter((scene) => scene.id !== opening.id).flatMap((scene) => scene.beats);
-    expect(others.some((beat) => beat.hearFirst || beat.mode === 'sayAloud')).toBe(false);
+  it('has a note for every planned phrase and nothing else', () => {
+    const phrases = new Set(plannedScenes.map((scene) => correctChoice(scene.beats[0]!).hi));
+    expect(Object.keys(lessonNotes).sort()).toEqual([...phrases].sort());
   });
 
   it('bundles offline audio for every playable Hindi line', () => {
@@ -128,6 +127,7 @@ describe('Bolo scenario catalog', () => {
       ...scene.words,
       ...scene.beats.flatMap((beat) => [
         beat.npc,
+        ...(beat.opener ? [beat.opener.hi] : []),
         ...beat.choices.flatMap((choice) => [choice.hi, choice.reply]),
       ]),
     ]);

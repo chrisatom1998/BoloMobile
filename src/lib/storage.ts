@@ -305,6 +305,7 @@ function sanitizeSceneProgressEntry(value: unknown): SceneProgress | null {
         total: integer(progress.attempt.total, 100),
         seconds: integer(progress.attempt.seconds, 86_400),
         answeredBeatIndex: Number.isInteger(progress.attempt.answeredBeatIndex) ? integer(progress.attempt.answeredBeatIndex, 100) : null,
+        ...(Number.isInteger(progress.attempt.turns) ? { turns: integer(progress.attempt.turns, 100) } : {}),
         weakPhrases: Array.isArray(progress.attempt.weakPhrases) ? progress.attempt.weakPhrases.filter((phrase): phrase is string => typeof phrase === 'string' && phrase.length > 0).slice(0, 50) : [],
       },
     } : {}),

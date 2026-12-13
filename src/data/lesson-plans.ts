@@ -1,5 +1,6 @@
 import { creatorLessons } from './creator-lessons';
-import type { Beat, BeatMode, Choice, Scene, SceneCategory } from './scenes';
+import type { Beat, BeatMode, Choice, LessonPart, Scene, SceneCategory } from './scenes';
+import { lessonNotes } from './lesson-notes';
 import { buildLessonFeedback, englishMeaningsOverlap } from './lesson-feedback';
 import { trimTerminalPunctuation } from '../lib/text';
 
@@ -31,76 +32,20 @@ export type LessonPlan = Omit<LessonPlanSeed, 'lessons'> & {
   lessonIds: string[];
 };
 
-type GuidedPracticeContext = {
-  plan: LessonPlanSeed;
+/** One turn of a guided lesson before it is expanded into a playable beat. */
+type GuidedTurn = {
+  part: LessonPart;
+  mode: BeatMode;
   target: LessonSeed;
-};
-
-type GuidedPracticeTurn = {
+  targetIndex: number;
+  distractors: readonly [LessonSeed, LessonSeed];
   prompt: string;
   tip: string;
+  setting?: string;
+  hearFirst?: boolean;
+  /** Chat turns: Asha greets the learner before the first reply of the lesson. */
+  greeted?: boolean;
 };
-
-type GuidedPracticeBeat = GuidedPracticeTurn & {
-  target: LessonSeed;
-  distractors: readonly [LessonSeed, LessonSeed];
-  mode: BeatMode;
-};
-
-/**
- * Ten distinct learning actions. Asha speaks the target's situational cue aloud in the beat's npc
- * line, so each prompt is purely the practice instruction for that moment.
- *
- * Two activities have a different interaction in the runtime. Keeping their mode beside their
- * copy makes the instruction and the control the learner receives stay in sync.
- */
-type PracticeActivity = {
-  mode: BeatMode;
-  build: (context: GuidedPracticeContext) => GuidedPracticeTurn;
-};
-
-const practiceActivities: readonly PracticeActivity[] = [
-  { mode: 'choice', build: ({ target }) => ({
-    prompt: `Listen first, then pick the Hindi for “${trimTerminalPunctuation(target.en)}”.`,
-    tip: `Tap Listen to hear Asha again, then choose the line that sounds like “${trimTerminalPunctuation(target.en)}”.`,
-  }) },
-  { mode: 'recallReveal', build: ({ target }) => ({
-    prompt: `Before revealing, recall the Hindi for “${trimTerminalPunctuation(target.en)}”.`,
-    tip: `If it will not come, start with the first word of “${target.latin}” and let the rest follow.`,
-  }) },
-  { mode: 'choice', build: ({ target, plan }) => ({
-    prompt: `Match the meaning: which line means “${trimTerminalPunctuation(target.en)}”?`,
-    tip: `The other two are real ${plan.category.toLowerCase()} phrases for different moments—compare the Hindi lines before you choose.`,
-  }) },
-  { mode: 'choice', build: ({ target }) => ({
-    prompt: `Tap the Hindi for “${trimTerminalPunctuation(target.en)}”, then say it out loud once.`,
-    tip: `Saying it aloud after you tap helps it stick; there is no microphone check on this turn.`,
-  }) },
-  { mode: 'wordOrder', build: ({ target }) => ({
-    prompt: `Piece it together: build the Hindi for “${trimTerminalPunctuation(target.en)}”.`,
-    tip: `Track “${target.latin}” from front to back; Hindi usually saves its verb for the very end.`,
-  }) },
-  { mode: 'choice', build: ({ target }) => ({
-    prompt: `From memory: which Hindi line means “${trimTerminalPunctuation(target.en)}”?`,
-    tip: `Think of the first word before you look at the choices.`,
-  }) },
-  { mode: 'choice', build: ({ target }) => ({
-    prompt: `Picture the moment, then choose how to say “${trimTerminalPunctuation(target.en)}”.`,
-    tip: `Read Asha’s setup again; a phrase with a moment attached is much harder to lose.`,
-  }) },
-  { mode: 'choice', build: ({ target }) => ({
-    prompt: `Choose the complete Hindi line for “${trimTerminalPunctuation(target.en)}”.`,
-    tip: `A single keyword only points at the idea; the right answer says all of it.`,
-  }) },
-  { mode: 'choice', build: ({ target }) => ({
-    prompt: `Rule out the other two, then keep “${trimTerminalPunctuation(target.en)}”.`,
-    tip: `Both wrong answers are useful phrases from this plan—they are simply answering a different question.`,
-  }) },
-  { mode: 'choice', build: ({ target }) => ({
-    prompt: `Lock it in: tap the Hindi for “${trimTerminalPunctuation(target.en)}”.`,
-    tip: `Aim for it to arrive on its own next time, before you have to reach for it.`,
-  }) },
-];
 
 /** Distractor offsets tried in turn order, so repeated turns on one phrase do not show the same three cards. */
 const distractorOffsets: readonly (readonly [number, number])[] = [[3, 7], [1, 5], [2, 6], [4, 8], [1, 6], [2, 7], [3, 8], [4, 9], [1, 9]];
@@ -109,35 +54,88 @@ function distinctMeanings(phrases: readonly LessonSeed[]) {
   return phrases.every((first, index) => phrases.slice(index + 1).every((second) => !englishMeaningsOverlap(first.en, second.en)));
 }
 
-/**
- * Every lesson keeps its titled phrase as the anchor: learners meet it first and last, and use it
- * for both alternate practice modes. The remaining choice turns only practice phrases this plan has
- * already taught (this lesson's and earlier lessons'), so nothing is tested before it is introduced.
- * Wrong answers may come from anywhere in the plan; they are shown with their meaning after answering.
- */
-function guidedPracticeTurns(plan: LessonPlanSeed, lessonIndex: number): GuidedPracticeBeat[] {
+/** Two wrong answers for a turn. They may come from anywhere in the plan; their meaning is shown after answering. */
+function distractorsFor(plan: LessonPlanSeed, targetIndex: number, turnIndex: number): readonly [LessonSeed, LessonSeed] {
   const phraseCount = plan.lessons.length;
-  const taughtCount = lessonIndex + 1;
-  return plan.lessons.map((_, turnIndex) => {
-    const activity = practiceActivities[(4 * lessonIndex + turnIndex) % practiceActivities.length]!;
-    const targetsTitledPhrase = turnIndex === 0
-      || turnIndex === phraseCount - 1
-      || activity.mode === 'recallReveal'
-      || activity.mode === 'wordOrder';
-    const targetIndex = targetsTitledPhrase ? lessonIndex : (lessonIndex + turnIndex) % taughtCount;
-    const target = plan.lessons[targetIndex]!;
-    const offsets = [...distractorOffsets.slice(turnIndex % distractorOffsets.length), ...distractorOffsets.slice(0, turnIndex % distractorOffsets.length)];
-    const [first, second] = offsets
-      .map(([a, b]) => [plan.lessons[(targetIndex + a) % phraseCount]!, plan.lessons[(targetIndex + b) % phraseCount]!] as const)
-      .find((pair) => distinctMeanings([target, ...pair]))
-      ?? [plan.lessons[(targetIndex + 3) % phraseCount]!, plan.lessons[(targetIndex + 7) % phraseCount]!] as const;
-    return {
-      target,
-      distractors: [first, second] as const,
-      mode: activity.mode,
-      ...activity.build({ plan, target }),
-    };
+  const target = plan.lessons[targetIndex]!;
+  const offsets = [...distractorOffsets.slice(turnIndex % distractorOffsets.length), ...distractorOffsets.slice(0, turnIndex % distractorOffsets.length)];
+  return offsets
+    .map(([a, b]) => [plan.lessons[(targetIndex + a) % phraseCount]!, plan.lessons[(targetIndex + b) % phraseCount]!] as const)
+    .find((pair) => distinctMeanings([target, ...pair]))
+    ?? [plan.lessons[(targetIndex + 3) % phraseCount]!, plan.lessons[(targetIndex + 7) % phraseCount]!] as const;
+}
+
+/** Asha's greeting opens the chat part of every lesson. Its audio is the first phrase of the first plan. */
+const chatGreeting = { hi: 'नमस्ते।', latin: 'Namaste.', en: 'Hello.' } as const;
+
+/**
+ * Every guided lesson runs the same three parts: hear it, say it out loud, reply to Asha.
+ *
+ * The titled phrase opens each part's new material, and from the second lesson on each part also
+ * brings back one phrase this plan has already taught, so nothing is practiced before it is introduced.
+ * The first lesson of a plan has nothing to bring back, so it is three turns: one per part.
+ */
+function guidedTurns(plan: LessonPlanSeed, lessonIndex: number): GuidedTurn[] {
+  const firstEver = plan.id === 'essentials' && lessonIndex === 0;
+  const seeds: (Omit<GuidedTurn, 'target' | 'distractors'>)[] = [];
+  const phrase = (index: number) => plan.lessons[index]!;
+  const said = (index: number) => trimTerminalPunctuation(phrase(index).latin);
+  const meaning = (index: number) => trimTerminalPunctuation(phrase(index).en);
+  // Most recent, the one before it, and an older one, so each part reviews a different distance back.
+  const recent = lessonIndex - 1;
+  const earlier = lessonIndex >= 2 ? lessonIndex - 2 : recent;
+  const older = Math.floor((lessonIndex - 1) / 2);
+
+  seeds.push({
+    part: 'hear', mode: 'choice', hearFirst: true, targetIndex: lessonIndex,
+    prompt: firstEver ? 'Hear it: tap the greeting Asha just said.' : 'Hear it: tap what Asha just said.',
+    setting: firstEver ? 'Asha greets you with a smile.' : 'Asha says today’s new phrase.',
+    tip: `Tap Listen to hear Asha again. She says “${said(lessonIndex)}.”`,
   });
+  if (lessonIndex > 0) {
+    seeds.push({
+      part: 'hear', mode: 'meaning', hearFirst: true, targetIndex: lessonIndex,
+      prompt: 'What does Asha mean?',
+      setting: 'The same phrase. This time, pick its meaning.',
+      tip: `Picture the moment: ${phrase(lessonIndex).cue}`,
+    });
+    seeds.push({
+      part: 'hear', mode: 'choice', hearFirst: true, targetIndex: recent,
+      prompt: 'You know this one: tap what Asha said.',
+      setting: 'A phrase from an earlier lesson.',
+      tip: `It means “${meaning(recent)}.”`,
+    });
+  }
+  seeds.push({
+    part: 'say', mode: 'sayAloud', hearFirst: true, targetIndex: lessonIndex,
+    prompt: firstEver ? 'Say it back: greet Asha out loud.' : 'Say it back to Asha.',
+    setting: firstEver ? 'Asha is waiting for your hello.' : undefined,
+    tip: `Take it one beat at a time: ${said(lessonIndex)}. Tap 0.75× to hear it slowly.`,
+  });
+  if (lessonIndex > 0) {
+    seeds.push({
+      part: 'say', mode: 'sayAloud', hearFirst: true, targetIndex: earlier,
+      prompt: 'One from before: say it out loud.',
+      tip: `Take it one beat at a time: ${said(earlier)}. Tap 0.75× to hear it slowly.`,
+    });
+    seeds.push({
+      part: 'chat', mode: 'chatGap', targetIndex: older, greeted: true,
+      prompt: 'Warm up: finish your reply.',
+      tip: `You want to say “${meaning(older)}.” It sounds like “${said(older)}.”`,
+    });
+  }
+  seeds.push({
+    part: 'chat', mode: 'chatGap', targetIndex: lessonIndex, greeted: lessonIndex === 0,
+    prompt: firstEver ? 'Use it: greet your neighbor.' : 'Use it: finish your reply.',
+    tip: `You want to say “${meaning(lessonIndex)}.” It sounds like “${said(lessonIndex)}.”`,
+  });
+
+  return seeds.map(({ targetIndex, ...turn }, turnIndex) => ({
+    ...turn,
+    targetIndex,
+    target: phrase(targetIndex),
+    distractors: distractorsFor(plan, targetIndex, turnIndex),
+  }));
 }
 
 function phraseOf({ hi, latin, en }: LessonSeed): Pick<Choice, 'hi' | 'latin' | 'en'> {
@@ -316,47 +314,6 @@ function practiceChoices(target: LessonSeed, distractors: readonly [LessonSeed, 
   ];
 }
 
-/**
- * The very first lesson teaches one word, so ten turns on it were nine too many. It is a short
- * exchange with Asha instead: hear the greeting, say it back, then use it in a new moment.
- * None of the three turns needs the microphone, and every line reuses audio already bundled.
- */
-function openingExchangeBeats(plan: LessonPlanSeed, lessonIndex: number): Beat[] | undefined {
-  if (plan.id !== 'essentials' || lessonIndex !== 0) return undefined;
-  const target = plan.lessons[0]!;
-  const said = trimTerminalPunctuation(target.latin);
-  const phrase = (index: number) => plan.lessons[index]!;
-  return [
-    {
-      npc: target.hi,
-      translation: 'Asha greets you with a smile.',
-      hearFirst: true,
-      mode: 'choice',
-      prompt: 'Hear it: tap the greeting Asha just said.',
-      tip: `Tap Listen to hear Asha again. She says “${said}.”`,
-      choices: practiceChoices(target, [phrase(8), phrase(9)]),
-    },
-    {
-      npc: target.hi,
-      translation: 'Asha is waiting for your hello.',
-      hearFirst: true,
-      mode: 'sayAloud',
-      prompt: 'Say it back: greet Asha out loud.',
-      tip: `Three beats: na-mas-te. Nothing is recorded on this turn, so say “${said}” as many times as you like.`,
-      choices: practiceChoices(target, [phrase(2), phrase(3)]),
-    },
-    {
-      npc: target.cueHi,
-      translation: target.cue,
-      mode: 'recallReveal',
-      recallAloud: true,
-      prompt: 'Use it: greet your neighbor out loud, then check yourself.',
-      tip: 'It is the same word you just said to Asha.',
-      choices: practiceChoices(target, [phrase(4), phrase(6)]),
-    },
-  ];
-}
-
 export const plannedLessons: Scene[] = planSeeds.flatMap((plan) => plan.lessons.map((lesson, lessonIndex) => ({
   id: lessonId(plan.id, lessonIndex),
   category: plan.category,
@@ -365,14 +322,22 @@ export const plannedLessons: Scene[] = planSeeds.flatMap((plan) => plan.lessons.
   title: lesson.title,
   subtitle: lesson.en,
   level: plan.level,
-  beats: openingExchangeBeats(plan, lessonIndex) ?? guidedPracticeTurns(plan, lessonIndex).map((practice) => ({
-    // Asha sets the scene aloud in Hindi; the English cue doubles as the translation.
-    npc: practice.target.cueHi,
-    translation: practice.target.cue,
-    prompt: practice.prompt,
-    tip: practice.tip,
-    mode: practice.mode,
-    choices: practiceChoices(practice.target, practice.distractors),
+  setting: lesson.cue,
+  beats: guidedTurns(plan, lessonIndex).map((turn): Beat => ({
+    // In a chat turn Asha sets the scene aloud in Hindi and the English cue doubles as its translation.
+    // In hear and say turns her line is the phrase itself.
+    npc: turn.part === 'chat' ? turn.target.cueHi : turn.target.hi,
+    translation: turn.part === 'chat' ? turn.target.cue : turn.target.en,
+    prompt: turn.prompt,
+    tip: turn.tip,
+    mode: turn.mode,
+    part: turn.part,
+    ...(turn.part === 'chat' ? { situationId: lessonId(plan.id, turn.targetIndex) } : {}),
+    ...(turn.hearFirst ? { hearFirst: true } : {}),
+    ...(turn.setting ? { setting: turn.setting } : {}),
+    ...(turn.greeted ? { opener: chatGreeting } : {}),
+    note: lessonNotes[turn.target.hi],
+    choices: practiceChoices(turn.target, turn.distractors),
   })),
 })));
 

@@ -435,7 +435,7 @@ describe('previously uncovered audit screens', () => {
 
     expect(view.getByText('Current lesson')).toBeTruthy();
     expect(view.getByText('Say your name')).toBeTruthy();
-    expect(view.getByText('Plan 01 · Lesson 2 of 10 · Turn 4 of 10')).toBeTruthy();
+    expect(view.getByText('Plan 01 · Lesson 2 of 10 · Turn 4 of 7')).toBeTruthy();
     expect(view.getByTestId('progress-stat-streak').props.accessibilityLabel).toBe('3 day practice streak');
     await fireEvent.press(view.getByLabelText('Continue lesson: Say your name'));
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-02' } });
