@@ -70,7 +70,9 @@ function SceneScreen() {
   const sharedStyles = useSharedStyles();
   const largeTextLayout = useLargeTextLayout();
   const insets = useSafeAreaInsets();
-  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  // iOS can keep stale text measurements when Dynamic Type changes mid-turn. Key only the
+  // presentation views by font scale so the learner keeps their answer, word tiles and scroll state.
+  const { height: windowHeight, width: windowWidth, fontScale } = useWindowDimensions();
   const sceneId = Array.isArray(id) ? id[0] : id;
   const { aiConsent, checkpointScene, clientId, learnerProfile, updateLearnerProfile, markSceneComplete, motionPreference = DEFAULT_MOTION_PREFERENCE, phrases, reminder: storedReminder, sceneProgress, setReminder, togglePhrase } = useAppState();
   const reminder = storedReminder ?? defaultReminderSettings();
@@ -764,6 +766,7 @@ function SceneScreen() {
 
   const feedbackSheet = resolution !== null ? (
     <View
+      key={`feedback-${fontScale}`}
       style={[choiceAnswerHidden ? styles.feedbackBar : styles.feedbackSheet, { paddingBottom: Math.max(spacing.md, insets.bottom) }]}
       testID="scene-feedback-sheet"
     >
@@ -943,7 +946,7 @@ function SceneScreen() {
     >
       {/* The lesson draws its own minimal progress bar instead of a navigation bar. */}
       <Stack.Screen options={{ headerShown: false, title: activeScene.title }} />
-      <View style={[styles.progressHeader, largeTextLayout && styles.progressHeaderLarge]} testID="scene-progress-header">
+      <View key={`progress-${fontScale}`} style={[styles.progressHeader, largeTextLayout && styles.progressHeaderLarge]} testID="scene-progress-header">
         <Pressable
           accessibilityHint="Leaves this lesson. Your progress is saved at the current turn."
           accessibilityLabel="Close lesson"
@@ -982,7 +985,7 @@ function SceneScreen() {
           {/* Lessons never needed a choice here: they always run offline. One quiet line, details on request. */}
           {/* hitSlop lifts the 18pt line to a 44pt target without changing how the note looks. */}
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: showAiDetails }} hitSlop={14} onPress={() => setShowAiDetails((shown) => !shown)} testID="scene-ai-details">
-            <Text style={styles.offlineNoteText}>Works offline · <Text style={styles.offlineNoteLink}>{showAiDetails ? 'Hide Asha coaching details' : 'Add Asha coaching'}</Text></Text>
+            <Text key={fontScale} style={styles.offlineNoteText}>Works offline · <Text style={styles.offlineNoteLink}>{showAiDetails ? 'Hide Asha coaching details' : 'Add Asha coaching'}</Text></Text>
           </Pressable>
           {showAiDetails ? <AiConsentGate /> : null}
         </View>
@@ -990,7 +993,7 @@ function SceneScreen() {
       {audioError ? <Text accessibilityRole="alert" style={styles.audioError}>{audioError}</Text> : null}
 
       {!compactRecap ? (
-        <View style={styles.hero} testID="scene-asha-card">
+        <View key={`hero-${fontScale}`} style={styles.hero} testID="scene-asha-card">
           <LessonArt art={art} compact={largeTextLayout || windowHeight < 680} />
           {art.portrait ? (
             <PortraitAudioPill disabled={ashaAudioDisabled} emphasized={listenEmphasized} hint={ashaListenHint} onListen={playAsha} onSlow={playAshaSlowly} />
@@ -1061,7 +1064,7 @@ function SceneScreen() {
           </View>
         </View>
       ) : (
-        <View style={styles.ashaRecap} testID="scene-asha-recap">
+        <View key={`recap-${fontScale}`} style={styles.ashaRecap} testID="scene-asha-recap">
           <Image
             {...(Platform.OS === 'web'
               ? { 'aria-hidden': true }
@@ -1118,7 +1121,7 @@ function SceneScreen() {
         ) : null}
 
         {showPrompt ? (
-          <View style={[styles.answerHeader, largeTextLayout && styles.answerHeaderLarge]}>
+          <View key={`prompt-${fontScale}`} style={[styles.answerHeader, largeTextLayout && styles.answerHeaderLarge]}>
             <Text accessibilityRole="header" style={[styles.answerTitle, windowWidth < 376 && styles.answerTitleSmall]}>{effectivePrompt}</Text>
             <Pressable
               accessibilityLabel={showHint ? 'Hide Asha’s hint' : 'Show Asha’s hint'}
@@ -1135,7 +1138,7 @@ function SceneScreen() {
         {showPrompt && showHint ? <Text style={styles.hintBody}>{effectiveTip}</Text> : null}
 
         {effectiveMode === 'choice' ? (
-          <View key={choicePresentation.key} style={styles.choices} testID="scene-choices">
+          <View key={`${choicePresentation.key}-${fontScale}`} style={styles.choices} testID="scene-choices">
             {choicePresentation.choices.map(({ item: choice, sourceIndex }) => {
               const selected = picked === sourceIndex;
               const revealed = picked !== null && choice.correct && answerVisible;

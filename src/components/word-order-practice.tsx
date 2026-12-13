@@ -1,6 +1,6 @@
 import { Check, RotateCcw, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Text, useWindowDimensions, View } from 'react-native';
 
 import { deterministicallyShuffle, wordOrderTokens } from '@/components/practice-mode';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
@@ -44,6 +44,7 @@ type Props = {
 export function WordOrderPractice({ disabled = false, scriptPreference = 'devanagari', showInstructions = true, targetHi, targetLatin, onResolve }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
+  const { fontScale } = useWindowDimensions();
   const solution = useMemo(() => wordOrderTokens(targetHi), [targetHi]);
   const shuffledTiles = useMemo(() => (
     // Preserve duplicate tokens with their original index so identical words remain individually selectable.
@@ -89,7 +90,7 @@ export function WordOrderPractice({ disabled = false, scriptPreference = 'devana
   }
 
   return (
-    <View testID="scene-word-order" style={styles.container}>
+    <View key={fontScale} testID="scene-word-order" style={styles.container}>
       {showInstructions ? (
         <Text style={styles.instructions}>
           Tap the words in the order they belong in the Hindi sentence.

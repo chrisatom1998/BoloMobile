@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react-native';
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { Text, useWindowDimensions, View } from 'react-native';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import type { ScriptPreference } from '@/state/app-state-types';
@@ -29,6 +29,7 @@ type Props = {
 export function SayAloudPractice({ disabled = false, scriptPreference = 'both', targetHi, targetLatin, targetEn, onResolve }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
+  const { fontScale } = useWindowDimensions();
   const [said, setSaid] = useState(false);
   const locked = disabled || said;
 
@@ -40,7 +41,7 @@ export function SayAloudPractice({ disabled = false, scriptPreference = 'both', 
   }
 
   return (
-    <View style={styles.container} testID="scene-say-aloud">
+    <View key={fontScale} style={styles.container} testID="scene-say-aloud">
       <View style={styles.phraseCard} testID="scene-say-aloud-phrase">
         {scriptPreference !== 'latin' ? <Text accessibilityLanguage="hi-IN" style={styles.hindi}>{targetHi}</Text> : null}
         {scriptPreference !== 'devanagari' ? <Text style={scriptPreference === 'latin' ? styles.latinOnly : styles.latin}>{targetLatin}</Text> : null}

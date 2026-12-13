@@ -1,6 +1,6 @@
 import { Check, Eye, RotateCcw, Volume2 } from 'lucide-react-native';
 import { useState } from 'react';
-import { AccessibilityInfo, Platform, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, Text, useWindowDimensions, View } from 'react-native';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { LESSON_SLOW_RATE, lessonHindiLabel } from '@/lib/lesson-display';
@@ -42,6 +42,7 @@ type Props = {
 export function RecallRevealPractice({ aloud = false, audioDisabled = false, disabled = false, onPlay, scriptPreference = 'both', targetHi, targetLatin, targetEn, onResolve }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
+  const { fontScale } = useWindowDimensions();
   const [revealed, setRevealed] = useState(false);
   const [status, setStatus] = useState<'building' | PracticeResult>('building');
 
@@ -65,7 +66,7 @@ export function RecallRevealPractice({ aloud = false, audioDisabled = false, dis
   }
 
   return (
-    <View testID="scene-recall-reveal" style={styles.container}>
+    <View key={fontScale} testID="scene-recall-reveal" style={styles.container}>
       <View style={styles.card} testID="scene-recall-reveal-prompt">
         <Text style={styles.promptText}>{targetEn}</Text>
         {revealed ? (

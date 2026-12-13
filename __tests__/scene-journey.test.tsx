@@ -859,6 +859,24 @@ describe('SceneScreen primary journey', () => {
     }
   });
 
+  it('keeps a revealed answer open when Dynamic Type changes mid-lesson', async () => {
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    mockSceneId = 'plan-essentials-01';
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(2) };
+    const view = await render(<SceneScreen />);
+    try {
+      await fireEvent.press(view.getByLabelText('Reveal the Hindi answer'));
+      await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 2 }, window: { ...window, fontScale: 2 } }));
+      expect(view.getByTestId('scene-recall-reveal-answer')).toBeTruthy();
+      expect(view.getByLabelText('Turn 3 of 3')).toBeTruthy();
+      await fireEvent.press(view.getByLabelText('Got it'));
+      expect(view.getByRole('button', { name: 'Finish' })).toBeTruthy();
+    } finally {
+      await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
   it('continues from a completed guided lesson to its next sibling', async () => {
     mockSceneId = 'plan-essentials-01';
     mockAppState.sceneProgress = { [mockSceneId]: resumeAt(2) };
