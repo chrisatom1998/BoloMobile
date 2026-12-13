@@ -142,6 +142,7 @@ function SceneScreen() {
   const progressBeatRef = useRef(initialBeatIndex);
   const completedRef = useRef(false);
   const fixRoundStartRef = useRef(0);
+  const introOpenRef = useRef(introOpen);
   const [picked, setPicked] = useState<number | null>(null);
   const [resolution, setResolution] = useState<null | 'correct' | 'incorrect'>(null);
   const [choiceNonce, setChoiceNonce] = useState(0);
@@ -189,7 +190,8 @@ function SceneScreen() {
   useEffect(() => {
     if (!sceneId || !sourceScene) return;
     const save = () => {
-      if (completedRef.current) return;
+      // Nothing is saved while the "Before you start" page is up: looking at a lesson is not starting it.
+      if (completedRef.current || introOpenRef.current) return;
       checkpointScene?.(sceneId, progressBeatRef.current, { ...attemptRef.current, seconds: elapsedBeforeResumeRef.current + elapsedSeconds() });
     };
     const interval = setInterval(save, 5000);
@@ -491,8 +493,10 @@ function SceneScreen() {
     hapticSelect();
     void stopSpeaking();
     clearAudioError();
-    // Time on the page before the lesson is not practice time.
+    // Time on the page before the lesson is not practice time, including an earlier look that was closed again.
     resetTimer();
+    elapsedBeforeResumeRef.current = 0;
+    introOpenRef.current = false;
     setIntroOpen(false);
   }
 
@@ -521,12 +525,7 @@ function SceneScreen() {
       const reviewPosition = review.position + 1;
       // The mistakes round ends back on the finish screen. The lesson was already marked complete before it began.
       if (reviewPosition >= review.queue.length) {
-        // The round's time still counts as practice, without counting the lesson a second time.
-        const extraSeconds = Math.max(0, elapsedSeconds() - fixRoundStartRef.current);
-        if (extraSeconds > 0) {
-          addPracticeSeconds?.(extraSeconds);
-          setFinishedSeconds((seconds) => seconds + extraSeconds);
-        }
+        creditFixRound();
         setReview(null);
         setDone(true);
         return;
@@ -600,8 +599,19 @@ function SceneScreen() {
     router.replace('/');
   }
 
+  /** The mistakes round's time still counts as practice, without counting the lesson a second time. */
+  function creditFixRound() {
+    const extraSeconds = Math.max(0, elapsedSeconds() - fixRoundStartRef.current);
+    fixRoundStartRef.current = elapsedSeconds();
+    if (extraSeconds <= 0) return;
+    addPracticeSeconds?.(extraSeconds);
+    setFinishedSeconds((seconds) => seconds + extraSeconds);
+  }
+
   function closeLesson() {
     void stopSpeaking();
+    // Leaving part-way through the mistakes round keeps the time already spent in it.
+    if (review) creditFixRound();
     if (router.canGoBack()) {
       router.back();
       return;

@@ -91,6 +91,10 @@ export function ChatThread({ history, scene, opener, reply, gap, placed, state, 
   const hindi = splitAtWord(reply.hi, gap.word.hi);
   const latin = splitAtWord(reply.latin, gap.word.latin);
   const slotStyle = state === 'wrong' ? styles.slotWrong : styles.slot;
+  // Read the reply with its gap in place, so the tiles make sense without seeing the screen.
+  const spoken = scriptPreference === 'devanagari' ? hindi : latin ?? hindi;
+  const placedWord = state === 'wrong' && placed ? (scriptPreference === 'devanagari' ? placed.hi : placed.latin) : null;
+  const replyLabel = `Your reply${spoken ? `: ${spoken.before}${placedWord ?? 'blank'}${spoken.after}` : ', one word missing'}. ${placedWord ? `“${placedWord}” does not fit. ` : ''}It means: ${reply.en}`;
 
   return (
     <View style={styles.thread} testID="scene-chat">
@@ -122,7 +126,7 @@ export function ChatThread({ history, scene, opener, reply, gap, placed, state, 
         <View style={styles.replyRow}>
           <View
             accessible
-            accessibilityLabel={`Your reply, one word missing. It means: ${reply.en}`}
+            accessibilityLabel={replyLabel}
             style={[styles.replyOpen, state === 'wrong' && styles.replyOpenWrong]}
             testID="scene-chat-reply"
           >

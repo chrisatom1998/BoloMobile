@@ -147,6 +147,18 @@ describe('SayItTurn', () => {
     expect(extra.onResolve).toHaveBeenCalledWith('incorrect', { via: 'typed', heard: 'namaste nahin' });
     await extraView.unmount();
 
+    // Leaving a word out is a miss too, even when the rest is spelled right.
+    setup();
+    const onShort = jest.fn();
+    const shortView = await render(
+      <SayItTurn audioDisabled={false} disabled={false} onPlay={jest.fn()} onResolve={onShort} scriptPreference="both" slowRate={0.72} target={{ hi: 'मेरे पास नकद नहीं है।', latin: 'Mere paas nakad nahin hai.', en: 'I do not have cash.' }} />,
+    );
+    await fireEvent.press(shortView.getByLabelText('Type it instead'));
+    await fireEvent.changeText(shortView.getByTestId('scene-say-it-input'), 'Mere paas nakad hai');
+    await fireEvent.press(shortView.getByTestId('scene-say-it-check'));
+    expect(onShort).toHaveBeenCalledWith('incorrect', { via: 'typed', heard: 'Mere paas nakad hai' });
+    await shortView.unmount();
+
     const skipped = setup();
     const skippedView = await render(skipped.element());
     await fireEvent.press(skippedView.getByLabelText('Type it instead'));

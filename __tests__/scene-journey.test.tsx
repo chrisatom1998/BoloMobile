@@ -597,6 +597,15 @@ describe('SceneScreen primary journey', () => {
     expect(changed.getByLabelText('Turn 1 of 7')).toBeTruthy();
   });
 
+  it('saves nothing while the Before you start page is up', async () => {
+    mockSceneId = 'plan-essentials-01';
+    const view = await render(<SceneScreen />);
+    expect(view.getByTestId('lesson-intro')).toBeTruthy();
+    await view.unmount();
+    // Looking at a lesson and closing it leaves no checkpoint and no practice time behind.
+    expect(mockCheckpointScene).not.toHaveBeenCalled();
+  });
+
   it('lets the learner skip or type the speaking turn, and retry a typed miss', async () => {
     mockSceneId = 'plan-essentials-01';
     mockAppState.sceneProgress = { [mockSceneId]: resumeAt(1, { correct: 1 }) };
@@ -646,7 +655,10 @@ describe('SceneScreen primary journey', () => {
 
     // A wrong word sits in the gap until the learner tries again or asks for the answer.
     expect(view.getByLabelText('Turn 6 of 7')).toBeTruthy();
+    // A screen reader hears the reply with its gap in place, then the word that did not fit.
+    expect(view.getByTestId('scene-chat-reply').props.accessibilityLabel).toMatch(/^Your reply: .*blank.* It means: /u);
     await fireEvent.press(view.getByTestId('scene-choice-1'));
+    expect(view.getByTestId('scene-chat-reply').props.accessibilityLabel).toMatch(/does not fit\. It means: /u);
     expect(view.getByTestId('scene-result-feedback').props.children).toMatch(/^That word comes from/u);
     expect(view.queryByTestId('scene-chat-reply-done')).toBeNull();
     await fireEvent.press(view.getByRole('button', { name: 'Show answer' }));
