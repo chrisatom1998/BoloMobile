@@ -24,6 +24,7 @@ import { WordDefinitionSheet } from '@/components/word-definition-sheet';
 import { buildAlternateFeedback } from '@/data/lesson-feedback';
 import { lessonPlans } from '@/data/lesson-plans';
 import { getScene, type BeatMode } from '@/data/scenes';
+import { lessonChatOpener, setPendingLessonChat } from '@/lib/lesson-chat-handoff';
 import { buildLessonGap } from '@/lib/lesson-gap';
 import { beatPart, lessonMinutes, lessonPartLabels, lessonParts } from '@/lib/lesson-parts';
 import { lessonArt } from '@/lib/lesson-art';
@@ -644,7 +645,12 @@ function SceneScreen() {
           minutes={Math.max(1, Math.round(finishedSeconds / 60))}
           motionKey={`${activeScene.id}-complete`}
           motionMode={motionMode}
-          onChat={() => { void stopSpeaking(); router.push('/live' as Href); }}
+          onChat={() => {
+            void stopSpeaking();
+            // Asha opens in chat with this lesson and its phrases as the first message.
+            setPendingLessonChat(lessonChatOpener(activeScene.title, practicedPhrases));
+            router.push('/live' as Href);
+          }}
           onClose={closeLesson}
           onFixMistakes={startFixRound}
           onPlay={(hi) => play(hi)}

@@ -1021,6 +1021,9 @@ describe('SceneScreen primary journey', () => {
     expect(completionTestIds.indexOf('scene-completion-secondary')).toBeLessThan(completionTestIds.indexOf('scene-completion-chat'));
     await fireEvent.press(view.getByRole('button', { name: 'Chat with Asha about it' }));
     expect(mockRouterPush).toHaveBeenCalledWith('/live');
+    // Asha is handed the lesson and its phrase as the learner's opening message.
+    const { takePendingLessonChat } = jest.requireActual('../src/lib/lesson-chat-handoff') as typeof import('../src/lib/lesson-chat-handoff');
+    expect(takePendingLessonChat()).toMatch(/^I just finished the lesson “A warm hello”\. .*नमस्ते। \(Hello\)\.$/u);
     const nextTitle = getScene('plan-essentials-02')!.title;
     await fireEvent.press(view.getByRole('button', { name: `Next: ${nextTitle}` }));
 

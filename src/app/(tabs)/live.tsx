@@ -23,6 +23,7 @@ import { useLiveVoiceSession } from '@/hooks/use-live-voice-session';
 import { useMotionPreference } from '@/hooks/use-motion-preference';
 import { useSpeakText } from '@/hooks/use-speak-text';
 import { showAppAlert } from '@/lib/app-alert';
+import { takePendingLessonChat } from '@/lib/lesson-chat-handoff';
 import { ensureAshaSessionLogLoaded } from '@/lib/asha-session-log-store';
 import { stopSpeaking } from '@/lib/speech';
 import { DEFAULT_MOTION_PREFERENCE, SAVED_PHRASES_FULL_MESSAGE, SAVED_PHRASES_FULL_TITLE } from '@/lib/storage';
@@ -183,6 +184,32 @@ export default function LiveScreen() {
   });
 
   const { abortReplySpeech, archiveAndResetChat, bumpChatActivity } = chat;
+
+  // "Chat with Asha about it" on a lesson's finish screen: open Chat on a fresh conversation and send
+  // the learner's opener (the lesson and its phrases), so Asha answers about that lesson.
+  const lessonOpenerRef = useRef<string | null>(null);
+  const [lessonOpenerTick, setLessonOpenerTick] = useState(0);
+  const { busy: chatBusy, clearingChat, sendText } = chat;
+  const realtimeIdle = voice.realtimeStatus === 'disconnected';
+  useEffect(() => {
+    if (!screenFocused) return;
+    const opener = takePendingLessonChat();
+    // A live call owns the conversation; the lesson chat is not started over it.
+    if (!opener || !realtimeIdle) return;
+    void archiveAndResetChat().then((cleared) => {
+      if (!mountedRef.current || !cleared) return;
+      lessonOpenerRef.current = opener;
+      setActiveMode('chat');
+      setLessonOpenerTick((tick) => tick + 1);
+    });
+  }, [archiveAndResetChat, realtimeIdle, screenFocused, setActiveMode]);
+  useEffect(() => {
+    const opener = lessonOpenerRef.current;
+    // Wait for the emptied chat, so the earlier conversation is not sent along as context.
+    if (!opener || !aiConsent || !realtimeIdle || chatBusy || clearingChat || chatHistory.length > 0) return;
+    lessonOpenerRef.current = null;
+    void sendText(opener);
+  }, [aiConsent, chatBusy, chatHistory.length, clearingChat, lessonOpenerTick, realtimeIdle, sendText]);
   const {
     disconnectFloatingIfNotMinimized,
     floatingAsha,
