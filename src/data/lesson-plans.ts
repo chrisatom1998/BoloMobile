@@ -1,4 +1,3 @@
-import { addedLessonNotes, mergeAddedLessons } from './added-lessons';
 import { creatorLessons } from './creator-lessons';
 import type { Beat, BeatMode, Choice, LessonPart, Scene, SceneCategory } from './scenes';
 import { lessonNotes } from './lesson-notes';
@@ -296,9 +295,6 @@ const planSeeds: LessonPlanSeed[] = [
   },
 ];
 
-// Lessons added with `npm run lesson:add` join their plan here. See docs/adding-lessons.md.
-mergeAddedLessons(planSeeds);
-
 function lessonId(planId: string, lessonIndex: number) {
   return `plan-${planId}-${String(lessonIndex + 1).padStart(2, '0')}`;
 }
@@ -322,7 +318,7 @@ export const plannedLessons: Scene[] = planSeeds.flatMap((plan) => plan.lessons.
   id: lessonId(plan.id, lessonIndex),
   category: plan.category,
   words: plan.words,
-  place: `${plan.place} · Lesson ${lessonIndex + 1} of ${plan.lessons.length}`,
+  place: `${plan.place} · Lesson ${lessonIndex + 1} of 10`,
   title: lesson.title,
   subtitle: lesson.en,
   level: plan.level,
@@ -340,7 +336,7 @@ export const plannedLessons: Scene[] = planSeeds.flatMap((plan) => plan.lessons.
     ...(turn.hearFirst ? { hearFirst: true } : {}),
     ...(turn.setting ? { setting: turn.setting } : {}),
     ...(turn.greeted ? { opener: chatGreeting } : {}),
-    note: lessonNotes[turn.target.hi] ?? addedLessonNotes[turn.target.hi],
+    note: lessonNotes[turn.target.hi],
     choices: practiceChoices(turn.target, turn.distractors),
   })),
 })));

@@ -1,4 +1,3 @@
-import { addedLessonArt } from '@/data/added-lesson-art';
 import type { Beat } from '@/data/scenes';
 
 // Metro needs literal asset paths so illustrations are available without a network connection.
@@ -148,7 +147,5 @@ const illustrations: Readonly<Record<string, number>> = {
 };
 
 export function lessonArt(sceneId: string, beat?: Beat): number | undefined {
-  const id = beat?.situationId ?? sceneId;
-  // Lessons added with the lesson builder bring their own picture (src/data/added-lesson-art.ts).
-  return illustrations[id] ?? addedLessonArt[id];
+  return illustrations[beat?.situationId ?? sceneId];
 }

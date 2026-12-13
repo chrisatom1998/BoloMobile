@@ -135,10 +135,6 @@ describe('Bolo scenario catalog', () => {
     for (const line of spokenLines) {
       expect(offlineHindiAudio[line]).toBeDefined();
     }
-    // Lessons added with `npm run lesson:add` bring their own recordings; added-lessons.test.ts checks those.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const added = JSON.parse(require('fs').readFileSync(`${process.cwd()}/src/data/added-lessons.json`, 'utf8')) as { plans: { words: string[] }[]; lessons: { hi: string; cueHi: string }[] };
-    const addedLines = [...added.lessons.flatMap((lesson) => [lesson.hi, lesson.cueHi]), ...added.plans.flatMap((plan) => plan.words)].filter((line) => line in offlineHindiAudio);
-    expect(Object.keys(offlineHindiAudio).sort()).toEqual([...new Set([...spokenLines, ...addedLines])].sort());
+    expect(Object.keys(offlineHindiAudio).sort()).toEqual([...new Set(spokenLines)].sort());
   });
 });
