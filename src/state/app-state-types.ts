@@ -32,6 +32,8 @@ export type SceneAttempt = {
   weakPhrases: string[];
   seconds: number;
   answeredBeatIndex: number | null;
+  /** How many turns the lesson had when this attempt was saved, so a rebuilt lesson restarts instead of resuming mid-way. */
+  turns?: number;
 };
 
 export type SceneProgress = {

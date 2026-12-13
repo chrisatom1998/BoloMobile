@@ -138,6 +138,15 @@ describe('SayItTurn', () => {
     expect(typed.onResolve).toHaveBeenCalledWith('correct', { via: 'typed', heard: 'namaste' });
     await typedView.unmount();
 
+    // An extra word can flip the meaning, so the right words plus "nahin" is still a miss.
+    const extra = setup();
+    const extraView = await render(extra.element());
+    await fireEvent.press(extraView.getByLabelText('Type it instead'));
+    await fireEvent.changeText(extraView.getByTestId('scene-say-it-input'), 'namaste nahin');
+    await fireEvent.press(extraView.getByTestId('scene-say-it-check'));
+    expect(extra.onResolve).toHaveBeenCalledWith('incorrect', { via: 'typed', heard: 'namaste nahin' });
+    await extraView.unmount();
+
     const skipped = setup();
     const skippedView = await render(skipped.element());
     await fireEvent.press(skippedView.getByLabelText('Type it instead'));

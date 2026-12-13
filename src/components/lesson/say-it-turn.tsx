@@ -116,7 +116,8 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
     const answer = typed.trim();
     if (locked || !answer) return;
     const scored = scoreTranscript({ hi: target.hi, ro: target.latin }, answer);
-    resolve(scored && scored.score >= TYPE_IT_PASS_SCORE ? 'correct' : 'incorrect', { via: 'typed', heard: answer });
+    // An extra word can flip the meaning ("nahin"), so a typed answer has to match with nothing left over.
+    resolve(scored && scored.score >= TYPE_IT_PASS_SCORE && scored.extras.length === 0 ? 'correct' : 'incorrect', { via: 'typed', heard: answer });
   }
 
   const status = phase === 'requesting'
