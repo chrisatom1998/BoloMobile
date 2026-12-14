@@ -57,15 +57,14 @@ describe('saved phrase accessibility', () => {
     expect(StyleSheet.flatten(list.props.contentContainerStyle)).toMatchObject({ alignItems: 'stretch', width: '100%' });
   });
 
-  it('removes the saved-phrase hero title cap and prevents flex-basis collapse on stacked cards at accessibility text sizes', async () => {
+  it('stacks the library toolbar and prevents flex-basis collapse on cards at accessibility text sizes', async () => {
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
     await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 2 }, window: { ...window, fontScale: 2 } }));
 
     try {
       const view = await render(<PhrasesScreen />);
-      expect(StyleSheet.flatten(view.getByTestId('phrases-header-hero').props.style)).toMatchObject({ alignItems: 'stretch' });
-      expect(StyleSheet.flatten(view.getByText('Words you want to keep.').props.style).maxWidth).toBe('100%');
+      expect(StyleSheet.flatten(view.getByTestId('phrases-library-toolbar').props.style)).toMatchObject({ alignItems: 'flex-start', flexDirection: 'column' });
       expect(StyleSheet.flatten(view.getByTestId('phrases-due-card').props.style)).toMatchObject({ flexDirection: 'column', minHeight: 0 });
       expect(StyleSheet.flatten(view.getByTestId('phrases-due-copy').props.style)).toMatchObject({ flex: 0, flexBasis: 'auto', width: '100%' });
       expect(StyleSheet.flatten(view.getByTestId('saved-phrase-copy').props.style)).toMatchObject({ flex: 0, flexBasis: 'auto', width: '100%' });

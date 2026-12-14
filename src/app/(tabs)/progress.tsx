@@ -15,8 +15,11 @@ import { showAppAlert } from '@/lib/app-alert';
 import { completedLessonCount, learningAccuracy, milestoneProgress, weeklyPractice } from '@/lib/learning';
 import { dateKey } from '@/lib/storage';
 import { useAppStateValue } from '@/state/app-state';
-import { createButtonStyles, displayFont, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type, useSharedStyles, useTheme, type NamedStyles, type ThemeColors, lift } from '@/theme';
+import { createButtonStyles, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type, useSharedStyles, useTheme, type NamedStyles, type ThemeColors, lift } from '@/theme';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
+
+// A shared plot height keeps the chart compact and the daily bars comparable.
+const weekBarMaxHeight = 80;
 
 function isShareAbortError(error: unknown) {
   return Boolean(
@@ -25,6 +28,12 @@ function isShareAbortError(error: unknown) {
     && 'name' in error
     && (error as { name?: unknown }).name === 'AbortError',
   );
+}
+
+function practiceDurationLabel(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  if (seconds > 0 && minutes === 0) return 'less than 1 minute';
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
 }
 
 export default function ProgressScreen() {
@@ -37,9 +46,20 @@ export default function ProgressScreen() {
   const { learnerProfile, phrases, practiceHistory, reviewStreak, sceneProgress, streak } = useAppStateValue();
   // `calendarDay` rolls the 7-day chart and weekly totals forward after midnight while this tab stays mounted.
   const calendarDay = useCalendarDay();
-  const { week, maxMinutes } = useMemo(() => {
-    const days = weeklyPractice(practiceHistory, dateKey());
-    return { week: days, maxMinutes: Math.max(1, ...days.map((day) => Math.floor(day.seconds / 60))) };
+  const { week, maxSeconds } = useMemo(() => {
+    const today = dateKey();
+    const week = weeklyPractice(practiceHistory, today).map((day) => {
+      const date = new Date(`${day.date}T12:00:00`);
+      const isToday = day.date === today;
+      return {
+        ...day,
+        dayLabel: isToday ? 'Today' : date.toLocaleDateString(undefined, { weekday: 'long' }),
+        shortDayLabel: date.toLocaleDateString(undefined, { weekday: 'short' }),
+        isToday,
+        minutes: day.seconds > 0 && day.seconds < 60 ? '<1' : String(Math.floor(day.seconds / 60)),
+      };
+    });
+    return { week, maxSeconds: Math.max(1, ...week.map((day) => day.seconds)) };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay invalidates the clock-based 7-day window.
   }, [calendarDay, practiceHistory]);
   const { accuracy, answeredTurns, completedScenes, milestones } = useMemo(() => ({
@@ -49,7 +69,8 @@ export default function ProgressScreen() {
     completedScenes: completedLessonCount(sceneProgress),
   }), [sceneProgress]);
   const reviewedThisWeek = week.reduce((total, day) => total + day.reviews, 0);
-  const minutesThisWeek = week.reduce((total, day) => total + Math.floor(day.seconds / 60), 0);
+  const secondsThisWeek = week.reduce((total, day) => total + day.seconds, 0);
+  const minutesThisWeek = secondsThisWeek > 0 && secondsThisWeek < 60 ? '<1' : Math.floor(secondsThisWeek / 60);
   const activeDaysThisWeek = week.filter((day) => day.seconds > 0 || day.reviews > 0).length;
   const hasLearningActivity = practiceHistory.some((day) => day.seconds > 0 || day.reviews > 0)
     || Object.values(sceneProgress).some((item) => item.completions > 0 || item.lastBeatIndex > 0)
@@ -80,15 +101,6 @@ export default function ProgressScreen() {
     const completed = plan.lessonIds.filter((id) => (sceneProgress[id]?.completions ?? 0) > 0).length;
     return { completed, id: plan.id, percent: Math.round(completed / plan.lessonIds.length * 100), title: plan.title, total: plan.lessonIds.length };
   }).filter((plan) => plan.completed > 0 || plan.id === lessonFocus.planId), [lessonFocus.planId, sceneProgress]);
-  const weekActivityLabel = reviewedThisWeek > 0
-    ? `${reviewedThisWeek} phrase review${reviewedThisWeek === 1 ? '' : 's'}`
-    : activeDaysThisWeek > 0
-      ? `${activeDaysThisWeek} active day${activeDaysThisWeek === 1 ? '' : 's'}`
-      : 'No activity yet';
-  const weekSummary = activeDaysThisWeek > 0
-    ? `${minutesThisWeek} minute${minutesThisWeek === 1 ? '' : 's'} across ${activeDaysThisWeek} day${activeDaysThisWeek === 1 ? '' : 's'} this week.`
-    : 'Your first practice minutes will show here.';
-
   // One strip of four figures, each under its own icon, the way a profile summary reads.
   const statIcons: Record<string, LucideIcon> = { accuracy: Target, phrases: Bookmark, scenes: BookOpen, streak: Flame };
   const stats = [
@@ -171,7 +183,6 @@ export default function ProgressScreen() {
         <View style={[styles.pageHeading, largeTextLayout && styles.pageHeadingLarge]} testID="progress-page-heading">
           <View style={[styles.pageHeadingCopy, largeTextLayout && styles.pageHeadingCopyLarge]}>
             <JournalDisplay style={styles.pageTitle}>Progress</JournalDisplay>
-            <Text style={[styles.pageSubtitle, largeTextLayout && styles.pageSubtitleLarge]}>What is taking root.</Text>
           </View>
           <PressableFeedback accessibilityLabel="Share progress" accessibilityRole="button" onPress={() => { void shareMilestones(); }} style={styles.shareButton}>
             <Share2 color={colors.ink} size={18} />
@@ -188,44 +199,52 @@ export default function ProgressScreen() {
           <Text accessibilityElementsHidden accessible={Platform.OS === 'web' ? undefined : false} aria-hidden importantForAccessibility="no-hide-descendants" numberOfLines={1} style={styles.weekWatermark}>बोलो</Text>
           <View style={[styles.weekHeading, largeTextLayout && styles.weekHeadingLarge]} testID="progress-week-heading">
             <View style={styles.weekHeadingCopy}>
-              <Text style={styles.weekEyebrow}>Last 7 days</Text>
-              <Text style={styles.weekMeta}>{weekActivityLabel}</Text>
+              <Text accessibilityRole="header" style={styles.weekEyebrow}>Last 7 days</Text>
+              {reviewedThisWeek > 0 ? <Text style={styles.weekMeta}>{reviewedThisWeek} phrase review{reviewedThisWeek === 1 ? '' : 's'}</Text> : null}
             </View>
             <Text
-              accessibilityLabel={`${minutesThisWeek} minute${minutesThisWeek === 1 ? '' : 's'} practiced in the last 7 days`}
+              accessibilityLabel={`${practiceDurationLabel(secondsThisWeek)} practiced in the last 7 days`}
               style={[styles.weekTotal, largeTextLayout && styles.weekTotalLarge]}
               testID="progress-week-total"
             >
               {minutesThisWeek}<Text style={styles.weekTotalUnit}> min</Text>
             </Text>
           </View>
-          <View
-            accessible
-            accessibilityLabel={`Practice minutes, last 7 days: ${week.map((day) => `${new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long' })} ${Math.floor(day.seconds / 60)}`).join(', ')}`}
-            accessibilityRole="image"
-            style={styles.chart}
-          >
-            {week.map((day, index) => {
-              const minutes = Math.floor(day.seconds / 60);
-              const today = index === week.length - 1;
-              // A zero-minute day used to keep the 8-point minimum bar, so the
-              // chart disagreed with its own "0" label. Cap real days at 100%.
-              const barPercent = minutes <= 0 ? 0 : Math.min(100, Math.max(6, minutes / maxMinutes * 100));
-              return (
+          {largeTextLayout ? (
+            <View style={styles.weekList} testID="progress-week-list">
+              {week.map((day) => (
+                <View accessible accessibilityLabel={`${day.dayLabel}, ${practiceDurationLabel(day.seconds)}`} key={day.date} style={styles.weekListRow}>
+                  <Text style={[styles.weekListText, day.isToday && styles.dayToday]}>{day.dayLabel}</Text>
+                  <Text style={styles.weekListText}>{day.minutes} min</Text>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <View
+              accessible
+              accessibilityLabel={`Practice time for the last 7 days. ${week.map((day) => `${day.dayLabel}, ${practiceDurationLabel(day.seconds)}`).join('. ')}`}
+              accessibilityRole="image"
+              style={styles.chart}
+            >
+              {week.map((day) => (
                 <View key={day.date} style={styles.barColumn}>
-                  <Text style={[styles.barValue, today && styles.barValueToday]}>{minutes > 0 ? minutes : ' '}</Text>
                   <View style={styles.barTrack}>
+                    {day.seconds > 0 ? <Text style={[styles.barValue, day.isToday && styles.dayToday]}>{day.minutes}</Text> : null}
                     <View
-                      style={[styles.bar, minutes > 0 && today && styles.barToday, minutes > 0 ? { height: `${barPercent}%` } : styles.barEmpty]}
+                      style={[
+                        styles.bar,
+                        day.seconds > 0 && day.isToday && styles.barToday,
+                        day.seconds > 0 ? { height: Math.max(spacing.sm, day.seconds / maxSeconds * weekBarMaxHeight) } : styles.barEmpty,
+                      ]}
                       testID="progress-day-bar"
                     />
                   </View>
-                  <Text style={[styles.day, today && styles.dayToday]}>{new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'narrow' })}</Text>
+                  <Text numberOfLines={1} style={[styles.day, day.isToday && styles.dayToday]}>{day.shortDayLabel}</Text>
                 </View>
-              );
-            })}
-          </View>
-          <Text style={styles.weekSummary}>{weekSummary}</Text>
+              ))}
+            </View>
+          )}
+          <Text style={styles.weekSummary}>{activeDaysThisWeek} active day{activeDaysThisWeek === 1 ? '' : 's'}</Text>
         </View>
 
         <View style={[styles.stats, largeTextLayout && styles.statsLarge]} testID="progress-stats">
@@ -258,9 +277,11 @@ export default function ProgressScreen() {
           </Text>
           <Text style={styles.heroTitle}>{lessonFocus.title}</Text>
           <Text style={styles.heroBody}>{lessonFocus.metric}</Text>
-          <View style={styles.heroFootnotes}>
-            {hasLearningActivity ? <Text style={styles.heroFootnoteText}>{completedScenes} lesson{completedScenes === 1 ? '' : 's'} finished · {reviewedThisWeek} review{reviewedThisWeek === 1 ? '' : 's'} this week</Text> : <Text style={styles.heroFootnoteText}>Your week, streak and saved phrases will show up here after your first lesson.</Text>}
-          </View>
+          {!hasLearningActivity ? (
+            <View style={styles.heroFootnotes}>
+              <Text style={styles.heroFootnoteText}>Your week, streak and saved phrases will show up here after your first lesson.</Text>
+            </View>
+          ) : null}
           <PressableFeedback
             accessibilityLabel={`${lessonFocus.action}: ${lessonFocus.title}`}
             accessibilityRole="button"
@@ -310,11 +331,9 @@ export const createProgressStyles = (c: ThemeColors) => {
   inner: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', gap: spacing.lg },
   pageHeading: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, paddingTop: spacing.sm },
   pageHeadingLarge: { flexDirection: 'column', alignItems: 'stretch' },
-  pageHeadingCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
+  pageHeadingCopy: { minWidth: 0, flex: 1 },
   pageHeadingCopyLarge: { flex: 0, width: '100%' },
   pageTitle: { ...type.display },
-  pageSubtitle: { ...type.body, maxWidth: 300, color: c.muted, fontFamily: displayFont, textAlign: 'left' },
-  pageSubtitleLarge: { maxWidth: '100%' },
   shareButton: { width: 44, height: 44, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), alignItems: 'center', justifyContent: 'center' },
   shareFeedback: { ...type.caption, color: c.forestText, width: '100%', textAlign: 'left' },
   weekCard: { width: '100%', overflow: 'hidden', borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brand, padding: spacing.gutter, gap: spacing.lg },
@@ -328,17 +347,19 @@ export const createProgressStyles = (c: ThemeColors) => {
   weekTotal: { ...type.display, color: c.white, fontVariant: ['lining-nums', 'tabular-nums'], textAlign: 'right' },
   weekTotalLarge: { textAlign: 'left' },
   weekTotalUnit: { ...type.label, color: c.brandSoft },
-  chart: { minHeight: 132, flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm },
-  barColumn: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm },
+  chart: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.xs },
+  barColumn: { minWidth: 0, flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm },
   barValue: { ...type.caption, color: c.brandSoft, fontVariant: ['lining-nums', 'tabular-nums'] },
-  barValueToday: { color: c.white, fontWeight: '700' },
-  barTrack: { flex: 1, minHeight: 64, width: '100%', maxWidth: 32, justifyContent: 'flex-end' },
-  bar: { width: '100%', minHeight: spacing.sm, borderRadius: radius.sm, borderCurve: 'continuous', backgroundColor: c.backgroundWarm },
-  // Zero-minute days keep a 4 pt stub so all seven days always show.
+  barTrack: { minHeight: weekBarMaxHeight + type.caption.lineHeight + spacing.xs, width: '100%', maxWidth: spacing.xxl, justifyContent: 'flex-end', alignItems: 'center', gap: spacing.xs },
+  bar: { width: '100%', borderRadius: radius.sm, borderCurve: 'continuous', backgroundColor: c.backgroundWarm },
+  // Inactive days keep a 4 pt stub so all seven days always show.
   barEmpty: { height: spacing.xs, minHeight: spacing.xs, borderRadius: radius.pill, backgroundColor: c.track },
   barToday: { backgroundColor: c.gold },
-  day: { ...type.caption, color: c.brandSoft, fontWeight: '600' },
-  dayToday: { color: c.white },
+  day: { ...type.caption, color: c.brandSoft, textAlign: 'center' },
+  dayToday: { color: c.white, fontWeight: '700' },
+  weekList: { gap: spacing.sm },
+  weekListRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', gap: spacing.sm },
+  weekListText: { ...type.body, color: c.onBrandText, fontVariant: ['lining-nums', 'tabular-nums'] },
   weekSummary: { ...type.caption, color: c.onBrandText },
   stats: { width: '100%', flexDirection: 'row', backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', paddingVertical: spacing.lg, paddingHorizontal: spacing.sm, ...lift(c) },
   statsLarge: { flexDirection: 'column', gap: spacing.sm, paddingHorizontal: spacing.lg },

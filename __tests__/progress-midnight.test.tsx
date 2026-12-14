@@ -89,14 +89,20 @@ describe('ProgressScreen midnight rollover and web layout', () => {
     }
   });
 
-  it('stacks the 7-day heading cleanly at accessibility text sizes', async () => {
+  it('stacks the 7-day heading and presents readable daily totals at accessibility text sizes', async () => {
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
+    jest.useFakeTimers({ now: new Date(2026, 9, 31, 23, 59, 59) });
     await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 2 }, window: { ...window, fontScale: 2 } }));
     try {
       const view = await render(<ProgressScreen />);
       expect(StyleSheet.flatten(view.getByTestId('progress-week-heading').props.style)).toMatchObject({ flexDirection: 'column', alignItems: 'flex-start' });
       expect(StyleSheet.flatten(view.getByTestId('progress-week-total').props.style)).toMatchObject({ textAlign: 'left' });
+      expect(view.getByTestId('progress-week-list')).toBeTruthy();
+      expect(view.getByLabelText('Today, 10 minutes')).toBeTruthy();
+      expect(view.getByText('10 min')).toBeTruthy();
+      expect(view.queryAllByTestId('progress-day-bar')).toHaveLength(0);
+      await view.unmount();
     } finally {
       await act(async () => Dimensions.set({ screen, window }));
     }
