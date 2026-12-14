@@ -35,14 +35,18 @@ export function useSpeakText(approvedLessonName?: string | null) {
   const speak = useCallback(async (text: string, ...options: SpeakOptions): Promise<boolean> => {
     setAudioError('');
     try {
-      if (approvedLessonName && text === `मेरा नाम ${approvedLessonName} है।`) {
-        return await speakText({ lessonName: approvedLessonName }, ...options);
-      }
-      // Name-aware screens must never send an unapproved or previously saved
-      // name, even if punctuation prevents the normal offline lookup.
-      if (approvedLessonName !== undefined && /^मेरा नाम .+ है।$/u.test(text)
-        && text !== 'मेरा नाम क्रिस है।' && text !== 'मेरा नाम एक कमरा है।') {
-        return await speakText('मेरा नाम ... है।', ...options);
+      if (approvedLessonName !== undefined) {
+        // Saved introductions can end in a danda, a period or no punctuation.
+        // Match the name itself exactly so approval cannot carry to a different name.
+        const line = text.trim().replace(/[।.!?…]+$/u, '').trimEnd();
+        const name = (/^मेरा नाम (.+) है$/u.exec(line) ?? /^mera naam (.+) hai$/iu.exec(line))?.[1];
+        if (name && name === approvedLessonName) {
+          return await speakText({ lessonName: name }, ...options);
+        }
+        if (name && name.length <= 40 && name !== 'क्रिस' && name !== 'एक कमरा'
+          && !/\s(?:है|hai)\s/iu.test(name)) {
+          return await speakText('मेरा नाम ... है।', ...options);
+        }
       }
       return await speakText(text, ...options);
     } catch (error) {

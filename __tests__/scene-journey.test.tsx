@@ -1407,6 +1407,16 @@ describe('lesson audit regressions', () => {
     expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Priya Sharma' });
   });
 
+  it('reuses a saved offline name without asking for connected playback', async () => {
+    mockSceneId = 'plan-essentials-02';
+    mockAppState.aiConsent = false;
+    mockAppState.learnerProfile.displayName = 'Priya Sharma';
+    const view = await openLesson();
+    expect(view.queryByTestId('scene-name-step')).toBeNull();
+    expect(view.getByText('Practicing as Priya Sharma')).toBeTruthy();
+    expect(speakTextMock).toHaveBeenCalledWith('मेरा नाम ... है।');
+  });
+
   it('keeps offline Listen and Slow when connected coaching is off even for an approved name', async () => {
     mockSceneId = 'plan-essentials-02';
     mockAppState.aiConsent = false;

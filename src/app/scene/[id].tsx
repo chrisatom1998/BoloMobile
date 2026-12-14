@@ -130,7 +130,7 @@ function SceneScreen() {
   // A fresh lesson opens on its "before you start" page. Picking a saved lesson back up goes straight to its turn.
   const [introOpen, setIntroOpen] = useState(() => !(initialAttempt && (initialBeatIndex > 0 || initialAttempt.total > 0)));
   const currentUsesName = sourceScene?.beats[beatIndex]?.choices.some((choice) => choice.correct && /मेरा नाम (?:\.\.\.|…)/u.test(choice.hi)) ?? false;
-  const needsName = currentUsesName && (!practiceName.trim() || namePlayback === undefined);
+  const needsName = currentUsesName && (!practiceName.trim() || (aiConsent && namePlayback === undefined));
   const [attemptId] = useState(() => randomUUID());
   const attemptRef = useRef<SceneAttempt>(initialAttempt ?? { id: attemptId, score: 0, correct: 0, total: 0, weakPhrases: [], seconds: 0, answeredBeatIndex: null, turns: scene?.beats.length });
   const elapsedBeforeResumeRef = useRef(initialAttempt?.seconds ?? 0);

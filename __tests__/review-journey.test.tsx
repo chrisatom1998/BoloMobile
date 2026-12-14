@@ -519,11 +519,11 @@ it('keeps unknown saved spelling on review and speaks its canonical Hindi', asyn
   expect(speakTextMock).toHaveBeenLastCalledWith(phrase.hi, undefined, 1);
 });
 
-it('uses the approved name in connected Quick Review hints and answer playback', async () => {
+it.each(['मेरा नाम Priya Sharma है।', 'मेरा नाम Priya Sharma है.', 'मेरा नाम Priya Sharma है', 'Mera naam Priya Sharma hai.'])('uses the approved name in Quick Review hints and replay for %s', async (hi) => {
   jest.clearAllMocks();
   asyncStorage.__store.clear();
   const speech = jest.requireMock('../src/lib/speech') as { hasOfflineSpeech: jest.Mock };
-  const phrase = { hi: 'मेरा नाम Priya Sharma है।', latin: 'Mera naam Priya Sharma hai.', en: 'My name is Priya Sharma' };
+  const phrase = { hi, latin: 'Mera naam Priya Sharma hai.', en: 'My name is Priya Sharma' };
   speech.hasOfflineSpeech.mockImplementation((text: string) => text === phrase.hi);
   asyncStorage.__store.set(storageKeys.aiConsent, JSON.stringify(createAiConsentRecord()));
   asyncStorage.__store.set(storageKeys.learnerProfile, JSON.stringify({ displayName: 'Priya Sharma', ashaNamePlayback: true }));
