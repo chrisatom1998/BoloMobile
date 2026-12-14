@@ -29,6 +29,7 @@ type Props = {
   scriptPreference: ScriptPreference;
   canPlay: (hi: string) => boolean;
   onPlay: (hi: string) => void;
+  resuming?: boolean;
   onStart: () => void;
   onClose: () => void;
   /** A quiet line under the phrases, such as the offline note. */
@@ -43,7 +44,7 @@ const PART_ICONS: Record<LessonPart, typeof Headphones> = { hear: Headphones, sa
  * The page before a lesson: who you are talking to, what the lesson's parts are and how long
  * they take, and the phrases you are about to use, each one playable before you begin.
  */
-export function LessonIntro({ kicker, position, title, setting, pose, parts, minutes, phrases, scriptPreference, canPlay, onPlay, onStart, onClose, footer, illustration }: Props) {
+export function LessonIntro({ kicker, position, title, setting, pose, parts, minutes, phrases, scriptPreference, canPlay, onPlay, onStart, resuming, onClose, footer, illustration }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
@@ -129,7 +130,7 @@ export function LessonIntro({ kicker, position, title, setting, pose, parts, min
       </ScrollView>
       <View style={[styles.footer, { paddingBottom: Math.max(spacing.md, insets.bottom + (Platform.OS === 'android' ? spacing.md : 0)) }]}>
         <Pressable accessibilityRole="button" onPress={onStart} style={[sharedStyles.primaryButton, styles.start]} testID="lesson-intro-start">
-          <Text style={sharedStyles.primaryButtonText}>Start lesson · {minutes} min</Text>
+          <Text style={sharedStyles.primaryButtonText}>{resuming ? 'Continue' : `Start lesson · ${minutes} min`}</Text>
           <ChevronRight color={colors.white} size={18} />
         </Pressable>
       </View>

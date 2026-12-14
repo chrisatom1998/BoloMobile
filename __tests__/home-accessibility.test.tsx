@@ -1,7 +1,7 @@
 // Keep built-in journey fixtures independent of locally imported lessons.
 jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
 
-import { fireEvent, render } from '@testing-library/react-native';
+import { render } from '@testing-library/react-native';
 import { Platform, StyleSheet } from 'react-native';
 
 import { layout, spacing } from '../src/theme';
@@ -53,9 +53,8 @@ describe('home accessibility', () => {
 
   it('gives every control on Today a 44 point target and a button role', async () => {
     const view = await render(<HomeScreen />);
-    await fireEvent.press(view.getByTestId('today-next-row'));
 
-    for (const id of ['today-plan-catalog', 'today-streak', 'today-settings', 'today-talk-with-asha', 'today-next-row', 'today-next-step', 'today-path-lesson-1', 'today-all-lessons', 'today-current-plan']) {
+    for (const id of ['today-plan-catalog', 'today-streak', 'today-settings', 'today-talk-with-asha', 'today-preview', 'today-next-step', 'today-path-lesson-1', 'today-all-lessons', 'today-current-plan']) {
       const control = view.getByTestId(id);
       const style = StyleSheet.flatten(control.props.style);
       expect(control.props.accessibilityRole).toBe('button');
@@ -64,7 +63,7 @@ describe('home accessibility', () => {
     expect(view.getByTestId('today-path').props.accessibilityRole).toBe('list');
   });
 
-  it('hides the decorative progress bar from assistive tech and keeps the caption readable', async () => {
+  it('hides the decorative progress ring from assistive tech and keeps the caption readable', async () => {
     const view = await render(<HomeScreen />);
 
     expect(view.queryByTestId('today-plan-segments')).toBeNull();
