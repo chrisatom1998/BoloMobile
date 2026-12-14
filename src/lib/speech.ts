@@ -13,7 +13,11 @@ const pendingAudioPreloads = new Map<string, Promise<AiVoiceAudio>>();
 let activeSpeechController: AbortController | null = null;
 let activeSpeechRun: Promise<void> | null = null;
 
+// Only an explicitly approved name may bypass the offline lesson template.
+export type SpeechInput = string | { lessonName: string };
+
 type SpeechChunk = {
+  generated?: boolean;
   text: string;
   language?: 'hi';
 };
@@ -233,7 +237,7 @@ export async function preloadSpeech(text: string, requestedLanguage?: AshaRespon
 // an already-aborted signal, resolves false instead of throwing so callers can
 // tell a phrase the learner heard from one that was stopped.
 export async function speakText(
-  text: string,
+  input: SpeechInput,
   signal?: AbortSignal,
   playbackRate = 1,
   requestedLanguage?: AshaResponseLanguage,
@@ -246,10 +250,11 @@ export async function speakText(
   const effectiveAudioMode = audioMode === 'playback' && isRealtimeVoiceSessionActive()
     ? 'realtimePlayback'
     : audioMode;
-  const lessonText = canonicalLessonAudioText(text);
-  const chunks: SpeechChunk[] = lessonText
-    ? [{ text: lessonText, language: 'hi' }]
-    : splitNonLessonSpeechByLanguage(text, requestedLanguage);
+  // Ask Asha for the complete sentence in one take, even for multi-word
+  // Latin names. The normal clip lookup intentionally drops the name offline.
+  const chunks: SpeechChunk[] = typeof input === 'string'
+    ? splitSpeechByLanguage(input, requestedLanguage)
+    : [{ text: `मेरा नाम ${input.lessonName} है।`, language: 'hi', generated: true }];
   void stopSpeaking();
   if (!chunks.length || signal?.aborted) return false;
 
@@ -267,7 +272,7 @@ export async function speakText(
     const preparedAudio = new Map<number, Promise<PreparedSpeechAudio>>();
     const prepareChunk = (index: number) => {
       const chunk = chunks[index];
-      if (!chunk || hasOfflineSpeech(chunk.text) || preparedAudio.has(index)) return;
+      if (!chunk || (!chunk.generated && hasOfflineSpeech(chunk.text)) || preparedAudio.has(index)) return;
       preparedAudio.set(index, prepareSpeechAudio(chunk, controller.signal));
     };
     // Keep at most the current and next generated clips in flight. This lets a
@@ -276,10 +281,10 @@ export async function speakText(
     prepareChunk(0);
     prepareChunk(1);
 
-    for (const [index, { text: chunk, language }] of chunks.entries()) {
+    for (const [index, { text: chunk, language, generated }] of chunks.entries()) {
       if (controller.signal.aborted) return false;
       prepareChunk(index + 1);
-      if (hasOfflineSpeech(chunk)) {
+      if (!generated && hasOfflineSpeech(chunk)) {
         await playOfflineSpeech(chunk, controller.signal, playbackRate, effectiveAudioMode);
         continue;
       }

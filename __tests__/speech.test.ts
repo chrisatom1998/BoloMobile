@@ -17,6 +17,9 @@ jest.mock('expo-file-system', () => ({
   Paths: { cache: 'file:///cache/' },
 }));
 
+jest.mock('@/lib/ai-voice-player', () => ({ playAiVoiceAudio: jest.fn(async () => undefined) }));
+
+import { playAiVoiceAudio } from '../src/lib/ai-voice-player';
 import { offlineHindiAudio } from '../src/data/offline-hindi-audio';
 import { hasOfflineSpeech } from '../src/lib/offline-voice-player';
 import { preloadSpeech, speakText, splitSpeechByLanguage, stopSpeaking } from '../src/lib/speech';
@@ -57,6 +60,18 @@ describe('speech offline personalized multi-word Latin name routing', () => {
     await stopSpeaking();
     await resetVoiceAudioMode();
     jest.restoreAllMocks();
+  });
+
+  it.each(['Priya Sharma', 'प्रिया', 'Chris'])('requests one complete Hindi take from Asha for %s and reuses it at slow speed', async (name) => {
+    const audio = { mimeType: 'audio/mpeg' as const, audioBase64: 'YQ==' };
+    const request = jest.spyOn(boloApi, 'requestAiVoiceAudio').mockResolvedValue(audio);
+    await expect(speakText({ lessonName: name })).resolves.toBe(true);
+    await expect(speakText({ lessonName: name }, undefined, 0.72)).resolves.toBe(true);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(`मेरा नाम ${name} है।`, expect.anything(), 'hi');
+    expect(playAiVoiceAudio).toHaveBeenCalledWith(audio, expect.anything());
+    expect(playAiVoiceAudio).toHaveBeenLastCalledWith(audio, expect.anything(), 0.72, 'playback');
+    expect(expoAudio.createAudioPlayer).not.toHaveBeenCalled();
   });
 
   it('plays the bundled offline clip for a saved Devanagari phrase with a multi-word Latin name without calling online TTS', async () => {

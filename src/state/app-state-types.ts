@@ -13,6 +13,8 @@ export type LearningGoal = 'travel' | 'conversation' | 'family' | 'work';
 
 export type LearnerProfile = {
   displayName?: string;
+  /** Applies only to the current display name and still requires AI consent. */
+  ashaNamePlayback?: boolean;
   phrasePlaybackRate?: number;
   completed: boolean;
   level: LearnerLevel;
