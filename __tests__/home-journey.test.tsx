@@ -2,10 +2,11 @@
 jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
 
 import { fireEvent, render, within } from '@testing-library/react-native';
-import { Dimensions, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { Dimensions, StyleSheet } from 'react-native';
 
 import { lessonPlans } from '../src/data/lesson-plans';
 import { getScene } from '../src/data/scenes';
+import { lessonArt } from '../src/lib/lesson-art';
 import { dateKey } from '../src/lib/storage';
 import { colors, layout, spacing } from '../src/theme';
 
@@ -24,6 +25,7 @@ const mockAppState = {
   sceneProgress: {} as Record<string, {
     completions: number;
     lastBeatIndex?: number;
+    attempt?: { turns: number; total: number };
     lastPracticedAt?: string | null;
   }>,
   setGoal: mockSetGoal,
@@ -68,13 +70,6 @@ function essentialsDone(count: number) {
     `plan-essentials-${String(index + 1).padStart(2, '0')}`,
     { completions: 1 },
   ]));
-}
-
-/** Opens the current step's details under its pill. */
-async function renderOpen() {
-  const view = await render(<HomeScreen />);
-  await fireEvent.press(view.getByTestId('today-next-row'));
-  return view;
 }
 
 describe('HomeScreen primary journey', () => {
@@ -174,7 +169,7 @@ describe('HomeScreen primary journey', () => {
     const view = await render(<HomeScreen />);
 
     expect(within(view.getByTestId('today-current-plan')).getByText(food.title)).toBeTruthy();
-    expect(view.getByTestId('today-path-row-0')).toBeTruthy();
+    expect(view.getByTestId('today-path-row-1')).toBeTruthy();
     expect(view.getByLabelText(`${food.title} lessons`)).toBeTruthy();
     delete (mockAppState as { learnerProfile?: unknown }).learnerProfile;
   });
@@ -187,10 +182,14 @@ describe('HomeScreen primary journey', () => {
     const plan = view.getByTestId('today-current-plan');
     expect(within(plan).getByText('Plan 1')).toBeTruthy();
     expect(within(plan).getByText('Start speaking')).toBeTruthy();
-    expect(plan.props.accessibilityLabel).toBe('Start speaking, plan 1 of 10, 2 of 10 lessons complete');
-    expect(view.getByTestId('today-goal-value').props.children.join('')).toBe('2 of 10 lessons · 5 of 10 min today');
-    const fill = view.getByTestId('today-plan-segments', { includeHiddenElements: true }).children[0] as unknown as { props: { style: StyleProp<ViewStyle> } };
-    expect(StyleSheet.flatten(fill.props.style)).toMatchObject({ backgroundColor: colors.brand, width: '20%' });
+    expect(plan.props.accessibilityLabel).toBe('Start speaking, plan 1 of 10, 2 of 10 lessons complete, 5 of 10 min today');
+    expect(view.getByTestId('today-goal-value').props.children).toBe('5 of 10 min today');
+    const ring = within(view.getByTestId('today-plan-segments', { includeHiddenElements: true }));
+    expect(ring.getByText('2/10', { includeHiddenElements: true })).toBeTruthy();
+    const fill = ring.getByTestId('today-ring-fill', { includeHiddenElements: true });
+    expect(fill.props.stroke.payload).toBe(parseInt('ff' + colors.brand.slice(1), 16));
+    const [arc, circumference] = fill.props.strokeDasharray;
+    expect(arc / circumference).toBeCloseTo(0.2);
 
     await fireEvent.press(plan);
     expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/lesson-plans', params: { planId: 'essentials' } });
@@ -200,7 +199,7 @@ describe('HomeScreen primary journey', () => {
     mockAppState.practice = { chaiDone: true, date: dateKey(), liveDone: true, seconds: 1200 };
     const view = await render(<HomeScreen />);
 
-    expect(view.getByTestId('today-goal-value').props.children.join('')).toBe('0 of 10 lessons · 10+ min today');
+    expect(view.getByTestId('today-goal-value').props.children).toBe('10+ min today');
   });
 
   it('keeps Asha one tap away as a floating portrait button', async () => {
@@ -227,156 +226,88 @@ describe('HomeScreen primary journey', () => {
     expect(StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style).marginBottom ?? 0).toBe(0);
   });
 
-  it('lays the plan out as a path of Asha pills with the current lesson in rust', async () => {
+  it('shows the current illustration once and connects the remaining lessons in plan order', async () => {
     mockAppState.phrases = [];
     mockAppState.sceneProgress = essentialsDone(2);
     const plan = lessonPlans.find((item) => item.id === 'essentials')!;
     const view = await render(<HomeScreen />);
-
-    expect(view.getByTestId('today-path').children).toHaveLength(plan.lessonIds.length);
-    expect(view.getByTestId('today-path-lesson-0').props.accessibilityLabel).toBe(`Lesson 1, ${getScene(plan.lessonIds[0]!)!.title}, done`);
-    expect(view.getByTestId('today-path-done-0')).toBeTruthy();
-    expect(view.getByTestId('today-path-lesson-3').props.accessibilityLabel).toBe(`Lesson 4, ${getScene(plan.lessonIds[3]!)!.title}, later`);
-    expect(view.queryByTestId('today-path-done-3')).toBeNull();
-    // The current lesson is the rust pill, in its own place on the path.
+    const card = within(view.getByTestId('today-next-card'));
+    expect(card.getByText('Ask how someone is')).toBeTruthy();
+    expect(card.getByTestId('today-lesson-art', { includeHiddenElements: true }).props.source).toEqual([lessonArt(plan.lessonIds[2]!)]);
+    expect(view.getByTestId('today-path').children).toHaveLength(plan.lessonIds.length - 3);
+    expect(view.queryByTestId('today-path-lesson-0')).toBeNull();
     expect(view.queryByTestId('today-path-lesson-2')).toBeNull();
-    const current = within(view.getByTestId('today-path-row-2')).getByTestId('today-next-row');
-    expect(StyleSheet.flatten(current.props.style).backgroundColor).toBe(colors.brand);
-    expect(within(current).getByText(getScene(plan.lessonIds[2]!)!.title)).toBeTruthy();
-
-    // Any other lesson on the path opens from its pill.
-    await fireEvent.press(view.getByTestId('today-path-lesson-0'));
-    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: plan.lessonIds[0] } });
-    await fireEvent.press(view.getByTestId('today-path-lesson-3'));
+    const next = view.getByTestId('today-path-lesson-3');
+    expect(next.props.accessibilityLabel).toBe(`Lesson 4, ${getScene(plan.lessonIds[3]!)!.title}`);
+    expect(within(next).getByTestId('today-art-plan-essentials-04', { includeHiddenElements: true }).props.source).toEqual([lessonArt(plan.lessonIds[3]!)]);
+    expect(view.getAllByTestId(/^today-path-connector-\d+$/, { includeHiddenElements: true })).toHaveLength(plan.lessonIds.length - 4);
+    await fireEvent.press(next);
     expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: plan.lessonIds[3] } });
   });
 
-  it('connects the path and makes the current and upcoming states visible without changing the controls', async () => {
-    mockAppState.phrases = [];
+  it('keeps unfinished lessons available even if a learner skipped ahead', async () => {
+    mockAppState.sceneProgress = { 'plan-essentials-03': { completions: 0, lastBeatIndex: 3 } };
     const view = await render(<HomeScreen />);
-    const lessons = lessonPlans.find((plan) => plan.id === 'essentials')!.lessonIds;
-    const connectors = view.getAllByTestId(/^today-path-connector-\d+$/, { includeHiddenElements: true });
-    expect(connectors.map((node) => node.props.testID)).toEqual(lessons.slice(1).map((_, index) => `today-path-connector-${index}`));
-    expect(view.getByTestId('today-path-play', { includeHiddenElements: true })).toBeTruthy();
-    expect(view.getByTestId('today-path-number-1', { includeHiddenElements: true })).toBeTruthy();
-    expect(view.queryByTestId('today-next-card')).toBeNull();
+    expect(view.getByTestId('today-path-lesson-0')).toBeTruthy();
+    expect(view.getByTestId('today-path-lesson-1')).toBeTruthy();
+    expect(view.queryByTestId('today-path-lesson-2')).toBeNull();
+    expect(view.getByTestId('today-path-lesson-3')).toBeTruthy();
   });
 
-  it('gives every pill the same width and staggers them into a winding path', async () => {
+  it('keeps the path winding under the card', async () => {
     const view = await render(<HomeScreen />);
-
-    const pills = ['today-next-row', 'today-path-lesson-1', 'today-path-lesson-2', 'today-path-lesson-3'].map((id) => StyleSheet.flatten(view.getByTestId(id).props.style));
+    const pills = [1, 2, 3].map((index) => StyleSheet.flatten(view.getByTestId(`today-path-lesson-${index}`).props.style));
     expect(new Set(pills.map((pill) => pill.width)).size).toBe(1);
-    expect(pills.map((pill) => pill.marginLeft)).toEqual([64, 32, 0, 32]);
+    expect(pills.map((pill) => pill.marginLeft)).toEqual([4, 36, 4]);
   });
 
-  it('opens the current step’s details and start button from its pill, and closes them again', async () => {
-    mockAppState.phrases = [];
+  it('offers Start and Preview separately without expanding the lesson', async () => {
     const view = await render(<HomeScreen />);
-
-    const pill = view.getByTestId('today-next-row');
-    expect(pill.props.accessibilityState).toEqual({ expanded: false });
-    expect(view.queryByTestId('today-next-card')).toBeNull();
-    expect(mockRouterPush).not.toHaveBeenCalled();
-
-    await fireEvent.press(pill);
-    expect(view.getByTestId('today-next-row').props.accessibilityState).toEqual({ expanded: true });
-    expect(view.getByTestId('today-next-card')).toBeTruthy();
-    expect(mockRouterPush).not.toHaveBeenCalled();
-
-    await fireEvent.press(view.getByTestId('today-next-row'));
-    expect(view.queryByTestId('today-next-card')).toBeNull();
+    expect(view.getByText('A warm hello')).toBeTruthy();
+    expect(view.getByText('Lesson 1 · 3 min')).toBeTruthy();
+    await fireEvent.press(view.getByTestId('today-preview'));
+    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-01', entry: 'preview' } });
+    await fireEvent.press(view.getByTestId('today-next-step'));
+    expect(mockRouterPush).toHaveBeenLastCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-01', entry: 'start' } });
   });
 
-  it('starts the day with review when phrases are due and previews them', async () => {
-    mockAppState.phrases = [
-      { en: 'Hello', hi: 'नमस्ते', latin: 'namaste' },
-      { en: 'Thank you', hi: 'धन्यवाद', latin: 'Dhanyavaad' },
-      { en: 'How much is it?', hi: 'कितने का है?', latin: 'Kitne ka hai?' },
-      { en: 'Water, please', hi: 'पानी, कृपया', latin: 'Paani, kripya' },
-    ];
-    const view = await renderOpen();
-
-    const card = view.getByTestId('today-next-card');
-    expect(within(card).getByText('STEP 1 OF 3 · REVIEW')).toBeTruthy();
-    expect(within(view.getByTestId('today-next-row')).getByText('Review your phrases')).toBeTruthy();
-    // The pill carries the review, so the round side button waits.
-    expect(view.queryByTestId('today-review')).toBeNull();
-    expect(within(card).getByText('4 phrases due. A quick recall keeps them fresh.')).toBeTruthy();
-    const preview = view.getByTestId('today-review-preview');
-    expect(preview.children).toHaveLength(3);
-    expect(within(preview).queryByText('पानी, कृपया')).toBeNull();
-    const lastChip = preview.children[2] as unknown as { props: { style: StyleProp<ViewStyle> } };
-    expect(StyleSheet.flatten(lastChip.props.style).opacity).toBe(0.5);
-
-    const start = view.getByTestId('today-next-step');
-    expect(start.props.accessibilityLabel).toBe('Start review, Review your phrases, 5 of 10 min today');
-    await fireEvent.press(start);
+  it('shows all due phrases in a separate row without displacing the current lesson', async () => {
+    mockAppState.phrases = Array.from({ length: 7 }, (_, index) => ({ en: 'Hello', hi: 'नमस्ते' + index, latin: 'Namaste' }));
+    const view = await render(<HomeScreen />);
+    expect(view.getByText('7 phrases due')).toBeTruthy();
+    expect(view.getByText('Review now')).toBeTruthy();
+    expect(view.getByText('A warm hello')).toBeTruthy();
+    await fireEvent.press(view.getByLabelText('Review 7 phrases'));
     expect(mockRouterPush).toHaveBeenCalledWith('/review');
   });
 
-  it('previews romanized phrases and lesson word chips for Latin-script learners', async () => {
-    Object.assign(mockAppState, { learnerProfile: { completed: true, scriptPreference: 'latin' } });
-    try {
-      const view = await renderOpen();
-      const preview = view.getByTestId('today-review-preview');
-      expect(within(preview).getByText(/^namaste$/i)).toBeTruthy();
-      expect(within(preview).queryByText('नमस्ते')).toBeNull();
-      await view.unmount();
-
-      mockAppState.phrases = [];
-      const lessonView = await renderOpen();
-      const words = lessonView.getByTestId('today-lesson-words');
-      const renderedWords = within(words).getAllByRole('text').map((node) => String(node.props.children));
-      expect(renderedWords.length).toBeGreaterThan(0);
-      expect(renderedWords.every((word) => !/[ऀ-ॿ]/u.test(word))).toBe(true);
-    } finally {
-      delete (mockAppState as { learnerProfile?: unknown }).learnerProfile;
-    }
-  });
-
-  it('moves to the next lesson once review is done, from real scene data', async () => {
-    mockAppState.reviewStreakDays = [dateKey()];
-    const scene = getScene('plan-essentials-01')!;
-    const view = await renderOpen();
-
-    const card = view.getByTestId('today-next-card');
-    expect(within(card).getByText('STEP 2 OF 3 · NEXT LESSON')).toBeTruthy();
-    expect(within(view.getByTestId('today-next-row')).getByText('A warm hello')).toBeTruthy();
-    // The subtitle names the phrase being taught instead of repeating the title.
-    expect(within(card).getByText(`New phrase: “${scene.subtitle.replace(/[.!?]$/u, '')}”`)).toBeTruthy();
-    for (const word of scene.words) expect(within(view.getByTestId('today-lesson-words')).getAllByText(word).length).toBeGreaterThanOrEqual(1);
-
-    await fireEvent.press(view.getByTestId('today-next-step'));
-    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-01' } });
-  });
-
-  it('offers due phrases on a round button beside the path once review is no longer the current step', async () => {
+  it('keeps the review row available after today’s first review if another phrase is due', async () => {
     mockAppState.reviewStreakDays = [dateKey()];
     const view = await render(<HomeScreen />);
-
     const review = view.getByTestId('today-review');
     expect(review.props.accessibilityLabel).toBe('Review 1 phrase');
-    expect(within(review).getByText('1')).toBeTruthy();
-    expect(StyleSheet.flatten(review.props.style)).toMatchObject({ width: layout.pathPillMinHeight, height: layout.pathPillMinHeight });
-    // It sits in the free space beside the left-most pill.
-    expect(within(view.getByTestId('today-path-row-2')).getByTestId('today-review')).toBeTruthy();
-
+    expect(within(review).getByText('1 phrase due')).toBeTruthy();
+    expect(StyleSheet.flatten(review.props.style).minHeight).toBeGreaterThanOrEqual(layout.touchTarget);
     await fireEvent.press(review);
     expect(mockRouterPush).toHaveBeenCalledWith('/review');
   });
 
-  it.each([360, 393])('keeps the expanded step and review row above Asha at %i points', async (width) => {
+  it.each([[360, 740], [393, 852], [430, 932]])('keeps the path clear of Asha at %i by %i points', async (width, height) => {
     mockAppState.reviewStreakDays = [dateKey()];
-    const size = { ...Dimensions.get('window'), width };
+    const size = { ...Dimensions.get('window'), width, height, fontScale: 1 };
     const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(size);
     try {
-      const view = await renderOpen();
+      const view = await render(<HomeScreen />);
       expect(view.getByTestId('today-next-step')).toBeTruthy();
       expect(view.getByTestId('today-review')).toBeTruthy();
       const list = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style);
       const bubble = StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style);
-      expect(list.marginBottom ?? 0).toBeGreaterThanOrEqual(bubble.bottom + bubble.height);
+      if (height < 800) {
+        expect(list.marginBottom).toBeGreaterThanOrEqual(bubble.bottom + bubble.height);
+      } else {
+        const row = StyleSheet.flatten(view.getByTestId('today-path-lesson-2').props.style);
+        expect(spacing.gutter + row.marginLeft + row.maxWidth + spacing.sm).toBeLessThanOrEqual(width - bubble.right - bubble.width);
+      }
     } finally {
       dimensions.mockRestore();
     }
@@ -386,16 +317,15 @@ describe('HomeScreen primary journey', () => {
     mockLargeText = true;
     mockAppState.reviewStreakDays = [dateKey()];
     const view = await render(<HomeScreen />);
-    const review = StyleSheet.flatten(view.getByTestId('today-review').props.style);
-    expect(review.marginBottom ?? 0).toBeGreaterThan(0);
+    expect(view.getByTestId('today-review')).toBeTruthy();
+    expect(within(view.getByTestId('today-next-card')).queryByTestId('today-review')).toBeNull();
   });
 
   it('skips review when nothing is due', async () => {
     mockAppState.phrases = [];
-    const view = await renderOpen();
+    const view = await render(<HomeScreen />);
 
-    expect(view.getByText('STEP 1 OF 2 · NEXT LESSON')).toBeTruthy();
-    expect(view.queryByTestId('today-review-preview')).toBeNull();
+    expect(view.getByText('Start lesson')).toBeTruthy();
     expect(view.queryByTestId('today-review')).toBeNull();
   });
 
@@ -403,13 +333,11 @@ describe('HomeScreen primary journey', () => {
     mockAppState.phrases = [];
     mockAppState.practiceHistory = [{ answers: 10, correct: 9, date: dateKey(), reviews: 0, seconds: 300 }];
     mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 1 } };
-    const view = await renderOpen();
+    const view = await render(<HomeScreen />);
 
-    const card = view.getByTestId('today-next-card');
-    expect(within(card).getByText('STEP 2 OF 2 · SPEAK')).toBeTruthy();
-    expect(within(view.getByTestId('today-next-row')).getByText('Say it out loud')).toBeTruthy();
-    expect(within(card).getByText('Try today’s lesson lines out loud in a short chat with Asha.')).toBeTruthy();
-    const nextStep = view.getByTestId('today-next-step');
+    expect(view.getByText('Say your name')).toBeTruthy();
+    expect(view.getByText('Try today’s lesson lines out loud in a short chat with Asha.')).toBeTruthy();
+    const nextStep = view.getByTestId('today-practice-asha');
     expect(within(nextStep).getByText('Practice with Asha')).toBeTruthy();
     expect(nextStep.props.accessibilityHint).toBe('Opens the Asha screen');
 
@@ -424,9 +352,9 @@ describe('HomeScreen primary journey', () => {
     mockAshaSession.available = true;
     mockAshaSession.minimized = true;
     mockAshaSession.status = 'ready';
-    const view = await renderOpen();
+    const view = await render(<HomeScreen />);
 
-    await fireEvent.press(view.getByTestId('today-next-step'));
+    await fireEvent.press(view.getByTestId('today-practice-asha'));
 
     expect(mockExpand).toHaveBeenCalledTimes(1);
     expect(mockRouterPush).not.toHaveBeenCalled();
@@ -438,18 +366,18 @@ describe('HomeScreen primary journey', () => {
     mockAppState.practice = { chaiDone: false, date: dateKey(), liveDone: true, seconds: 600 };
     mockAppState.practiceHistory = [{ answers: 10, correct: 9, date: dateKey(), reviews: 0, seconds: 600 }];
     mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 1 } };
-    const view = await renderOpen();
+    const view = await render(<HomeScreen />);
 
-    expect(view.getByText('DONE FOR TODAY')).toBeTruthy();
+    expect(view.getByText('Say your name')).toBeTruthy();
     expect(view.getByText('Shabaash!')).toBeTruthy();
     expect(view.getByText('Today’s practice is complete. 7 days in a row. More is optional.')).toBeTruthy();
 
     await fireEvent.press(view.getByTestId('today-next-step'));
-    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-02' } });
+    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-02', entry: 'start' } });
   });
 
   it('keeps the step’s button white on the rust card, with no other filled button', async () => {
-    const view = await renderOpen();
+    const view = await render(<HomeScreen />);
 
     expect(StyleSheet.flatten(view.getByTestId('today-next-card').props.style).backgroundColor).toBe(colors.brand);
     expect(StyleSheet.flatten(view.getByTestId('today-next-step').props.style).backgroundColor).toBe(colors.white);
@@ -465,25 +393,25 @@ describe('HomeScreen primary journey', () => {
     });
 
     it('welcomes the learner with one first step and no streak chip or minutes', async () => {
-      const view = await renderOpen();
+      const view = await render(<HomeScreen />);
 
       expect(view.queryByTestId('today-streak')).toBeNull();
       expect(view.getByTestId('today-settings')).toBeTruthy();
-      expect(view.getByText('YOUR FIRST STEP')).toBeTruthy();
-      expect(view.getByTestId('today-goal-value').props.children.join('')).toBe('0 of 10 lessons');
-      expect(view.getByTestId('today-next-step').props.accessibilityLabel).toBe('Start lesson, A warm hello, about 4 min');
+      expect(view.getByTestId('today-goal-value').props.children).toBe('Your first Hindi lesson');
+      expect(view.queryByTestId('today-ring-fill', { includeHiddenElements: true })).toBeNull();
+      expect(view.getByTestId('today-next-step').props.accessibilityLabel).toBe('Start lesson, A warm hello, 3 min');
     });
 
     it('ends as soon as a lesson is started, and a 0-day streak then shows the chip', async () => {
       mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 0, lastBeatIndex: 1 } };
-      const view = await renderOpen();
+      const view = await render(<HomeScreen />);
 
       expect(view.getByTestId('today-streak')).toBeTruthy();
-      expect(view.queryByText('YOUR FIRST STEP')).toBeNull();
+      expect(view.queryByText('Your first Hindi lesson')).toBeNull();
     });
   });
 
-  it('shows a See all lessons link under the path', async () => {
+  it('shows a See all lessons link beside Up next', async () => {
     const view = await render(<HomeScreen />);
 
     await fireEvent.press(view.getByTestId('today-all-lessons'));
@@ -495,24 +423,37 @@ describe('HomeScreen primary journey', () => {
     const view = await render(<HomeScreen />);
 
     expect(within(view.getByTestId('today-current-plan')).getByText('Plan 2')).toBeTruthy();
-    expect(view.getByLabelText('Make a connection, plan 2 of 10, 0 of 10 lessons complete')).toBeTruthy();
+    expect(view.getByLabelText('Make a connection, plan 2 of 10, 0 of 10 lessons complete, 5 of 10 min today')).toBeTruthy();
+  });
+
+  it('offers Start instead of promising a turn from an obsolete lesson', async () => {
+    mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 0, lastBeatIndex: 1, attempt: { turns: 10, total: 1 } } };
+    const view = await render(<HomeScreen />);
+    expect(view.getByText('Start lesson')).toBeTruthy();
+    expect(view.getByText('Lesson 1 · 3 min')).toBeTruthy();
+  });
+
+  it('keeps a completed course reviewable with no empty Up next heading', async () => {
+    mockAppState.sceneProgress = Object.fromEntries(lessonPlans.flatMap(plan => plan.lessonIds.map(id => [id, { completions: 1 }])));
+    const view = await render(<HomeScreen />);
+    expect(view.queryByText('Up next')).toBeNull();
+    expect(view.getByText('Review lesson')).toBeTruthy();
+    expect(view.getByText('See all lessons')).toBeTruthy();
   });
 
   it('prioritizes the most recently practiced unfinished lesson and its plan', async () => {
     mockAppState.phrases = [];
     mockAppState.sceneProgress = {
       'plan-essentials-03': { completions: 0, lastBeatIndex: 2, lastPracticedAt: '2026-07-20T12:00:00.000Z' },
-      'plan-connection-02': { completions: 0, lastBeatIndex: 1, lastPracticedAt: '2026-07-21T12:00:00.000Z' },
+      'plan-connection-02': { completions: 0, lastBeatIndex: 1, attempt: { turns: 7, total: 1 }, lastPracticedAt: '2026-07-21T12:00:00.000Z' },
     };
-    const view = await renderOpen();
+    const view = await render(<HomeScreen />);
 
-    expect(view.getByText('STEP 1 OF 2 · CONTINUE LESSON')).toBeTruthy();
+    expect(view.getByText('Continue')).toBeTruthy();
+    expect(view.getByText('Lesson 2 · Hear it')).toBeTruthy();
     expect(view.getByText('Say you are new')).toBeTruthy();
-    expect(view.getByLabelText('Make a connection, plan 2 of 10, lesson 2 in progress, 0 of 10 lessons complete')).toBeTruthy();
-    // The rust pill sits where lesson 2 belongs on the path.
-    expect(within(view.getByTestId('today-path-row-1')).getByTestId('today-next-row')).toBeTruthy();
-
+    expect(view.getByLabelText('Make a connection, plan 2 of 10, 0 of 10 lessons complete, 5 of 10 min today')).toBeTruthy();
     await fireEvent.press(view.getByTestId('today-next-step'));
-    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-connection-02' } });
+    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-connection-02', entry: 'start' } });
   });
 });
