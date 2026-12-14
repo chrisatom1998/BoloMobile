@@ -530,16 +530,9 @@ export async function createLiveCall(input: LiveCallInput, signal?: AbortSignal)
       ? { clientTools: true, ...(input.inlineCorrections === false ? {} : { inlineCorrections: true }) }
       : {}),
   };
-  const baseUrl = getBoloLiveApiUrl();
-  try {
-    return await post('/api/live-call', body, isLiveCallResponse, signal, baseUrl);
-  } catch (error) {
-    // A connection that went stale while the phone sat idle fails at once. That try
-    // never reached the server, so one more is safe. A timeout may have started a
-    // session upstream, so it is not repeated.
-    if (signal?.aborted || boloApiErrorKind(error) !== 'network') throw error;
-    return post('/api/live-call', body, isLiveCallResponse, signal, baseUrl);
-  }
+  // Starting a call is not repeated automatically: a dropped answer may already have
+  // opened a session and spent the learner's hourly allowance upstream.
+  return post('/api/live-call', body, isLiveCallResponse, signal, getBoloLiveApiUrl());
 }
 
 export function requestAiVoiceAudio(text: string, signal?: AbortSignal, language?: AshaResponseLanguage) {

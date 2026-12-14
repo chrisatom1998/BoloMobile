@@ -191,23 +191,11 @@ describe('Bolo API shared failure boundary', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('retries starting a live call once only when the connection drops before reaching the server', async () => {
-    const answer = { answerSdp: offerSdp, sessionId: 'session-1' };
-    let calls = 0;
+  it('never repeats starting a live call, since a dropped answer may already have opened a session', async () => {
     globalThis.fetch = jest.fn(async () => {
-      calls += 1;
-      if (calls === 1) throw new TypeError('Network request failed');
-      return response({ ok: true, status: 200, payload: answer });
+      throw new TypeError('Network request failed');
     }) as unknown as typeof fetch;
-    await expect(createLiveCall({ clientId: 'client-12345678', offerSdp, responseLanguage: 'en' })).resolves.toMatchObject({ sessionId: 'session-1' });
-    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
-
-    // A timeout may have started a session upstream, so it is not repeated.
-    jest.useFakeTimers();
-    installPendingFetch();
-    const timedOut = createLiveCall({ clientId: 'client-12345678', offerSdp, responseLanguage: 'en' }).catch((cause: unknown) => cause);
-    await jest.advanceTimersByTimeAsync(30_000);
-    expect(await timedOut).toMatchObject({ kind: 'timeout' });
+    await expect(createLiveCall({ clientId: 'client-12345678', offerSdp, responseLanguage: 'en' })).rejects.toMatchObject({ kind: 'network' });
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
