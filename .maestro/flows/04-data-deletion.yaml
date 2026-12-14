@@ -23,6 +23,10 @@ tags:
 - extendedWaitUntil:
     visible: "Bolo data deleted"
     timeout: 35000
+- tapOn: "OK"
+- extendedWaitUntil:
+    visible: "Hear this"
+    timeout: 15000
 - stopApp
 - launchApp:
     arguments:

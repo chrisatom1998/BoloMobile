@@ -98,16 +98,19 @@ function FloatingAshaBubbleSlot(props: ComponentProps<typeof FloatingAshaBubble>
 }
 
 /**
- * iOS: a separate window above the native tab bar and stack. Elsewhere FullWindowOverlay is a plain
- * in-flow View that would push the bubble below the screen, so use an absolute layer instead.
+ * Only the iOS overlay creates a separate window that needs its own gesture root.
+ * On Android a second full-screen gesture root intercepts the native tab bar.
+ * The bubble itself is absolutely positioned inside the existing app root.
  */
 function FloatingAshaLayer({ children }: PropsWithChildren) {
-  const layer = (
-    <GestureHandlerRootView pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      {children}
-    </GestureHandlerRootView>
+  if (Platform.OS !== 'ios') return <>{children}</>;
+  return (
+    <FullWindowOverlay>
+      <GestureHandlerRootView pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+        {children}
+      </GestureHandlerRootView>
+    </FullWindowOverlay>
   );
-  return Platform.OS === 'ios' ? <FullWindowOverlay>{layer}</FullWindowOverlay> : layer;
 }
 
 function FloatingAshaRouter({ navigateRef }: { navigateRef: MutableRefObject<() => void> }) {
@@ -183,7 +186,17 @@ function AshaVoiceSessionHost({
       // this connection can create a new active record.
       await ensureAshaSessionLogLoaded();
       if (signal.aborted) return;
-      await listenersRef.current?.onConnectionStart?.(signal);
+      const start = listenersRef.current?.onConnectionStart;
+      if (start) return start(signal);
+      // A call outside the Asha tab also needs a durable copy of the open
+      // chat before the first caption can replace it.
+      const messages = appRef.current.chatHistory;
+      const saved = messages.length === 0 || await archiveAshaChat(messages);
+      if (signal.aborted) return;
+      if (!saved || messages !== appRef.current.chatHistory || !await appRef.current.clearChatHistory()) {
+        throw new Error('Bolo could not save your previous chat. Please try again.');
+      }
+      snapshotIdsRef.current.current = [];
     },
     getHistory: () => listenersRef.current?.getHistory?.(),
     onError: (message: string, details?: RealtimeErrorDetails) => listenersRef.current?.onError?.(message, details),
@@ -214,9 +227,6 @@ function AshaVoiceSessionHost({
     });
   }, [onVoice, voice.disconnect, voice.finishTurn, voice.isPlaying, voice.microphoneEnabled, voice.startTurn, voice.status]);
 
-  // The Asha screen clears the previous chat when it starts a call. If it is
-  // not listening, clear at the start of the connection — before captions
-  // arrive — and keep whatever was stored once the call is ready.
   useEffect(() => {
     const status = voice.status;
     const previous = previousStatusRef.current;
@@ -225,13 +235,6 @@ function AshaVoiceSessionHost({
       finishLiveLineChecks();
     }
     if (listenersRef.current) return;
-    const ids = snapshotIdsRef.current;
-    if (status === 'connecting' && previous === 'disconnected') {
-      ids.current = [];
-      // The chat this call replaces moves to Chat history instead of being lost.
-      void archiveAshaChat(appRef.current.chatHistory);
-      void appRef.current.clearChatHistory();
-    }
     if (previous === 'connecting' && status !== 'connecting' && status !== 'disconnected') {
       observe('voice_connection_succeeded');
       void stopSpeaking();

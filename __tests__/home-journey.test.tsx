@@ -1,14 +1,16 @@
-// Keep built-in journey fixtures independent of locally imported lessons.
-jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
-
 import { fireEvent, render, within } from '@testing-library/react-native';
 import { Dimensions, StyleSheet } from 'react-native';
 
+import HomeScreen from '../src/app/(tabs)/index';
 import { lessonPlans } from '../src/data/lesson-plans';
 import { getScene } from '../src/data/scenes';
 import { lessonArt } from '../src/lib/lesson-art';
 import { dateKey } from '../src/lib/storage';
+import type { SceneAttempt } from '../src/state/app-state-types';
 import { colors, layout, spacing } from '../src/theme';
+
+// Keep built-in journey fixtures independent of locally imported lessons.
+jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
 
 const mockRouterPush = jest.fn();
 const mockSetGoal = jest.fn();
@@ -25,7 +27,7 @@ const mockAppState = {
   sceneProgress: {} as Record<string, {
     completions: number;
     lastBeatIndex?: number;
-    attempt?: { turns: number; total: number; skippedBeats?: number[] };
+    attempt?: SceneAttempt;
     weakPhrases?: string[];
     lastPracticedAt?: string | null;
   }>,
@@ -64,7 +66,12 @@ jest.mock('@/state/asha-voice-session', () => ({
   useAshaVoiceSession: () => mockAshaSession,
 }));
 
-import HomeScreen from '../src/app/(tabs)/index';
+function savedAttempt(turns: number, total: number, skippedBeats: number[] = []): SceneAttempt {
+  return {
+    id: 'attempt', turns, total, skippedBeats, correct: total, score: total * 50,
+    seconds: 30, weakPhrases: [], answeredBeatIndex: total + skippedBeats.length - 1,
+  };
+}
 
 function essentialsDone(count: number) {
   return Object.fromEntries(Array.from({ length: count }, (_, index) => [
@@ -247,7 +254,7 @@ describe('HomeScreen primary journey', () => {
   });
 
   it('keeps unfinished lessons available even if a learner skipped ahead', async () => {
-    mockAppState.sceneProgress = { 'plan-essentials-03': { completions: 0, lastBeatIndex: 3 } };
+    mockAppState.sceneProgress = { 'plan-essentials-03': { completions: 0, lastBeatIndex: 3, attempt: savedAttempt(7, 3) } };
     const view = await render(<HomeScreen />);
     expect(view.getByTestId('today-path-lesson-0')).toBeTruthy();
     expect(view.getByTestId('today-path-lesson-1')).toBeTruthy();
@@ -286,7 +293,7 @@ describe('HomeScreen primary journey', () => {
     mockAppState.phrases = [];
     mockAppState.sceneProgress = {
       chai: { completions: 1, weakPhrases: ['एक चाय दीजिए।'] },
-      'plan-essentials-01': { completions: 0, lastBeatIndex: 2, attempt: { turns: 3, total: 1, skippedBeats: [1] } },
+      'plan-essentials-01': { completions: 0, lastBeatIndex: 2, attempt: savedAttempt(3, 1, [1]) },
     };
     const view = await render(<HomeScreen />);
     expect(view.getByText('Continue')).toBeTruthy();
@@ -418,7 +425,7 @@ describe('HomeScreen primary journey', () => {
     });
 
     it('ends as soon as a lesson is started, and a 0-day streak then shows the chip', async () => {
-      mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 0, lastBeatIndex: 1 } };
+      mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 0, lastBeatIndex: 1, attempt: savedAttempt(3, 1) } };
       const view = await render(<HomeScreen />);
 
       expect(view.getByTestId('today-streak')).toBeTruthy();
@@ -442,10 +449,17 @@ describe('HomeScreen primary journey', () => {
   });
 
   it('offers Start instead of promising a turn from an obsolete lesson', async () => {
-    mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 0, lastBeatIndex: 1, attempt: { turns: 10, total: 1 } } };
+    mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 0, lastBeatIndex: 1, attempt: savedAttempt(10, 1) } };
     const view = await render(<HomeScreen />);
     expect(view.getByText('Start lesson')).toBeTruthy();
     expect(view.getByText('Lesson 1 · 3 min')).toBeTruthy();
+  });
+
+  it('continues a later lesson after answering the first prompt and leaving before Continue', async () => {
+    mockAppState.sceneProgress = { 'plan-essentials-03': { completions: 0, lastBeatIndex: 0, attempt: savedAttempt(7, 1) } };
+    const view = await render(<HomeScreen />);
+    await fireEvent.press(view.getByLabelText('Continue, Ask how someone is, Hear it'));
+    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-03', entry: 'start' } });
   });
 
   it('keeps a completed course reviewable with no empty Up next heading', async () => {
@@ -459,8 +473,8 @@ describe('HomeScreen primary journey', () => {
   it('prioritizes the most recently practiced unfinished lesson and its plan', async () => {
     mockAppState.phrases = [];
     mockAppState.sceneProgress = {
-      'plan-essentials-03': { completions: 0, lastBeatIndex: 2, lastPracticedAt: '2026-07-20T12:00:00.000Z' },
-      'plan-connection-02': { completions: 0, lastBeatIndex: 1, attempt: { turns: 7, total: 1 }, lastPracticedAt: '2026-07-21T12:00:00.000Z' },
+      'plan-essentials-03': { completions: 0, lastBeatIndex: 2, attempt: savedAttempt(7, 2), lastPracticedAt: '2026-07-20T12:00:00.000Z' },
+      'plan-connection-02': { completions: 0, lastBeatIndex: 1, attempt: savedAttempt(7, 1), lastPracticedAt: '2026-07-21T12:00:00.000Z' },
     };
     const view = await render(<HomeScreen />);
 

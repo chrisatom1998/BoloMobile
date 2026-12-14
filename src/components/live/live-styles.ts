@@ -112,6 +112,8 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   inviteRingCompact: { width: 132, height: 132 },
   talkButton: { minHeight: 52, alignSelf: 'stretch', borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.brand, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg },
   talkButtonText: { ...type.label, color: c.white, textAlign: 'center' },
+  typeButton: { backgroundColor: c.paperRaised, borderWidth: 1, borderColor: c.lineStrong },
+  typeButtonText: { color: c.ink },
   micDenied: { alignSelf: 'stretch', alignItems: 'center', gap: spacing.sm },
   liveControls: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', alignItems: 'center', gap: spacing.lg, flex: 1, justifyContent: 'space-between' },
   liveControlsResting: { gap: spacing.md },

@@ -15,6 +15,7 @@ type Props = {
 
 export type LiveComposerHandle = {
   focus: () => void;
+  keepUnsent: (text: string) => void;
 };
 
 /**
@@ -25,11 +26,6 @@ export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function 
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const inputRef = useRef<TextInput>(null);
-  useImperativeHandle(ref, () => ({
-    focus() {
-      inputRef.current?.focus();
-    },
-  }), []);
   const composerScale = Math.min(fontScale, layout.composerFontScaleCap);
   const accessibilityComposer = fontScale >= layout.accessibilityFontScale;
   const composerPad = spacing.lg + spacing.lg + layout.composerLineSlack;
@@ -45,6 +41,14 @@ export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function 
   const sendingRef = useRef(false);
   const draftRevisionRef = useRef(0);
   const mountedRef = useRef(true);
+  useImperativeHandle(ref, () => ({
+    focus() {
+      inputRef.current?.focus();
+    },
+    keepUnsent(text) {
+      if (mountedRef.current) setInput((current) => current || text);
+    },
+  }), []);
   const locked = disabled || sending;
   const sendDisabled = locked || !input.trim();
 

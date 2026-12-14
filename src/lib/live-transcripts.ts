@@ -23,7 +23,14 @@ export function createLiveTranscriptStore(prefix: string) {
   let nextArrival = 0;
   let nextId = 0;
   let rows: LiveTranscriptRow[] = [];
+  let awaitingNewInput = false;
   return {
+    // Clear the grouping window as well as the visible lines. Repeated events
+    // still count as seen and new lines keep unique IDs within this session.
+    clear() {
+      rows = [];
+      awaitingNewInput = true;
+    },
     append(speaker: LiveTranscriptRow['speaker'], fragment: LiveTranscriptFragment) {
       if (!fragment.delta || !Number.isFinite(fragment.start_ms) || !Number.isFinite(fragment.end_ms)
         || fragment.start_ms < 0 || fragment.end_ms < fragment.start_ms) return null;
@@ -31,6 +38,8 @@ export function createLiveTranscriptStore(prefix: string) {
       if (seen.has(key)) return null;
       seen.add(key);
       if (seen.size > 8_000) seen.delete(seen.values().next().value!);
+      if (awaitingNewInput && speaker === 'asha') return null;
+      awaitingNewInput = false;
       const matching = rows.filter((row) => row.speaker === speaker && row.fragments.length < 200
         && fragment.start_ms <= row.endMs + CAPTION_GROUP_GAP_MS
         && fragment.end_ms >= row.startMs - CAPTION_GROUP_GAP_MS);

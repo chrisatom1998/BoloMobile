@@ -55,10 +55,10 @@ type LocalStorage = {
 };
 
 // Lazy like observability: pure UI tests import the capture hooks without a native bridge.
-function storage(): LocalStorage {
+function storage(onUnavailable?: (key: string) => void): LocalStorage {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const asyncStorage = (require('@react-native-async-storage/async-storage') as { default: LocalStorage }).default;
-  return wrapSensitiveStorage(asyncStorage);
+  return wrapSensitiveStorage(asyncStorage, onUnavailable);
 }
 
 async function allSessionKeys(): Promise<string[]> {
@@ -67,8 +67,7 @@ async function allSessionKeys(): Promise<string[]> {
   return keys.filter(isAshaSessionKey);
 }
 
-async function readMany(keys: string[]): Promise<[string, string | null][]> {
-  const store = storage();
+async function readMany(keys: string[], store: LocalStorage): Promise<[string, string | null][]> {
   if (typeof store.multiGet === 'function') return (await store.multiGet(keys)).map(([key, value]) => [key, value]);
   return Promise.all(keys.map(async (key): Promise<[string, string | null]> => [key, await store.getItem(key)]));
 }
@@ -97,6 +96,7 @@ let activeId: string | null = null;
 const unpublished = new Set<string>();
 let hydration: Promise<void> | null = null;
 let hydrated = false;
+let incompleteRead = false;
 let generation = 0;
 let writeTail: Promise<void> = Promise.resolve();
 const queuedRecordWrites = new Set<string>();
@@ -158,7 +158,8 @@ function scheduleRecordWrite(id: string) {
 }
 
 function scheduleIndexWrite() {
-  if (indexWriteQueued) return;
+  // Keep the last complete index until every encrypted record can be read.
+  if (indexWriteQueued || incompleteRead) return;
   indexWriteQueued = true;
   const scheduled = generation;
   void enqueueWrite(async () => {
@@ -243,19 +244,23 @@ function apply(run: () => void) {
 async function hydrate() {
   const startedGeneration = generation;
   const current = () => generation === startedGeneration;
-  let loaded: AshaSessionRecord[] = [];
+  const loaded: AshaSessionRecord[] = [];
+  let incomplete = false;
   let indexedIds: string[] = [];
   const toRemove: string[] = [];
   try {
-    const [indexRaw, orphanKeys] = await Promise.all([storage().getItem(ASHA_SESSION_INDEX_KEY), allSessionKeys()]);
+    const reader = storage(() => { incomplete = true; });
+    const [indexRaw, orphanKeys] = await Promise.all([reader.getItem(ASHA_SESSION_INDEX_KEY), allSessionKeys()]);
     if (!current()) return;
     const entries = sanitizeAshaSessionIndex(indexRaw);
     indexedIds = entries.map((entry) => entry.id);
     // Orphans are records written before their index entry could be published; adopt the valid ones.
     const ids = [...new Set([...indexedIds, ...orphanKeys.map((key) => key.slice(ashaSessionKey('').length))])];
-    const values = ids.length ? await readMany(ids.map(ashaSessionKey)) : [];
+    const values = ids.length ? await readMany(ids.map(ashaSessionKey), reader) : [];
     if (!current()) return;
     for (const [key, value] of values) {
+      // A missing or temporarily locked value is never a reason to delete a key.
+      if (value === null) continue;
       const record = sanitizeAshaSession(value);
       const id = key.slice(ashaSessionKey('').length);
       if (record && record.id === id) loaded.push(record);
@@ -264,11 +269,16 @@ async function hydrate() {
   } catch (error) {
     console.warn('Bolo could not read the Asha session log.', error);
     observe('runtime_error');
-    loaded = [];
+    if (current()) incompleteRead = true;
+    return;
   }
   if (!current()) return;
+  incompleteRead = incomplete;
   const changed: string[] = [];
+  const inMemory = new Set(sessions.map((record) => record.id));
   const recovered = loaded.flatMap((record) => {
+    // A call may have started since a failed read. Never mark that call as crashed.
+    if (inMemory.has(record.id)) return [];
     const next = recoverActiveAshaSession(record);
     if (!next) {
       toRemove.push(record.id);
@@ -277,21 +287,22 @@ async function hydrate() {
     if (next !== record) changed.push(next.id);
     return [next];
   });
-  const kept = pruneAshaSessions(recovered, new Date());
+  const available = [...publishedSessions(), ...recovered];
+  const kept = pruneAshaSessions(available, new Date());
   const keptIds = new Set(kept.map((session) => session.id));
-  recovered.filter((session) => !keptIds.has(session.id)).forEach((session) => toRemove.push(session.id));
-  replaceSessions(kept);
+  available.filter((session) => !keptIds.has(session.id)).forEach((session) => toRemove.push(session.id));
+  replaceSessions(sortAshaSessions([...kept, ...sessions.filter((session) => unpublished.has(session.id))]));
   const indexChanged = JSON.stringify(indexedIds) !== JSON.stringify(kept.map((session) => session.id));
   const writes: Promise<void>[] = [];
   for (const id of changed.filter((candidate) => keptIds.has(candidate))) {
     scheduleRecordWrite(id);
     writes.push(writeTail);
   }
-  if (toRemove.length) {
+  if (!incompleteRead && toRemove.length) {
     scheduleRemoval([...new Set(toRemove)]);
     writes.push(writeTail);
   }
-  if (indexChanged) {
+  if (!incompleteRead && indexChanged) {
     scheduleIndexWrite();
     writes.push(writeTail);
   }
@@ -299,11 +310,12 @@ async function hydrate() {
   await Promise.all(writes);
 }
 
-/** Reads and repairs the log once; resolves after recovery is persisted. Later calls resolve immediately. */
+/** Retry a partial read on the next visit, without blocking new calls. */
 export function ensureAshaSessionLogLoaded(): Promise<void> {
   if (hydration) return hydration;
   hydration = hydrate().finally(() => {
     hydrated = true;
+    if (incompleteRead) hydration = null;
     const ops = pendingOps;
     pendingOps = [];
     ops.forEach((op) => {
@@ -339,6 +351,10 @@ export function useAshaSessionLog(): AshaSessionRecord[] {
  */
 function refreshAshaSessionRetention() {
   if (!ashaSessionLogEnabled) return;
+  if (incompleteRead) {
+    void ensureAshaSessionLogLoaded();
+    return;
+  }
   apply(() => {
     enforceRetention();
   });
@@ -411,6 +427,7 @@ export function logAshaSessionTool(outcome: { savedPhrase?: string; lessonId?: s
  */
 export async function clearAshaSessionContent(): Promise<void> {
   await ensureAshaSessionLogLoaded();
+  if (incompleteRead) throw new Error('Bolo could not read every saved session. Try clearing the chat again.');
   const clearedAt = new Date().toISOString();
   // Invalidate queued capture writes so nothing from before the clear lands afterwards.
   generation += 1;
@@ -439,6 +456,7 @@ export async function clearAshaSessionContent(): Promise<void> {
 export async function clearAshaSessionContentForRows(rowIds: readonly string[]): Promise<void> {
   if (!ashaSessionLogEnabled || rowIds.length === 0) return;
   await ensureAshaSessionLogLoaded();
+  if (incompleteRead) throw new Error('Bolo could not read every saved session. Try deleting the chat again.');
   const ids = new Set(rowIds);
   const clearedAt = new Date().toISOString();
   const matching = sessions.filter((session) => session.id !== activeId && session.rows.some((row) => ids.has(row.id)));
@@ -461,6 +479,7 @@ export async function clearAshaSessionContentForRows(rowIds: readonly string[]):
  */
 export function deleteAllAshaSessions(): Promise<void> {
   generation += 1;
+  incompleteRead = false;
   pendingOps = [];
   pendingActive = null;
   activeId = null;

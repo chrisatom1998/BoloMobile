@@ -7,13 +7,21 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SavedTranscriptRows, savedTranscriptText, useSavedTranscriptScript } from '@/components/saved-transcript-rows';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { showAppAlert } from '@/lib/app-alert';
-import { MAX_ASHA_CHATS, ashaChatHasVoice, ashaChatPreview, ashaChatTitle, type AshaChatRecord } from '@/lib/asha-chat-archive';
+import { MAX_ASHA_CHATS, ashaChatHasVoice, ashaChatPreview, ashaChatTitle, createAshaChatRecord, type AshaChatRecord } from '@/lib/asha-chat-archive';
 import { announceAshaChatSwitch, archiveAshaChat, removeAshaChat, useAshaChats } from '@/lib/asha-chat-archive-store';
 import { ashaSessionLogEnabled } from '@/lib/asha-session-log';
 import { clearAshaSessionContentForRows } from '@/lib/asha-session-log-store';
 import { useAshaVoiceSession } from '@/state/asha-voice-session';
 import { useAppState } from '@/state/app-state';
 import { buttons, layout, makeStyles, radius, spacing, useSharedStyles, useTheme, type, lift } from '@/theme';
+
+// A cold link may open History before the Asha tab has mounted to hear a mode change.
+const chatRoute = { pathname: '/live', params: { mode: 'chat' } } as Href;
+
+function leaveDetail(router: ReturnType<typeof useRouter>) {
+  if (router.canGoBack()) router.back();
+  else router.replace('/chat-history' as Href);
+}
 
 function plural(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
@@ -28,9 +36,10 @@ function chatKind(chat: AshaChatRecord) {
 }
 
 export default function ChatHistoryScreen() {
-  const { chatId } = useLocalSearchParams<{ chatId?: string }>();
+  const { chatId, current } = useLocalSearchParams<{ chatId?: string; current?: string }>();
+  if (current === '1') return <SavedChat />;
   const selectedId = Array.isArray(chatId) ? chatId[0] : chatId;
-  return selectedId ? <PastChat chatId={selectedId} /> : <ChatList />;
+  return selectedId ? <SavedChat chatId={selectedId} /> : <ChatList />;
 }
 
 function ChatList() {
@@ -40,7 +49,7 @@ function ChatList() {
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
   const { colors } = useTheme();
-  const { chatHistory } = useAppState();
+  const { aiConsent, chatHistory } = useAppState();
   const chats = useAshaChats();
   const bottomPadding = Platform.OS === 'android' ? spacing.xxl + insets.bottom : spacing.xxl;
 
@@ -51,10 +60,18 @@ function ChatList() {
 
       {chatHistory.length > 0 ? (
         <Pressable
-          accessibilityHint="Goes back to the chat that is open with Asha now."
+          accessibilityHint={aiConsent ? 'Returns to Chat mode with Asha.' : 'Reads this chat on your device.'}
           accessibilityLabel={`Current chat, ${plural(chatHistory.length, 'message')}`}
           accessibilityRole="button"
-          onPress={() => router.back()}
+          onPress={() => {
+            if (!aiConsent) {
+              router.push({ pathname: '/chat-history', params: { current: '1' } } as Href);
+              return;
+            }
+            announceAshaChatSwitch('current');
+            if (router.canGoBack()) router.back();
+            else router.replace(chatRoute);
+          }}
           style={[styles.row, styles.rowCurrent]}
           testID="chat-history-current"
         >
@@ -107,7 +124,7 @@ function ChatList() {
         </View>
       )}
 
-      <Text style={styles.footnote}>{`Saved on this device only. Nothing is uploaded. Bolo keeps your ${MAX_ASHA_CHATS} most recent chats.`}</Text>
+      <Text style={styles.footnote}>{`Bolo keeps your ${MAX_ASHA_CHATS} most recent chats on this device. You can read them offline. Continuing a chat shares recent messages with Asha when you send a new message.`}</Text>
       {ashaSessionLogEnabled ? (
         <Pressable
           accessibilityHint="Shows how long your most recent voice call lasted and how it ended."
@@ -122,7 +139,7 @@ function ChatList() {
   );
 }
 
-function PastChat({ chatId }: { chatId: string }) {
+function SavedChat({ chatId }: { chatId?: string }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const styles = useStyles();
@@ -131,7 +148,9 @@ function PastChat({ chatId }: { chatId: string }) {
   const { aiConsent, appendChatMessages, chatHistory, clearChatHistory } = useAppState();
   const floatingAsha = useAshaVoiceSession();
   const chats = useAshaChats();
-  const chat = chats.find((candidate) => candidate.id === chatId);
+  const current = chatId === undefined;
+  const chat = current ? createAshaChatRecord(chatHistory) : chats.find((candidate) => candidate.id === chatId);
+  const title = current ? 'Current chat' : 'Past chat';
   const [working, setWorking] = useState(false);
   const workingRef = useRef(false);
   // Set just before this chat leaves history, so its removal does not flash the "no longer saved" card.
@@ -148,6 +167,11 @@ function PastChat({ chatId }: { chatId: string }) {
   /** Makes this the chat on the Asha screen. The chat that was open there is saved first. */
   const continueChat = useCallback(async () => {
     if (!chat || workingRef.current || working || callActive || !aiConsent) return;
+    if (current) {
+      announceAshaChatSwitch('current');
+      router.dismissTo(chatRoute);
+      return;
+    }
     workingRef.current = true;
     setWorking(true);
     setError('');
@@ -158,10 +182,10 @@ function PastChat({ chatId }: { chatId: string }) {
     announceAshaChatSwitch();
     let reopened = alreadyOpen;
     if (!alreadyOpen) {
-      if (chatHistory.length > 0) void archiveAshaChat(chatHistory);
+      const saved = chatHistory.length === 0 || await archiveAshaChat(chatHistory);
       // The copy in history is removed only once the reopened chat is stored as the
       // current chat. If that write fails, the chat is still in history to try again.
-      reopened = await clearChatHistory() && await appendChatMessages(chat.messages);
+      reopened = saved && await clearChatHistory() && await appendChatMessages(chat.messages);
     }
     if (!reopened) {
       workingRef.current = false;
@@ -175,31 +199,34 @@ function PastChat({ chatId }: { chatId: string }) {
     // history is dropped the next time it is opened (see `alreadyOpen`).
     await removeAshaChat(chat.id).catch(() => undefined);
     workingRef.current = false;
-    if (mountedRef.current) router.dismissTo('/live' as Href);
-  }, [aiConsent, appendChatMessages, callActive, chat, chatHistory, clearChatHistory, router, working]);
+    if (mountedRef.current) router.dismissTo(chatRoute);
+  }, [aiConsent, appendChatMessages, callActive, chat, chatHistory, clearChatHistory, current, router, working]);
 
   const deleteChat = useCallback(async () => {
-    if (!chat || workingRef.current) return;
+    if (!chat || workingRef.current || (current && callActive)) return;
     workingRef.current = true;
     setWorking(true);
     setError('');
     setLeaving(true);
     // A voice call's lines are also kept for Last session; "removed from this device" covers that copy.
-    const removed = await Promise.all([
-      removeAshaChat(chat.id),
-      clearAshaSessionContentForRows(chat.messages.map((message) => message.id)),
-    ]).then(() => true, () => false);
+    const removed = await clearAshaSessionContentForRows(chat.messages.map((message) => message.id))
+      .then(async () => {
+        if (current) return clearChatHistory();
+        await removeAshaChat(chat.id);
+        return true;
+      })
+      .catch(() => false);
     if (!mountedRef.current) return;
     if (removed) {
       workingRef.current = false;
-      router.back();
+      leaveDetail(router);
       return;
     }
     workingRef.current = false;
     setLeaving(false);
     setWorking(false);
     setError('This chat could not be fully deleted. Please try again.');
-  }, [chat, router]);
+  }, [callActive, chat, clearChatHistory, current, router]);
 
   const confirmDelete = useCallback(() => {
     if (workingRef.current || working) return;
@@ -213,12 +240,12 @@ function PastChat({ chatId }: { chatId: string }) {
   if (!chat) {
     return (
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]} style={sharedStyles.screen} testID="chat-history-scroll">
-        <Stack.Screen options={{ title: 'Past chat' }} />
+        <Stack.Screen options={{ title }} />
         <View style={[sharedStyles.card, styles.empty]} testID="chat-history-missing">
           <Text accessibilityRole="header" style={styles.emptyTitle}>This chat is no longer saved</Text>
           <Text style={sharedStyles.body}>It was deleted, or it is the chat open with Asha now.</Text>
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-          <Pressable accessibilityRole="button" onPress={() => router.back()} style={sharedStyles.primaryButton}>
+          <Pressable accessibilityRole="button" onPress={() => leaveDetail(router)} style={sharedStyles.primaryButton}>
             <Text style={sharedStyles.primaryButtonText}>Back</Text>
           </Pressable>
         </View>
@@ -231,11 +258,11 @@ function PastChat({ chatId }: { chatId: string }) {
     ? 'Turn on Asha in the Asha tab to continue this chat. You can still read it here.'
     : callActive
       ? 'End your voice call to continue this chat.'
-      : 'Your current chat is saved to Chat history first.';
+      : current ? 'Return to your conversation with Asha.' : 'Your current chat is saved to Chat history first.';
 
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]} style={sharedStyles.screen} testID="chat-history-scroll">
-      <Stack.Screen options={{ title: 'Past chat' }} />
+      <Stack.Screen options={{ title }} />
       <View accessible accessibilityLabel={`${chatKind(chat)}, ${describeChatDate(chat)}, ${plural(chat.messages.length, 'message')}`} style={[sharedStyles.card, styles.summary]} testID="chat-history-summary">
         <Text style={sharedStyles.eyebrow}>{describeChatDate(chat)}</Text>
         <Text style={styles.rowMeta}>{`${chatKind(chat)} · ${plural(chat.messages.length, 'message')}`}</Text>
@@ -265,8 +292,8 @@ function PastChat({ chatId }: { chatId: string }) {
         accessibilityHint="Removes this chat from this device."
         accessibilityLabel="Delete this chat"
         accessibilityRole="button"
-        accessibilityState={{ disabled: working }}
-        disabled={working}
+        accessibilityState={{ disabled: working || (current && callActive) }}
+        disabled={working || (current && callActive)}
         onPress={confirmDelete}
         style={[styles.deleteButton, working && styles.disabled]}
       >

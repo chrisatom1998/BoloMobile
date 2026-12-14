@@ -1,4 +1,4 @@
-import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
 import * as Device from 'expo-device';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
@@ -240,7 +240,6 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     let failStartup: ((error: Error) => void) | undefined;
     const queued: string[] = [];
     let live = false;
-    updateStatus('connecting');
     resetLiveDiagnostics();
     transcriptsRef.current = createLiveTranscriptStore(`live-${Date.now()}-${lifecycle}`);
     toolExecutorRef.current?.dispose();
@@ -251,6 +250,25 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
       callbacksRef.current.onSessionEvent?.({ type: 'starting', mode: setup?.mode === LIVE_TRANSLATE_MODE ? undefined : setup?.mode, lessonId: setup?.context?.lessonId });
     };
     const promise = (async () => {
+      // A simulator cannot start a call. Leave the current chat untouched.
+      if (Platform.OS === 'ios' && !Device.isDevice) {
+        throw new Error('Live voice requires a physical iPhone because iOS Simulator cannot safely initialize microphone audio.');
+      }
+      if (Platform.OS === 'android') {
+        // Even requesting an already granted permission opens a separate
+        // Android activity. Its background event would cancel this call.
+        // Asha already asks before starting. Live Translate can be first.
+        const existing = await getRecordingPermissionsAsync();
+        if (!current()) return;
+        const permission = existing.granted || !existing.canAskAgain
+          ? existing
+          : await requestRecordingPermissionsAsync();
+        if (!current()) return;
+        updateLiveDiagnostics({ permission: permission.status });
+        if (!permission.granted) throw new Error(LIVE_MIC_PERMISSION_MESSAGE);
+        if (AppState.currentState !== 'active') throw new Error('Return to Bolo and tap again to start the microphone.');
+      }
+      updateStatus('connecting');
       await callbacksRef.current.onConnectionStart?.(controller.signal);
       if (!current()) return;
       // Only the completed chat reset can tell us whether this is a continuation.
@@ -264,10 +282,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
       updateLiveDiagnostics({ toolsDeclared: !executor ? 'none' : setup?.toolEnvironment?.showCorrection ? 'tools+corrections' : 'tools only' });
       reportStart(setup);
       if (!current()) return;
-      if (Platform.OS === 'ios' && !Device.isDevice) {
-        throw new Error('Live voice requires a physical iPhone because iOS Simulator cannot safely initialize microphone audio.');
-      }
-      if (Platform.OS !== 'web') {
+      if (Platform.OS === 'ios') {
         const permission = await requestRecordingPermissionsAsync();
         if (!current()) return;
         updateLiveDiagnostics({ permission: permission.status });
@@ -427,6 +442,9 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
   }, [connect, disconnect, setInputEnabled]);
 
   const finishTurn = useCallback(() => setInputEnabled(false), [setInputEnabled]);
+  const clearTranscript = useCallback(() => {
+    transcriptsRef.current.clear();
+  }, []);
 
   // While connected, this call owns the shared audio session. Another recorder (a lesson's
   // pronunciation check while Asha is minimized) ends the call through this before recording.
@@ -468,5 +486,5 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
   // Withdrawn consent must end a session that is still mounted.
   useEffect(() => enabled ? () => disconnect('config_changed') : undefined, [enabled, disconnect]);
 
-  return { connect, disconnect, finishTurn, startTurn, status, microphoneEnabled, isPlaying };
+  return { clearTranscript, connect, disconnect, finishTurn, startTurn, status, microphoneEnabled, isPlaying };
 }

@@ -16,6 +16,7 @@ let mockFloatingAvailable = true;
 const mockClearChatHistory = jest.fn(async () => true);
 const mockClearSessionContent = jest.fn(async () => undefined);
 const mockDeleteAllChats = jest.fn(async () => undefined);
+const mockAnnounceSwitch = jest.fn();
 const mockRetry = jest.fn(async (_id: string) => undefined);
 const mockDiscard = jest.fn(async (_id: string) => undefined);
 const mockShowAppAlert = jest.fn();
@@ -30,7 +31,10 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('@/lib/app-alert', () => ({ showAppAlert: (...args: unknown[]) => mockShowAppAlert(...args) }));
-jest.mock('@/lib/asha-chat-archive-store', () => ({ deleteAllAshaChats: () => mockDeleteAllChats() }));
+jest.mock('@/lib/asha-chat-archive-store', () => ({
+  deleteAllAshaChats: () => mockDeleteAllChats(),
+  announceAshaChatSwitch: (destination: string) => mockAnnounceSwitch(destination),
+}));
 jest.mock('@/lib/asha-session-log-store', () => ({
   clearAshaSessionContent: () => mockClearSessionContent(),
   useAshaSessionLog: () => mockSessions,
@@ -110,6 +114,7 @@ describe('Last session screen', () => {
     const start = view.getByLabelText('Start a voice conversation with Asha');
     expect(start.props.accessibilityRole).toBe('button');
     await fireEvent.press(start);
+    expect(mockAnnounceSwitch).toHaveBeenCalledWith('voice');
     expect(mockRouterDismissTo).toHaveBeenCalledWith('/live');
     expect(mockRouterPush).not.toHaveBeenCalled();
     expect(view.queryByTestId('last-session-transcript')).toBeNull();
@@ -138,7 +143,7 @@ describe('Last session screen', () => {
     expect(view.getByText(/^Saved phrases: Namaste$/iu)).toBeTruthy();
     expect(view.queryByLabelText('You: Yesterday')).toBeNull();
     expect(view.queryByTestId('last-session-empty')).toBeNull();
-    expect(view.getByText(/Saved on this device only/u)).toBeTruthy();
+    expect(view.getByText(/This transcript is saved on this device\. Reading it works offline\./u)).toBeTruthy();
   });
 
   it('labels an interrupted session with why it stopped, and an active one as in progress', async () => {

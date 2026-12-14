@@ -35,6 +35,10 @@ tags:
     timeout: 30000
 - assertVisible:
     id: "realtime-voice-orb"
+    text: "Talk to Asha"
+    enabled: true
+- assertVisible:
+    id: "asha-voice-orb"
     text: "Start a voice conversation"
     enabled: true
 - assertNotVisible:

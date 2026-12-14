@@ -15,6 +15,7 @@ import { getScene } from '@/data/scenes';
 import { lessonPlans, type LessonPlan } from '@/data/lesson-plans';
 import { SceneIllustration } from '@/components/lesson/scene-illustration';
 import { lessonArt } from '@/lib/lesson-art';
+import { announceAshaChatSwitch } from '@/lib/asha-chat-archive-store';
 import { beatPart, lessonCheckpoint, lessonMinutes, lessonPartLabels } from '@/lib/lesson-parts';
 import { lessonPose } from '@/lib/lesson-pose';
 import { selectNextLesson } from '@/lib/lesson-path';
@@ -84,6 +85,7 @@ export default function HomeScreen() {
       floatingAsha.expand();
       return;
     }
+    announceAshaChatSwitch('voice');
     router.push('/live' as Href);
   }, [floatingAsha, router]);
   const minutesToday = Math.floor(practice.seconds / 60);

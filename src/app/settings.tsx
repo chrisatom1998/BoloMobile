@@ -6,19 +6,19 @@ import { Linking, Platform, ScrollView, Text, useWindowDimensions, View } from '
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AiConsentGate } from '@/components/ai-consent-gate';
+import { BoloTutorial } from '@/components/bolo-tutorial';
 import { SegmentedControl } from '@/components/segmented-control';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { showAppAlert } from '@/lib/app-alert';
 import { openPublicPage, type PublicPage } from '@/lib/public-pages';
 import { observe } from '@/lib/observability';
-import { applyRestoredReminder, cancelOtherPracticeReminders, cancelPracticeReminder, clearAllPracticeReminders, NotificationPermissionError, schedulePracticeReminder, supportsPracticeReminders } from '@/lib/practice-reminder';
+import { applyRestoredReminder, cancelOtherPracticeReminders, cancelPracticeReminder, NotificationPermissionError, schedulePracticeReminder, supportsPracticeReminders } from '@/lib/practice-reminder';
 import { parseProgressBackup, progressBackupFileName, serializeProgressBackup, type ProgressBackup } from '@/lib/progress-backup';
 import { pickProgressBackupText, ProgressBackupFileError, shareProgressBackup } from '@/lib/progress-backup-file';
 import { pronunciationForBackup } from '@/lib/pronunciation-progress-store';
 import { DEFAULT_MOTION_PREFERENCE, defaultLearnerProfile, defaultReminderSettings } from '@/lib/storage';
-import { syncOutbox } from '@/lib/sync-outbox';
-import { deleteMobileData } from '@/services/bolo-api';
+import { deleteBoloData, deletionInProgress, useDeletionInProgress } from '@/lib/data-deletion';
 import { useAppState } from '@/state/app-state';
 import type { MotionPreference, ReminderSettings } from '@/state/app-state-types';
 import { makeStyles, radius, spacing, useSharedStyles, useTheme, type, buttons, lift } from '@/theme';
@@ -105,20 +105,19 @@ export default function SettingsScreen() {
   const motionPreference = state.motionPreference ?? DEFAULT_MOTION_PREFERENCE;
   const stackMotionPreferences = fontScale >= 1.2 || windowWidth < 360;
   const { restoreProgress, setGoal, setMotionPreference, setReminder, updateLearnerProfile } = state;
-  const [deleting, setDeleting] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const deleting = useDeletionInProgress();
   const [withdrawing, setWithdrawing] = useState(false);
   const [savingReminder, setSavingReminder] = useState(false);
   const [backupBusy, setBackupBusy] = useState<'export' | 'restore' | null>(null);
   const backupInFlightRef = useRef(false);
   const mountedRef = useRef(true);
-  const deletionRef = useRef<AbortController | null>(null);
-  const deletionInFlightRef = useRef(false);
   const savingReminderRef = useRef(false);
   const withdrawalInFlightRef = useRef(false);
 
-  useEffect(() => () => {
-    mountedRef.current = false;
-    deletionRef.current?.abort();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
   }, []);
 
   function withdraw() {
@@ -155,75 +154,14 @@ export default function SettingsScreen() {
     });
   }
 
-  async function performDeletion() {
-    if (deletionInFlightRef.current || backupInFlightRef.current) return;
-    deletionInFlightRef.current = true;
-    setDeleting(true);
-    const controller = new AbortController();
-    const oldClientId = clientId;
-    deletionRef.current = controller;
-    try {
-      let serverError: unknown;
-      try {
-        // Drop queued reports before asking the server to delete: otherwise a retry could
-        // file one after the deletion (a successful request wakes the outbox), recreating
-        // a report the learner just deleted. clear() blocks sending synchronously; if its
-        // storage removal fails, sending stays blocked and clearAllData() retries it.
-        void syncOutbox.clear().catch((error: unknown) => {
-          console.warn('Bolo could not clear queued reports before deletion.', error);
-        });
-        await deleteMobileData(oldClientId, controller.signal);
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        serverError = error;
-      }
-      if (controller.signal.aborted) return;
-      try {
-        await clearAllPracticeReminders();
-      } catch (error) {
-        console.warn('Bolo could not clear every practice reminder before deletion.', error);
-      }
-      if (controller.signal.aborted) return;
-      try {
-        await clearAllData();
-        if (mountedRef.current) {
-          if (serverError) {
-            // Keep the pre-wipe id in the warning so support can locate the old server copy after clearAllData rotates it.
-            showAppAlert('Deleted from this device', `Your data on this device was deleted. Bolo couldn’t reach the server, so your reports may still be stored there. To have them deleted, contact support with this old app ID: ${oldClientId}.`);
-          } else {
-            showAppAlert('Bolo data deleted', 'Stored reports and data on this device were deleted. Bolo created a new random app identifier.');
-          }
-        }
-      } catch (error) {
-        if (mountedRef.current) {
-          const localMessage = error instanceof Error ? error.message : 'Bolo could not delete all data from this device. Check available storage and try again.';
-          // clearAllData can rotate the id before it throws, so a retry would use the new id.
-          // When the server copy was not deleted, keep the old id in front of the learner for support.
-          showAppAlert(
-            'Could not delete data',
-            serverError
-              ? `${localMessage} Bolo also couldn’t reach the server, so your reports may still be stored there. To have them deleted, contact support with this old app ID: ${oldClientId}.`
-              : localMessage,
-          );
-        }
-      }
-    } finally {
-      if (deletionRef.current === controller) {
-        deletionRef.current = null;
-        deletionInFlightRef.current = false;
-      }
-      if (mountedRef.current) setDeleting(false);
-    }
-  }
-
   function confirmDeletion() {
-    if (backupInFlightRef.current || deletionInFlightRef.current) return;
+    if (backupInFlightRef.current || deletionInProgress()) return;
     showAppAlert(
       'Delete your Bolo data?',
       'This permanently deletes reports tied to this installation, recent Asha chat history, saved phrases, practice progress, your consent choice, and the current random app identifier. Data on this device is deleted even if Bolo can’t reach the server.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete data', style: 'destructive', onPress: () => void performDeletion() },
+        { text: 'Delete data', style: 'destructive', onPress: () => { if (!backupInFlightRef.current) void deleteBoloData(clientId, clearAllData); } },
       ],
     );
   }
@@ -298,7 +236,7 @@ export default function SettingsScreen() {
   }
 
   async function exportProgress() {
-    if (backupInFlightRef.current || deletionInFlightRef.current) return;
+    if (backupInFlightRef.current || deletionInProgress()) return;
     backupInFlightRef.current = true;
     setBackupBusy('export');
     try {
@@ -318,7 +256,7 @@ export default function SettingsScreen() {
   }
 
   async function chooseBackup() {
-    if (backupInFlightRef.current || deletionInFlightRef.current) return;
+    if (backupInFlightRef.current || deletionInProgress()) return;
     backupInFlightRef.current = true;
     setBackupBusy('restore');
     let backup: ProgressBackup | null = null;
@@ -372,7 +310,7 @@ export default function SettingsScreen() {
   }
 
   async function performRestore(backup: ProgressBackup) {
-    if (backupInFlightRef.current || deletionInFlightRef.current) return;
+    if (backupInFlightRef.current || deletionInProgress()) return;
     backupInFlightRef.current = true;
     setBackupBusy('restore');
     try {
@@ -407,6 +345,12 @@ export default function SettingsScreen() {
       style={sharedStyles.screen}
       testID="settings-scroll"
     >
+      {tourOpen ? <BoloTutorial onClose={() => setTourOpen(false)} scriptPreference={learnerProfile.scriptPreference} /> : null}
+      <Pressable accessibilityRole="button" accessibilityLabel="Quick tour" onPress={() => setTourOpen(true)} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]} testID="settings-tour">
+        <View style={styles.icon}><LifeBuoy color={colors.brandText} size={22} /></View>
+        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Quick tour</Text><Text style={styles.body}>Try a Hindi phrase and find your way around Bolo.</Text></View>
+        <ChevronRight color={colors.muted} size={20} />
+      </Pressable>
       <View style={styles.card}>
         <View style={[styles.row, largeTextLayout && styles.rowLarge]} testID="settings-learning-row">
           <View style={styles.icon}><Languages color={colors.ink} size={22} /></View>
@@ -560,10 +504,10 @@ export default function SettingsScreen() {
             accessibilityHint="Opens the share sheet to save a backup file"
             accessibilityLabel="Export progress"
             accessibilityRole="button"
-            accessibilityState={{ disabled: backupBusy !== null, busy: backupBusy === 'export' }}
-            disabled={backupBusy !== null}
+            accessibilityState={{ disabled: deleting || backupBusy !== null, busy: backupBusy === 'export' }}
+            disabled={deleting || backupBusy !== null}
             onPress={() => void exportProgress()}
-            style={[styles.secondaryButton, styles.backupButton, backupBusy !== null && styles.disabled]}
+            style={[styles.secondaryButton, styles.backupButton, (deleting || backupBusy !== null) && styles.disabled]}
             testID="settings-export-progress"
           >
             <FileDown color={colors.forestText} size={18} /><Text style={[styles.secondaryText, styles.backupText]}>{backupBusy === 'export' ? 'Preparing…' : 'Export progress'}</Text>
@@ -572,10 +516,10 @@ export default function SettingsScreen() {
             accessibilityHint="Choose a backup file. You will confirm before progress is replaced."
             accessibilityLabel="Restore from backup"
             accessibilityRole="button"
-            accessibilityState={{ disabled: backupBusy !== null, busy: backupBusy === 'restore' }}
-            disabled={backupBusy !== null}
+            accessibilityState={{ disabled: deleting || backupBusy !== null, busy: backupBusy === 'restore' }}
+            disabled={deleting || backupBusy !== null}
             onPress={() => void chooseBackup()}
-            style={[styles.secondaryButton, styles.backupButton, backupBusy !== null && styles.disabled]}
+            style={[styles.secondaryButton, styles.backupButton, (deleting || backupBusy !== null) && styles.disabled]}
             testID="settings-restore-progress"
           >
             <ArchiveRestore color={colors.forestText} size={18} /><Text style={[styles.secondaryText, styles.backupText]}>{backupBusy === 'restore' ? 'Restoring…' : 'Restore from backup'}</Text>
@@ -589,7 +533,7 @@ export default function SettingsScreen() {
           <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Delete Bolo data</Text><Text style={styles.body}>Reports and this device&apos;s local data</Text></View>
         </View>
         <Text style={styles.detail}>Deletes any reports you sent from this installation, then erases your phrases, progress, chat history, and settings on this device and replaces your random app identifier. If Bolo can’t reach the server, data on this device is still deleted and Bolo shows your old app ID so you can ask support to remove any remaining reports.</Text>
-        <Pressable accessibilityRole="button" accessibilityState={{ disabled: deleting }} disabled={deleting} onPress={confirmDeletion} style={[styles.destructiveButton, deleting && styles.disabled]}>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: deleting || backupBusy !== null }} disabled={deleting || backupBusy !== null} onPress={confirmDeletion} style={[styles.destructiveButton, (deleting || backupBusy !== null) && styles.disabled]}>
           <Trash2 color={colors.danger} size={18} /><Text style={styles.destructiveText}>{deleting ? 'Deleting…' : 'Delete my Bolo data'}</Text>
         </Pressable>
       </View>

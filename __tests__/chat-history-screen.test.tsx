@@ -1,13 +1,15 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { Platform, StyleSheet } from 'react-native';
 
+import ChatHistoryScreen from '../src/app/chat-history';
 import { createAshaChatRecord, type AshaChatRecord } from '../src/lib/asha-chat-archive';
 import type { ChatMessage } from '../src/state/app-state-types';
 import { spacing } from '../src/theme';
 
-const mockRouter = { back: jest.fn(), dismissTo: jest.fn(), push: jest.fn() };
+const mockRouter = { back: jest.fn(), canGoBack: jest.fn(() => true), replace: jest.fn(), dismissTo: jest.fn(), push: jest.fn() };
+const chatRoute = { pathname: '/live', params: { mode: 'chat' } };
 let mockInsets = { top: 0, bottom: 0, left: 0, right: 0 };
-let mockParams: { chatId?: string } = {};
+let mockParams: { chatId?: string; current?: string } = {};
 let mockChats: AshaChatRecord[] = [];
 let mockChatHistory: ChatMessage[] = [];
 let mockAiConsent = true;
@@ -35,7 +37,7 @@ jest.mock('@/lib/asha-session-log-store', () => ({
   clearAshaSessionContentForRows: (ids: readonly string[]) => mockClearSessionRows(ids),
 }));
 jest.mock('@/lib/asha-chat-archive-store', () => ({
-  announceAshaChatSwitch: () => mockAnnounceSwitch(),
+  announceAshaChatSwitch: (...args: unknown[]) => mockAnnounceSwitch(...args),
   archiveAshaChat: (messages: unknown) => mockArchive(messages),
   removeAshaChat: (id: string) => mockRemove(id),
   useAshaChats: () => mockChats,
@@ -52,8 +54,6 @@ jest.mock('@/state/app-state', () => ({
 jest.mock('@/state/asha-voice-session', () => ({
   useAshaVoiceSession: () => ({ available: true, status: mockFloatingStatus }),
 }));
-
-import ChatHistoryScreen from '../src/app/chat-history';
 
 const base = Date.parse('2026-11-20T18:00:00.000Z');
 const typedChat = createAshaChatRecord([
@@ -104,7 +104,8 @@ describe('Chat history screen', () => {
     expect(view.getByTestId('chat-history-empty')).toBeTruthy();
     expect(view.getByText('No past chats yet')).toBeTruthy();
     expect(view.queryByTestId('chat-history-list')).toBeNull();
-    expect(view.getByText(/Saved on this device only\. Nothing is uploaded\. Bolo keeps your 30 most recent chats\./u)).toBeTruthy();
+    expect(view.getByText(/Bolo keeps your 30 most recent chats on this device\. You can read them offline\./u)).toBeTruthy();
+    expect(view.getByText(/shares recent messages with Asha when you send a new message/u)).toBeTruthy();
   });
 
   it('lists past chats newest first with a title, preview, and kind, and opens the one tapped', async () => {
@@ -128,6 +129,37 @@ describe('Chat history screen', () => {
     expect(current.props.accessibilityLabel).toBe('Current chat, 1 message');
     expect(view.getByText('What is chai?')).toBeTruthy();
     await fireEvent.press(current);
+    expect(mockAnnounceSwitch).toHaveBeenCalledWith('current');
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('can reopen the current chat from a cold history link', async () => {
+    mockChatHistory = currentChat;
+    mockRouter.canGoBack.mockReturnValueOnce(false);
+    const view = await render(<ChatHistoryScreen />);
+    await fireEvent.press(view.getByTestId('chat-history-current'));
+    expect(mockRouter.replace).toHaveBeenCalledWith(chatRoute);
+  });
+
+  it('lets a learner read and delete only the current chat without re-enabling AI', async () => {
+    mockAiConsent = false;
+    mockChatHistory = typedChat.messages;
+    mockChats = [voiceChat];
+    const view = await render(<ChatHistoryScreen />);
+    await fireEvent.press(view.getByTestId('chat-history-current'));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/chat-history', params: { current: '1' } });
+    expect(mockAnnounceSwitch).not.toHaveBeenCalled();
+    mockParams = { current: '1' };
+    await view.rerender(<ChatHistoryScreen />);
+    expect(view.getByLabelText('You: How do I say thank you?')).toBeTruthy();
+    expect(view.getByLabelText('Asha: Say dhanyavaad.')).toBeTruthy();
+    expect(view.getByTestId('chat-history-continue').props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(view.getByLabelText('Delete this chat'));
+    expect(mockClearChatHistory).not.toHaveBeenCalled();
+    await act(async () => { alertAction('Delete chat')?.onPress?.(); });
+    expect(mockClearChatHistory).toHaveBeenCalledTimes(1);
+    expect(mockClearSessionRows).toHaveBeenCalledWith(typedChat.messages.map((row) => row.id));
+    expect(mockRemove).not.toHaveBeenCalled();
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
   });
 
@@ -183,7 +215,19 @@ describe('Chat history screen', () => {
     expect(mockRemove).toHaveBeenCalledWith(typedChat.id);
     expect(mockArchive.mock.invocationCallOrder[0]).toBeLessThan(mockClearChatHistory.mock.invocationCallOrder[0] ?? 0);
     expect(mockClearChatHistory.mock.invocationCallOrder[0]).toBeLessThan(mockAppendChatMessages.mock.invocationCallOrder[0] ?? 0);
-    expect(mockRouter.dismissTo).toHaveBeenCalledWith('/live');
+    expect(mockRouter.dismissTo).toHaveBeenCalledWith(chatRoute);
+  });
+
+  it('keeps both chats in place if the open chat cannot be saved', async () => {
+    mockParams = { chatId: typedChat.id };
+    mockChatHistory = currentChat;
+    mockArchive.mockResolvedValueOnce(false);
+    const view = await render(<ChatHistoryScreen />);
+    await fireEvent.press(view.getByTestId('chat-history-continue'));
+    expect(mockClearChatHistory).not.toHaveBeenCalled();
+    expect(mockAppendChatMessages).not.toHaveBeenCalled();
+    expect(mockRemove).not.toHaveBeenCalled();
+    expect(view.getByRole('alert').props.children).toBe('This chat could not be opened. Please try again.');
   });
 
   it('keeps the past chat when the open chat cannot be cleared', async () => {
@@ -228,7 +272,7 @@ describe('Chat history screen', () => {
     expect(mockClearChatHistory).not.toHaveBeenCalled();
     expect(mockAppendChatMessages).not.toHaveBeenCalled();
     expect(mockRemove).toHaveBeenCalledWith(typedChat.id);
-    expect(mockRouter.dismissTo).toHaveBeenCalledWith('/live');
+    expect(mockRouter.dismissTo).toHaveBeenCalledWith(chatRoute);
   });
 
   it('guards Continue this chat against rapid double-taps before state commits', async () => {
@@ -314,6 +358,14 @@ describe('Chat history screen', () => {
     expect(view.getByTestId('chat-history-missing')).toBeTruthy();
     await fireEvent.press(view.getByText('Back'));
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('can leave a missing chat when a link opened it without a back stack', async () => {
+    mockParams = { chatId: 'unknown' };
+    mockRouter.canGoBack.mockReturnValueOnce(false);
+    const view = await render(<ChatHistoryScreen />);
+    await fireEvent.press(view.getByText('Back'));
+    expect(mockRouter.replace).toHaveBeenCalledWith('/chat-history');
   });
 
   it('adds bottom safe-area inset padding on Android across list and detail views', async () => {

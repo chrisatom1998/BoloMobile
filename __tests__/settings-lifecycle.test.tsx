@@ -14,8 +14,21 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush }),
 }));
 
+jest.mock('@/lib/offline-voice-player', () => ({ playOfflineSpeech: jest.fn(async () => true) }));
+
 jest.mock('lucide-react-native', () => ({
   Activity: () => null,
+  X: () => null,
+  Volume2: () => null,
+  LanguagesIcon: () => null,
+  Check: () => null,
+  Mic: () => null,
+  RotateCcw: () => null,
+  ChevronLeft: () => null,
+  AudioLines: () => null,
+  BookOpen: () => null,
+  ChartColumn: () => null,
+  House: () => null,
   ArchiveRestore: () => null,
   Bell: () => null,
   ChevronRight: () => null,
@@ -141,6 +154,17 @@ describe('SettingsScreen lifecycle and UI', () => {
   it('formats midnight and noon using twelve-hour clock labels', () => {
     expect(formatReminderTime(0)).toBe('12:00 AM');
     expect(formatReminderTime(12)).toBe('12:00 PM');
+  });
+
+  it('replays the tour and returns to Settings when finished', async () => {
+    const view = await render(<SettingsScreen />);
+    await fireEvent.press(view.getByTestId('settings-tour'));
+    await fireEvent.press(view.getByTestId('tutorial-next'));
+    await fireEvent.press(view.getByTestId('tutorial-next'));
+    await fireEvent.press(view.getByTestId('tutorial-done'));
+    expect(view.queryByTestId('tutorial')).toBeNull();
+    expect(view.getByTestId('settings-tour')).toBeEnabled();
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it('offers two plain movement choices and saves the selected option', async () => {
@@ -353,7 +377,7 @@ describe('SettingsScreen lifecycle and UI', () => {
     await act(async () => runAlertAction('Delete your Bolo data?', 'Delete data'));
 
     expect(deleteMobileDataMock).toHaveBeenCalledTimes(1);
-    expect(deleteMobileDataMock).toHaveBeenCalledWith('client-12345678', expect.any(AbortSignal));
+    expect(deleteMobileDataMock).toHaveBeenCalledWith('client-12345678');
     // Queued reports are dropped first, so no retry can file one after the server deletion.
     expect(syncOutbox.clear).toHaveBeenCalledTimes(1);
     expect((syncOutbox.clear as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(deleteMobileDataMock.mock.invocationCallOrder[0]!);
@@ -381,7 +405,7 @@ describe('SettingsScreen lifecycle and UI', () => {
       'Deleted from this device',
       'Your data on this device was deleted. Bolo couldn’t reach the server, so your reports may still be stored there. To have them deleted, contact support with this old app ID: client-12345678.',
     ));
-    expect(deleteMobileDataMock).toHaveBeenCalledWith('client-12345678', expect.any(AbortSignal));
+    expect(deleteMobileDataMock).toHaveBeenCalledWith('client-12345678');
     expect(clearAllPracticeRemindersMock).toHaveBeenCalledTimes(1);
     expect(clearAllData).toHaveBeenCalledTimes(1);
     expect(view.getByRole('button', { name: 'Delete my Bolo data' }).props.accessibilityState).toEqual({ disabled: false });
@@ -447,26 +471,27 @@ describe('SettingsScreen lifecycle and UI', () => {
     await waitFor(() => expect(clearAllData).toHaveBeenCalledTimes(1));
   });
 
-  it('aborts an in-flight deletion when the screen unmounts', async () => {
-    let requestSignal: AbortSignal | undefined;
-    deleteMobileDataMock.mockImplementation((_clientId, signal) => {
-      requestSignal = signal;
-      return new Promise((_resolve, reject) => {
-        signal?.addEventListener('abort', () => reject(Object.assign(new Error('Canceled'), { name: 'AbortError' })), { once: true });
-      });
-    });
+  it.each([true, false])('finishes a confirmed wipe after leaving Settings (server reachable: %s)', async (online) => {
+    const remote = deferred<{ deleted: true }>();
+    deleteMobileDataMock.mockReturnValueOnce(remote.promise);
     const view = await render(<SettingsScreen />);
-
     await fireEvent.press(view.getByRole('button', { name: 'Delete my Bolo data' }));
     await act(async () => runAlertAction('Delete your Bolo data?', 'Delete data'));
-    expect(requestSignal?.aborted).toBe(false);
-
     await view.unmount();
-    expect(requestSignal?.aborted).toBe(true);
+    const reopened = await render(<SettingsScreen />);
+    expect(reopened.getByRole('button', { name: 'Deleting…' })).toBeDisabled();
+    expect(reopened.getByRole('button', { name: 'Restore from backup' })).toBeDisabled();
+    await reopened.unmount();
+    if (online) remote.resolve({ deleted: true });
+    else remote.reject(new Error('offline'));
     await flushMicrotasks();
-    expect(clearAllPracticeRemindersMock).not.toHaveBeenCalled();
-    expect(clearAllData).not.toHaveBeenCalled();
-    expect(showAppAlertMock).not.toHaveBeenCalledWith('Could not delete data', expect.any(String));
+    expect(deleteMobileDataMock).toHaveBeenCalledTimes(1);
+    expect(clearAllPracticeRemindersMock).toHaveBeenCalledTimes(1);
+    expect(clearAllData).toHaveBeenCalledTimes(1);
+    expect(showAppAlertMock).toHaveBeenCalledWith(
+      online ? 'Bolo data deleted' : 'Deleted from this device',
+      online ? expect.stringContaining('new random app identifier') : expect.stringContaining('client-12345678'),
+    );
   });
 
   it('persists consent withdrawal before reporting success and exposes its pending state', async () => {

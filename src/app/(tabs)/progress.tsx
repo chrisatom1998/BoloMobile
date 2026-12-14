@@ -138,8 +138,8 @@ export default function ProgressScreen() {
           await nav.clipboard.writeText(message);
           announceShareFeedback('Progress copied to clipboard.');
           return;
-        } catch (error: unknown) {
-          showAppAlert('Could not share your progress', error instanceof Error ? error.message : 'Try again in a moment.');
+        } catch {
+          showAppAlert('Could not share your progress', 'Allow clipboard access in your browser, then try sharing again.');
           return;
         }
       }

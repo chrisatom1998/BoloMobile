@@ -11,6 +11,8 @@ if (files.length < 4) throw new Error(`Expected at least 4 Maestro flows; found 
 const combined = (await Promise.all(files.map((file) => readFile(path.join(flowDirectory, file), 'utf8')))).join('\n');
 const requiredCoverage = {
   'first launch': 'clearState: true',
+  'quick tour': 'runFlow: ../subflows/quick-tour.yaml',
+  'tour replay': 'settings-tour',
   hydration: 'stopApp',
   'scene completion': 'scene-completion-title',
   'scene resume': 'Turn 2 of [0-9]+',

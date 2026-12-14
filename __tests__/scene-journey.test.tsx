@@ -2,10 +2,16 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react-
 import type { PropsWithChildren } from 'react';
 import { Alert, Dimensions, Platform, ScrollView, StyleSheet } from 'react-native';
 
-import { lessonHindiLabel } from '../src/lib/lesson-display';
-import type { SceneAttempt, ScriptPreference } from '../src/state/app-state-types';
+import SceneScreen from '../src/app/scene/[id]';
+import { wordOrderTokens } from '../src/components/practice-mode';
+import { lessonPlans } from '../src/data/lesson-plans';
+import { getScene, scenes } from '../src/data/scenes';
 import { romanizeDevanagari } from '../src/lib/devanagari-romanization';
-import { lift, lightColors } from '../src/theme';
+import { lessonHindiLabel } from '../src/lib/lesson-display';
+import * as shuffleChoiceModule from '../src/lib/shuffle-choices';
+import { speakText, stopSpeaking } from '../src/lib/speech';
+import type { SceneAttempt, ScriptPreference } from '../src/state/app-state-types';
+import { lift, lightColors, type } from '../src/theme';
 
 let mockSceneId = 'chai';
 let mockEntry: string | undefined;
@@ -127,12 +133,6 @@ jest.mock('@/lib/speech', () => ({
 jest.mock('@/state/app-state', () => ({
   useAppState: () => mockAppState,
 }));
-
-import SceneScreen from '../src/app/scene/[id]';
-import { wordOrderTokens } from '../src/components/practice-mode';
-import { getScene, scenes } from '../src/data/scenes';
-import * as shuffleChoiceModule from '../src/lib/shuffle-choices';
-import { speakText, stopSpeaking } from '../src/lib/speech';
 
 const speakTextMock = speakText as jest.MockedFunction<typeof speakText>;
 const stopSpeakingMock = stopSpeaking as jest.MockedFunction<typeof stopSpeaking>;
@@ -1173,9 +1173,31 @@ describe('SceneScreen primary journey', () => {
     expect(opener).not.toMatch(/Priya|मेरा नाम/u);
   });
 
-  it('returns the final guided lesson to its completed plan', async () => {
-    mockSceneId = 'plan-essentials-10';
-    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(6) };
+  it.each([
+    { finish: 'plan-essentials-10', completed: [], next: 'plan-essentials-01' },
+    { finish: 'plan-essentials-01', completed: ['plan-essentials-02'], next: 'plan-essentials-03' },
+  ])('offers the next unfinished lesson $next after finishing $finish out of order', async ({ finish, completed, next }) => {
+    mockSceneId = finish;
+    mockAppState.sceneProgress = {
+      ...Object.fromEntries(completed.map((id) => [id, { completions: 1, lastBeatIndex: 0 }])),
+      [finish]: resumeAt(getScene(finish)!.beats.length - 1),
+    };
+    const view = await openLesson();
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+
+    expect(view.queryByText('View completed plan')).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: `Next: ${getScene(next)!.title}` }));
+    expect(mockRouterReplace).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: next } });
+  });
+
+  it.each(['plan-essentials-10', 'plan-essentials-06'])('returns to the completed plan when %s is the only lesson left', async (finish) => {
+    mockSceneId = finish;
+    const plan = lessonPlans.find(({ id }) => id === 'essentials')!;
+    mockAppState.sceneProgress = {
+      ...Object.fromEntries(plan.lessonIds.map((id) => [id, { completions: 1, lastBeatIndex: 0 }])),
+      [finish]: resumeAt(getScene(finish)!.beats.length - 1),
+    };
     const view = await openLesson();
 
     await fireEvent.press(view.getByTestId('scene-choice-0'));
@@ -1490,7 +1512,8 @@ describe('lesson audit regressions', () => {
     const view = await openLesson();
     const change = view.getByTestId('scene-change-name');
     expect(tapTargetHeight(change, view.getByText('Change'))).toBeGreaterThanOrEqual(44);
-    expect(StyleSheet.flatten(change.props.style)?.minHeight).toBeUndefined();
+    expect(StyleSheet.flatten(change.props.style)?.minHeight).toBeGreaterThanOrEqual(44);
+    expect(StyleSheet.flatten(view.getByText('Change').props.style).fontSize).toBe(type.caption.fontSize);
   });
 
   it('gives the Add Asha coaching control a 44pt tap target without growing the text', async () => {
@@ -1498,7 +1521,8 @@ describe('lesson audit regressions', () => {
     const view = await render(<SceneScreen />);
     const details = view.getByTestId('scene-ai-details');
     expect(tapTargetHeight(details, view.getByText('Works offline · Add Asha coaching'))).toBeGreaterThanOrEqual(44);
-    expect(StyleSheet.flatten(details.props.style)?.minHeight).toBeUndefined();
+    expect(StyleSheet.flatten(details.props.style)?.minHeight).toBeGreaterThanOrEqual(44);
+    expect(StyleSheet.flatten(view.getByText('Works offline · Add Asha coaching').props.style).fontSize).toBe(type.caption.fontSize);
   });
 
   it('works offline by default and keeps the consent details optional', async () => {

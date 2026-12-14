@@ -9,7 +9,7 @@ import { SavedTranscriptRows, savedTranscriptText, useSavedTranscriptScript } fr
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { getScene } from '@/data/scenes';
 import { showAppAlert } from '@/lib/app-alert';
-import { deleteAllAshaChats } from '@/lib/asha-chat-archive-store';
+import { announceAshaChatSwitch, deleteAllAshaChats } from '@/lib/asha-chat-archive-store';
 import { ashaSessionDurationMs, latestAshaSession, type AshaSessionEndReason, type AshaSessionRecord } from '@/lib/asha-session-log';
 import { clearAshaSessionContent, useAshaSessionLog } from '@/lib/asha-session-log-store';
 import { syncOutbox, useSyncOutbox } from '@/lib/sync-outbox';
@@ -125,8 +125,11 @@ export default function LastSessionScreen() {
         <View style={[sharedStyles.card, styles.empty]} testID="last-session-empty">
           <MessageCircle color={colors.brand} size={28} />
           <Text accessibilityRole="header" style={sharedStyles.heading}>No saved session yet</Text>
-          <Text style={sharedStyles.body}>Your most recent live voice conversation with Asha is saved on this device as it happens, so a dropped connection never loses what you said. Nothing is uploaded. Voice still needs an internet connection.</Text>
-          <Pressable accessibilityLabel="Start a voice conversation with Asha" accessibilityRole="button" onPress={() => router.dismissTo('/live' as Href)} style={sharedStyles.primaryButton}>
+          <Text style={sharedStyles.body}>The transcript of your latest call is saved on this device as you talk. Live voice needs an internet connection. Bolo and OpenAI process your voice to reply.</Text>
+          <Pressable accessibilityLabel="Start a voice conversation with Asha" accessibilityRole="button" onPress={() => {
+            announceAshaChatSwitch('voice');
+            router.dismissTo('/live' as Href);
+          }} style={sharedStyles.primaryButton}>
             <Text style={sharedStyles.primaryButtonText}>Start voice</Text>
           </Pressable>
         </View>
@@ -179,7 +182,7 @@ export default function LastSessionScreen() {
       {cleared ? (
         <View accessibilityLabel="Transcript cleared" accessible style={[sharedStyles.card, styles.clearedCard]} testID="last-session-cleared">
           <Text accessibilityRole="header" style={styles.transcriptTitle}>Transcript cleared</Text>
-          <Text style={sharedStyles.body}>You cleared this conversation from the device. Only its date, length, and how it ended remain.</Text>
+          <Text style={sharedStyles.body}>You removed the messages from this device. The call details above are still saved.</Text>
         </View>
       ) : (
         <View accessibilityLabel={`Transcript, ${plural(latest.rows.length, 'line')}, read only`} style={styles.transcript} testID="last-session-transcript">
@@ -198,7 +201,7 @@ export default function LastSessionScreen() {
         </View>
       ) : null}
 
-      <Text style={styles.footnote}>Saved on this device only. Nothing is uploaded.</Text>
+      <Text style={styles.footnote}>This transcript is saved on this device. Reading it works offline.</Text>
       <Pressable
         accessibilityHint={callActive ? 'End the live voice session before clearing saved chat.' : 'Removes saved typed and voice chat from this device, without deleting saved phrases, lesson progress, or reports waiting to be sent.'}
         accessibilityLabel="Clear Asha chat history"

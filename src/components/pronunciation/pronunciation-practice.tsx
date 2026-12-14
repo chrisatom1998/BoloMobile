@@ -20,7 +20,9 @@ const SELF_OPTIONS: { status: WordStatus; label: string }[] = [
   { status: 'missed', label: 'Missed' },
 ];
 
-export const RECOGNIZER_PRIVACY_NOTE = 'Your speech is turned into text by iOS speech recognition, on your iPhone when Hindi is available there, otherwise by Apple’s speech service. Bolo does not keep the audio.';
+export const RECOGNIZER_PRIVACY_NOTE = Platform.OS === 'android'
+  ? 'Bolo asks Android to recognize Hindi on your device. If it’s unavailable, you can score yourself. Bolo does not keep the audio.'
+  : 'Your speech is turned into text by iOS speech recognition, on your iPhone when Hindi is available there, otherwise by Apple’s speech service. Bolo does not keep the audio.';
 
 function seconds(ms: number) {
   return `${(Math.round(ms / 100) / 10).toFixed(1)} s`;
@@ -75,7 +77,7 @@ export function PronunciationPractice({ phrase, progress, onNext }: Props) {
   const styles = useStyles();
   const { colors } = useTheme();
   const clip = usePronunciationClip(phrase.id);
-  const { attempt, liveLevels, markWord, microphoneBlock, partial, phase, recognizerReady, start, startSelfCheck, stop, switchToSelf } = usePronunciationAttempt(phrase, clip.stop);
+  const { attempt, liveLevels, markWord, microphoneBlock, partial, phase, recognizerReady, retryAfterPermission, start, startSelfCheck, stop, switchToSelf } = usePronunciationAttempt(phrase, clip.stop);
   const words = phraseWords(phrase);
   const recording = phase === 'recording';
   const working = phase === 'requesting' || phase === 'processing';
@@ -143,7 +145,7 @@ export function PronunciationPractice({ phrase, progress, onNext }: Props) {
           <Pressable
             accessibilityLabel={recording ? 'Stop recording' : recordLabel}
             accessibilityRole="button"
-            accessibilityState={working ? { busy: true, disabled: true } : { disabled: false }}
+            accessibilityState={{ busy: working, disabled: working }}
             disabled={working}
             onPress={recording ? stop : recognizerReady ? () => void start() : startSelfCheck}
             style={[styles.recordButton, recording && styles.recordButtonActive, working && styles.recordButtonWorking]}
@@ -152,6 +154,9 @@ export function PronunciationPractice({ phrase, progress, onNext }: Props) {
             {recording ? <Square color={colors.white} fill={colors.white} size={17} /> : <Mic color={colors.white} size={19} />}
             <Text style={styles.recordText}>{recordLabel}</Text>
           </Pressable>
+          {retryAfterPermission ? (
+            <Text accessibilityLiveRegion="polite" style={styles.caption}>Microphone allowed. Tap Record again to start.</Text>
+          ) : null}
           {microphoneBlock ? (
             <View style={styles.notice} testID="pronunciation-permission-notice">
               <Text accessibilityRole="alert" style={styles.noticeTitle}>Microphone and speech recognition are off</Text>
@@ -197,7 +202,7 @@ export function PronunciationPractice({ phrase, progress, onNext }: Props) {
                 <Text style={styles.cardLabel}>What the recognizer heard</Text>
                 <Text accessibilityLanguage="hi-IN" style={styles.heard} testID="pronunciation-transcript">“{attempt.transcript}”</Text>
                 <Text style={styles.caption}>
-                  Transcribed by iOS speech recognition (hi-IN).
+                  Transcribed by {Platform.OS === 'android' ? 'Android' : 'iOS'} speech recognition (hi-IN).
                   {attempt.confidence !== null ? ` Recognizer confidence: ${Math.round(attempt.confidence * 100)}%.` : ''}
                   {attempt.extras.length ? ` Extra words not in the phrase (not penalized): ${attempt.extras.join(' ')}.` : ''}
                 </Text>

@@ -24,7 +24,7 @@ jest.mock('@react-native-async-storage/async-storage', () => {
 });
 
 jest.mock('@/lib/app-alert', () => ({ showAppAlert: jest.fn() }));
-jest.mock('@/lib/ai-voice-player', () => ({ clearAiVoicePlaybackCache: jest.fn() }));
+jest.mock('@/lib/speech', () => ({ clearSpeechCache: jest.fn(async () => undefined) }));
 jest.mock('@/lib/asha-session-log-store', () => ({
   deleteAllAshaSessions: jest.fn(async () => undefined),
   endLiveCallForDataDeletion: jest.fn(),

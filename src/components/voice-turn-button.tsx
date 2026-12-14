@@ -1,4 +1,5 @@
 import {
+  getRecordingPermissionsAsync,
   RecordingPresets,
   requestRecordingPermissionsAsync,
   useAudioRecorder,
@@ -139,12 +140,25 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
       onActivityChangeRef.current?.(true);
       await stopSpeaking();
       if (!isCurrentAttempt()) return;
-      const permission = await requestRecordingPermissionsAsync();
+      // Asking again on Android opens a permission activity and interrupts
+      // this recording even when access has already been granted.
+      const existing = Platform.OS === 'android' ? await getRecordingPermissionsAsync() : null;
+      if (!isCurrentAttempt()) return;
+      const permission = existing && (existing.granted || !existing.canAskAgain)
+        ? existing
+        : await requestRecordingPermissionsAsync();
+      if (!mountedRef.current) return;
       if (!permission.granted) {
         setPermissionDenied(true);
-        throw new Error('Microphone access is required. Enable it in your device settings and try again.');
+        throw new Error(Platform.OS === 'web'
+          ? 'Microphone access is required. Allow it in your browser settings and try again.'
+          : 'Microphone access is required. Enable it in your device settings and try again.');
       }
       setPermissionDenied(false);
+      if (!isCurrentAttempt() && Platform.OS === 'android' && existing && !existing.granted) {
+        setError('Microphone allowed. Tap Record again to start.');
+        return;
+      }
       if (!isCurrentAttempt() || !await waitForForeground(lifecycle)) return;
       // A minimized live call still holds the microphone. End it cleanly first, rather than
       // switching the shared session under a call whose UI would still look connected.

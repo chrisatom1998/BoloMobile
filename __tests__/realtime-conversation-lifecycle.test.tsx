@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react-native';
-import { requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
-import { AppState } from 'react-native';
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
+import { AppState, Platform } from 'react-native';
 import { useRealtimeConversation } from '../src/hooks/use-realtime-conversation';
 import { createRealtimePeerSession } from '../src/lib/realtime-peer';
 import type { RealtimePeerOptions, RealtimePeerSession } from '../src/lib/realtime-peer.types';
@@ -9,7 +9,7 @@ import { activateVoiceChatSession, releaseAudioSessionBeforeCall, restoreDefault
 import { createLiveCall } from '../src/services/bolo-api';
 
 let mockIsDevice = true;
-jest.mock('expo-audio', () => ({ requestRecordingPermissionsAsync: jest.fn(), setAudioModeAsync: jest.fn() }));
+jest.mock('expo-audio', () => ({ getRecordingPermissionsAsync: jest.fn(), requestRecordingPermissionsAsync: jest.fn(), setAudioModeAsync: jest.fn() }));
 jest.mock('@/lib/voice-session', () => ({ activateVoiceChatSession: jest.fn(), releaseAudioSessionBeforeCall: jest.fn(), restoreDefaultAudioSessionMode: jest.fn() }));
 jest.mock('expo-device',() => ({ get isDevice() { return mockIsDevice; } }));
 jest.mock('@/lib/realtime-peer', () => ({ createRealtimePeerSession: jest.fn() }));
@@ -51,10 +51,59 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 describe('GPT-Live conversation lifecycle', () => {
+  describe('Android microphone permission', () => {
+    const originalOS = Platform.OS;
+    beforeEach(() => { Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' }); });
+    afterEach(() => { Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS }); });
+
+    it('uses the existing grant without starting a second permission activity', async () => {
+      jest.mocked(getRecordingPermissionsAsync).mockResolvedValueOnce({ granted: true } as Awaited<ReturnType<typeof getRecordingPermissionsAsync>>);
+      const { result, unmount } = await mount();
+      await act(async () => { await result.current.connect(); });
+      expect(requestRecordingPermissionsAsync).not.toHaveBeenCalled();
+      expect(result.current.status).toBe('ready');
+      await unmount();
+    });
+
+    it('waits for the system prompt to finish before starting a new call', async () => {
+      let change!: (next: 'background' | 'active') => void;
+      jest.spyOn(AppState, 'addEventListener').mockImplementationOnce((_event, listener) => {
+        change = listener as typeof change;
+        return { remove: jest.fn() };
+      });
+      jest.mocked(getRecordingPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: true } as Awaited<ReturnType<typeof getRecordingPermissionsAsync>>);
+      const onConnectionStart = jest.fn();
+      jest.mocked(requestRecordingPermissionsAsync).mockImplementationOnce(async () => {
+        change('background');
+        expect(onConnectionStart).not.toHaveBeenCalled();
+        change('active');
+        return { granted: true } as Awaited<ReturnType<typeof requestRecordingPermissionsAsync>>;
+      });
+      const { result, unmount } = await mount({ onConnectionStart });
+      await act(async () => { await result.current.connect(); });
+      expect(onConnectionStart).toHaveBeenCalledTimes(1);
+      expect(result.current.status).toBe('ready');
+      await unmount();
+    });
+
+    it('keeps chat and microphone closed when permission is blocked', async () => {
+      jest.mocked(getRecordingPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: false } as Awaited<ReturnType<typeof getRecordingPermissionsAsync>>);
+      const onConnectionStart = jest.fn();
+      const { result, unmount } = await mount({ onConnectionStart });
+      await act(async () => { await expect(result.current.connect()).rejects.toThrow('Microphone access'); });
+      expect(requestRecordingPermissionsAsync).not.toHaveBeenCalled();
+      expect(onConnectionStart).not.toHaveBeenCalled();
+      expect(createPeerMock).not.toHaveBeenCalled();
+      await unmount();
+    });
+  });
+
   it('rejects Simulator before requesting microphone access', async () => {
     mockIsDevice = false;
-    const { result, unmount } = await mount();
+    const onConnectionStart = jest.fn();
+    const { result, unmount } = await mount({ onConnectionStart });
     await act(async () => { await expect(result.current.startTurn()).rejects.toThrow('physical iPhone'); });
+    expect(onConnectionStart).not.toHaveBeenCalled();
     expect(requestRecordingPermissionsAsync).not.toHaveBeenCalled();
     expect(createPeerMock).not.toHaveBeenCalled();
     await unmount();

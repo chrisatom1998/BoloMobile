@@ -104,7 +104,7 @@ export type LiveScreenViewProps = {
   saveTranscriptPhrase: (phrase: SavedPhrase) => void;
   screenFocused: boolean;
   scrollToChat: () => void;
-  sendText: (raw: string) => Promise<boolean>;
+  sendText: (raw: string, keepUnsent?: (text: string) => void) => Promise<boolean>;
   setActiveMode: (mode: 'voice' | 'chat') => void;
   setChipClipWidth: Dispatch<SetStateAction<number>>;
   setChipWidths: Dispatch<SetStateAction<number[]>>;

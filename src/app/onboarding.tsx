@@ -1,9 +1,10 @@
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BoloTutorial } from '@/components/bolo-tutorial';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { playOfflineSpeech } from '@/lib/offline-voice-player';
@@ -11,7 +12,7 @@ import { selectNextLesson } from '@/lib/lesson-path';
 import { observe } from '@/lib/observability';
 import { useAppState } from '@/state/app-state';
 import type { LearnerLevel, LearnerProfile, LearningGoal, ScriptPreference } from '@/state/app-state-types';
-import { hindiType, makeStyles, maxContentWidth, radius, spacing, useSharedStyles, type, buttons } from '@/theme';
+import { hindiType, layout, makeStyles, maxContentWidth, radius, spacing, useSharedStyles, type, buttons } from '@/theme';
 
 const ashaPortrait = require('../../assets/images/asha-portrait.png');
 const NAMASTE_CLIP = 'नमस्ते।';
@@ -68,7 +69,7 @@ function ChoiceRow<T extends string>({ choices, label, onChange, testIDFor, valu
             style={[styles.choice, selected && styles.choiceSelected]}
             testID={testIDFor?.(choice)}
           >
-            <View style={[styles.mark, selected && styles.markSelected]}>{selected ? <Text style={styles.markCheck}>✓</Text> : null}</View>
+            <View style={[styles.mark, selected && styles.markSelected]}>{selected ? <Text maxFontSizeMultiplier={1.2} style={styles.markCheck}>✓</Text> : null}</View>
             <View style={styles.choiceCopy}>
               <Text style={[styles.choiceLabel, choice.hindi && styles.choiceHindi]}>{choice.label}</Text>
               {choice.detail ? <Text style={styles.choiceDetail}>{choice.detail}</Text> : null}
@@ -85,11 +86,16 @@ export default function OnboardingScreen() {
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   const { completeOnboarding, goal: savedGoal, learnerProfile, sceneProgress } = useAppState();
   const insets = useSafeAreaInsets();
+  const { height, fontScale } = useWindowDimensions();
+  const compact = height - insets.top - insets.bottom < 720;
+  const largeText = fontScale >= layout.accessibilityFontScale;
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
   const recalibrating = mode === 'recalibrate' && learnerProfile.completed;
   const steps: OnboardingStep[] = recalibrating ? ['level', 'goal'] : ['listen', 'level', 'goal'];
   const [stepIndex, setStepIndex] = useState(0);
+  const [tourOpen, setTourOpen] = useState(false);
+  const autoplayGreeting = useRef(Platform.OS !== 'web');
   const step = steps[stepIndex] ?? 'goal';
   const [replayToken, setReplayToken] = useState(0);
   const [reply, setReply] = useState<ReplyId | null>(null);
@@ -101,12 +107,13 @@ export default function OnboardingScreen() {
   const mountedRef = useRef(true);
   const heardNamaste = reply === 'namaste';
 
-  useEffect(() => () => { mountedRef.current = false; }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   useEffect(() => {
-    if (step !== 'listen') return undefined;
-    // Browsers block unmuted audio before a user gesture; on web, wait for "Hear it again".
-    if (Platform.OS === 'web' && replayToken === 0) return undefined;
+    if (step !== 'listen' || tourOpen || !autoplayGreeting.current) return undefined;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -116,7 +123,7 @@ export default function OnboardingScreen() {
       }
     })();
     return () => controller.abort();
-  }, [replayToken, step]);
+  }, [replayToken, step, tourOpen]);
 
   async function finish() {
     if (saving) return;
@@ -124,6 +131,8 @@ export default function OnboardingScreen() {
     setSaveFailed(false);
     const profile: Omit<LearnerProfile, 'completed'> = {
       ...(learnerProfile.displayName?.trim() ? { displayName: learnerProfile.displayName.trim() } : {}),
+      ...(recalibrating && learnerProfile.displayName?.trim() && learnerProfile.ashaNamePlayback !== undefined
+        ? { ashaNamePlayback: learnerProfile.ashaNamePlayback } : {}),
       ...(learnerProfile.phrasePlaybackRate !== undefined ? { phrasePlaybackRate: learnerProfile.phrasePlaybackRate } : {}),
       level,
       scriptPreference,
@@ -185,14 +194,15 @@ export default function OnboardingScreen() {
   return (
     <View style={sharedStyles.screen}>
       <ScrollView
-        contentContainerStyle={[styles.screen, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg }]}
+        key={`${step}-${fontScale}`}
+        contentContainerStyle={[styles.screen, { paddingTop: insets.top + (compact ? spacing.xs : spacing.lg), paddingBottom: spacing.md }]}
         style={sharedStyles.screen}
         testID="onboarding-scroll"
       >
-        <View style={styles.column}>
+        <View style={[styles.column, compact && styles.compactColumn]}>
           <View style={styles.header}>
-            <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.brandMark}>ब</Text>
-            {recalibrating ? <Text style={styles.stepLabel}>Tune your plan</Text> : (
+            <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.brandMark}>ब</Text>
+            {recalibrating ? <Text maxFontSizeMultiplier={layout.accessibilityFontScale} style={styles.stepLabel}>Tune your plan</Text> : (
               // A thin bar in place of a "Step 1 of 3" line; screen readers still hear the step.
               <View
                 accessible
@@ -207,20 +217,31 @@ export default function OnboardingScreen() {
             )}
             {recalibrating ? (
               <Pressable accessibilityLabel="Cancel recalibration" accessibilityRole="button" accessibilityState={{ disabled: saving }} disabled={saving} onPress={cancelRecalibration} style={styles.cancelButton}>
-                <Text style={styles.cancelText}>Cancel</Text>
+                <Text maxFontSizeMultiplier={layout.accessibilityFontScale} style={styles.cancelText}>Cancel</Text>
               </Pressable>
-            ) : <View style={styles.cancelSpacer} />}
+            ) : (
+              <Pressable
+                accessibilityHint="Try a phrase and explore the four tabs without changing your progress"
+                accessibilityRole="button"
+                disabled={saving}
+                onPress={() => { autoplayGreeting.current = false; setTourOpen(true); }}
+                style={styles.tourButton}
+                testID="onboarding-tour"
+              >
+                <Text maxFontSizeMultiplier={layout.accessibilityFontScale} style={styles.backText}>Quick tour</Text>
+              </Pressable>
+            )}
           </View>
 
           <View style={styles.body}>
             {step === 'listen' ? (
-              <View style={styles.stack}>
-                <Text accessibilityRole="header" style={styles.heading}>Hear this</Text>
-                <Text accessibilityLanguage="hi-IN" style={styles.hindi}>नमस्ते</Text>
+              <View style={[styles.stack, compact && styles.compactStack]}>
+                <Text accessibilityRole="header" style={largeText ? styles.subheading : styles.heading}>Hear this</Text>
+                <Text accessibilityLanguage="hi-IN" style={[styles.hindi, compact && styles.compactHindi, largeText && styles.largeTextHindi]}>नमस्ते</Text>
                 <Text style={styles.latin}>Namaste</Text>
-                <Text style={sharedStyles.body}>Saved in the app. No connection and no microphone.</Text>
-                <Pressable accessibilityLabel="Hear नमस्ते again" accessibilityRole="button" onPress={() => setReplayToken((current) => current + 1)} style={styles.hearButton} testID="onboarding-hear-again">
-                  <Text style={styles.hearText}>Hear it again</Text>
+                <Text style={sharedStyles.body}>Try a Hindi greeting. No internet or microphone needed.</Text>
+                <Pressable accessibilityLabel="Hear नमस्ते" accessibilityRole="button" onPress={() => { autoplayGreeting.current = true; setReplayToken((current) => current + 1); }} style={styles.hearButton} testID="onboarding-hear-again">
+                  <Text style={styles.hearText}>{Platform.OS === 'web' && replayToken === 0 ? 'Listen' : 'Hear it again'}</Text>
                 </Pressable>
                 <Text style={styles.prompt}>Which reply fits?</Text>
                 <ChoiceRow
@@ -236,7 +257,7 @@ export default function OnboardingScreen() {
 
             {step === 'level' ? (
               <View style={styles.stack}>
-                <Text accessibilityRole="header" style={styles.heading}>Where are you starting?</Text>
+                <Text accessibilityRole="header" style={largeText ? styles.subheading : styles.heading}>Where are you starting?</Text>
                 <Text style={sharedStyles.body}>This tunes the first lessons. You can change it later.</Text>
                 <ChoiceRow choices={levels} label="Hindi level" onChange={setLevel} value={level} />
                 <Text accessibilityRole="header" style={styles.subheading}>How should Hindi appear?</Text>
@@ -259,7 +280,7 @@ export default function OnboardingScreen() {
                     transition={0}
                   />
                   <View style={styles.ashaCopy}>
-                    <Text accessibilityRole="header" style={styles.heading}>Meet Asha</Text>
+                    <Text accessibilityRole="header" style={largeText ? styles.subheading : styles.heading}>Meet Asha</Text>
                     <Text style={sharedStyles.body}>Asha is your voice tutor. When you are ready, she practices these lines out loud with you.</Text>
                   </View>
                 </View>
@@ -268,19 +289,22 @@ export default function OnboardingScreen() {
               </View>
             ) : null}
           </View>
-
-          {saveFailed ? <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.saveError} testID="onboarding-save-error">{"Couldn't save your setup. Try again."}</Text> : null}
+        </View>
+      </ScrollView>
+      <View key={fontScale} style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
+        {saveFailed ? <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.saveError} testID="onboarding-save-error">{"Couldn't save your setup. Try again."}</Text> : null}
+        <View style={[styles.actions, largeText && styles.actionsStacked]}>
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ disabled: continueDisabled }}
             disabled={continueDisabled}
             onPress={continueForward}
-            style={[styles.continueButton, continueDisabled && styles.continueDisabled]}
+            style={[styles.continueButton, !largeText && styles.primaryAction, continueDisabled && styles.continueDisabled]}
             testID={onLastStep ? 'onboarding-start' : 'onboarding-continue'}
           >
-            <Text style={styles.continueText}>{continueLabel}</Text>
+            <Text maxFontSizeMultiplier={2} style={styles.continueText}>{continueLabel}</Text>
           </Pressable>
-          {step === 'goal' && stepIndex > 0 ? (
+          {stepIndex > 0 ? (
             <Pressable
               accessibilityLabel="Back to previous step"
               accessibilityRole="button"
@@ -290,12 +314,13 @@ export default function OnboardingScreen() {
               style={styles.backButton}
               testID="onboarding-back"
             >
-              <Text style={styles.backText}>Back</Text>
+              <Text maxFontSizeMultiplier={layout.accessibilityFontScale} style={styles.backText}>Back</Text>
             </Pressable>
           ) : null}
         </View>
-      </ScrollView>
+      </View>
       <StatusBarScrim />
+      {tourOpen ? <BoloTutorial onClose={() => setTourOpen(false)} scriptPreference={scriptPreference} /> : null}
     </View>
   );
 }
@@ -310,14 +335,22 @@ const useStyles = makeStyles((c) => ({
     paddingHorizontal: spacing.xl,
     width: '100%',
   },
+  compactColumn: { gap: spacing.sm },
+  compactStack: { gap: spacing.xs },
+  compactHindi: hindiType(44),
+  largeTextHindi: hindiType(24),
+  footer: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', paddingHorizontal: spacing.xl, paddingTop: spacing.sm, gap: spacing.xs },
+  actions: { flexDirection: 'row-reverse', alignItems: 'center', gap: spacing.md },
+  actionsStacked: { flexDirection: 'column', alignItems: 'stretch' },
+  primaryAction: { flex: 1 },
   header: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', gap: spacing.lg, minHeight: 44 },
   brandMark: { ...hindiType(28), color: c.brand },
-  stepLabel: { ...type.eyebrow, color: c.brandText },
+  stepLabel: { ...type.eyebrow, color: c.brandText, flexShrink: 1 },
   stepTrack: { flex: 1, height: 6, overflow: 'hidden', borderRadius: radius.pill, backgroundColor: c.track },
   stepFill: { height: '100%', borderRadius: radius.pill, backgroundColor: c.brand },
   cancelButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.sm },
   cancelText: { ...type.label, color: c.ink },
-  cancelSpacer: { width: 0 },
+  tourButton: { minHeight: 44, justifyContent: 'center', flexShrink: 1, paddingHorizontal: spacing.xs },
   body: { flex: 1, justifyContent: 'center' },
   stack: { gap: spacing.md },
   heading: { ...type.display, color: c.ink },

@@ -1,3 +1,4 @@
+import { onChatRequestCancellation } from '../src/lib/chat-requests';
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
@@ -6,7 +7,7 @@ import { revealSensitiveValue } from '../src/lib/sensitive-storage';
 import { defaultSceneProgress, storageKeys } from '../src/lib/storage';
 import { AppStateProvider, useAppState } from '../src/state/app-state';
 
-jest.mock('@/lib/ai-voice-player', () => ({ clearAiVoicePlaybackCache: jest.fn() }));
+jest.mock('@/lib/speech', () => ({ clearSpeechCache: jest.fn(async () => undefined) }));
 jest.mock('@react-native-async-storage/async-storage', () => {
   const store = new Map<string, string>();
   const storage = {
@@ -173,9 +174,14 @@ describe('chat history provider persistence', () => {
       phraseReviews: result.current.phraseReviews,
     };
 
+    const cancel = jest.fn();
+    const unsubscribe = onChatRequestCancellation(cancel);
     await act(async () => {
-      await expect(result.current.clearChatHistory()).resolves.toBe(true);
+      const pending = result.current.clearChatHistory();
+      expect(cancel).toHaveBeenCalledTimes(1);
+      await expect(pending).resolves.toBe(true);
     });
+    unsubscribe();
     expect(result.current.chatHistory).toEqual([]);
     expect({
       phrases: result.current.phrases,

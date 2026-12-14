@@ -102,7 +102,9 @@ function SceneScreen() {
     const plan = lessonPlans.find((candidate) => candidate.lessonIds.includes(scene.id));
     if (!plan) return null;
     const lessonIndex = plan.lessonIds.indexOf(scene.id);
-    const nextLessonId = plan.lessonIds[lessonIndex + 1];
+    // Learners can jump ahead. Skip completed lessons and wrap to any they left behind.
+    const nextLessonId = [...plan.lessonIds.slice(lessonIndex + 1), ...plan.lessonIds.slice(0, lessonIndex)]
+      .find((id) => (sceneProgress?.[id]?.completions ?? 0) === 0);
     return {
       lessonCount: plan.lessonIds.length,
       lessonNumber: lessonIndex + 1,
@@ -111,7 +113,7 @@ function SceneScreen() {
       planId: plan.id,
       planTitle: plan.title,
     };
-  }, [scene]);
+  }, [scene, sceneProgress]);
   const { mode: motionMode, reducedMotion } = useMotionPreference(motionPreference);
   const { elapsedSeconds, reset: resetTimer, touch: touchTimer } = useForegroundTimer();
   const { audioError, clearAudioError, speak } = useSpeakText(approvedName);
@@ -711,8 +713,7 @@ function SceneScreen() {
           footer={!aiConsent ? (
             <View style={styles.offlineNote}>
               {/* Lessons never needed a choice here: they always run offline. One quiet line, details on request. */}
-              {/* hitSlop lifts the 18pt line to a 44pt target without changing how the note looks. */}
-              <Pressable accessibilityRole="button" accessibilityState={{ expanded: showAiDetails }} hitSlop={14} onPress={() => setShowAiDetails((shown) => !shown)} testID="scene-ai-details">
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: showAiDetails }} style={styles.inlineLink} onPress={() => setShowAiDetails((shown) => !shown)} testID="scene-ai-details">
                 <Text style={styles.offlineNoteText}>Works offline · <Text style={styles.offlineNoteLink}>{showAiDetails ? 'Hide Asha coaching details' : 'Add Asha coaching'}</Text></Text>
               </Pressable>
               {showAiDetails ? <AiConsentGate /> : null}
@@ -1256,8 +1257,7 @@ function SceneScreen() {
         {currentUsesName && resolution === null && practiceName.trim() ? (
           <View style={styles.nameRow}>
             <Text numberOfLines={1} style={styles.nameRowText}>Practicing as {practiceName.trim()}</Text>
-            {/* hitSlop lifts the 13pt link to a 44pt target without changing how it looks. */}
-            <Pressable accessibilityLabel="Change your practice name" accessibilityRole="button" hitSlop={14} onPress={() => { void stopSpeaking(); setNameDraft(practiceName); setNameStepOpen(true); }} testID="scene-change-name">
+            <Pressable accessibilityLabel="Change your practice name" accessibilityRole="button" style={styles.inlineLink} onPress={() => { void stopSpeaking(); setNameDraft(practiceName); setNameStepOpen(true); }} testID="scene-change-name">
               <Text style={styles.nameRowLink}>Change</Text>
             </Pressable>
           </View>
@@ -1497,6 +1497,7 @@ const useStyles = makeStyles((c) => ({
   nameStepBody2: { ...type.body, color: c.muted },
   nameOffline: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   nameStepNote: { ...type.caption, color: c.muted },
+  inlineLink: { minHeight: 44, minWidth: 44, justifyContent: 'center' },
   nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
   nameRowText: { ...type.caption, flexShrink: 1, color: c.muted, fontWeight: '600' },
   nameRowLink: { ...type.caption, color: c.brandText, fontWeight: '700' },

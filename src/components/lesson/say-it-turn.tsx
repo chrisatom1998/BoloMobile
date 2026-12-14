@@ -1,6 +1,6 @@
 import { Check, Eye, EyeOff, Keyboard, Mic, Square, Volume2 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { Linking, Platform, Text, TextInput, View } from 'react-native';
+import { Linking, Platform, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { AshaPoseImage } from '@/components/asha-pose-image';
 import { Waveform } from '@/components/pronunciation/waveform';
@@ -52,11 +52,13 @@ type Props = {
 export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, slowRate, onPlay, onActivityChange, onResolve }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
+  const { height, width } = useWindowDimensions();
+  const shortScreen = height <= 720;
   const [englishHidden, setEnglishHidden] = useState(false);
   const [typing, setTyping] = useState(false);
   const [typed, setTyped] = useState('');
   const resolvedRef = useRef(false);
-  const { attempt, liveLevels, microphoneBlock, partial, phase, recognizerReady, reset, start, stop } = usePronunciationAttempt(
+  const { attempt, liveLevels, microphoneBlock, partial, phase, recognizerReady, reset, retryAfterPermission, start, stop } = usePronunciationAttempt(
     { id: `lesson:${target.hi}`, hi: target.hi, ro: target.latin },
     undefined,
     { saveProgress: false },
@@ -133,15 +135,15 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
             : unheard
               ? 'I couldn’t hear that. Tap the mic to try again, or tap “I said it”.'
               : recognizerReady
-                ? 'Tap the mic and say it.'
+                ? retryAfterPermission ? 'Microphone allowed. Tap the mic again to start.' : 'Tap the mic and say it.'
                 : 'Say it out loud, then tap the check.';
   const micLabel = recording ? 'Stop and check' : working ? 'Working' : recognizerReady ? 'Start speaking' : 'I said it';
 
   return (
-    <View style={styles.container} testID="scene-say-it">
-      <View style={styles.top}>
-        <View style={styles.card}>
-          <AshaPoseImage style={styles.face} />
+    <View style={[styles.container, shortScreen && styles.compactGap]} testID="scene-say-it">
+      <View style={[styles.top, shortScreen && styles.compactGap]}>
+        <View style={[styles.card, shortScreen && styles.compactCard]}>
+          {shortScreen ? null : <AshaPoseImage style={styles.face} />}
           {scriptPreference !== 'latin' ? <Text accessibilityLanguage="hi-IN" style={styles.hindi}>{target.hi}</Text> : null}
           {scriptPreference !== 'devanagari' ? <Text style={scriptPreference === 'latin' ? styles.latinOnly : styles.latin}>{target.latin}</Text> : null}
           {englishHidden ? null : <Text style={styles.meaning} testID="scene-say-it-meaning">{target.en}</Text>}
@@ -202,8 +204,8 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
         )}
       </View>
 
-      <View style={styles.bottom}>
-        <View style={styles.controls}>
+      <View style={[styles.bottom, shortScreen && styles.compactGap]}>
+        <View style={[styles.controls, width < 360 && styles.compactGap]}>
           <Pressable accessibilityHint="Moves on without saying it. The phrase comes back in Practice again." accessibilityLabel="Skip speaking" accessibilityRole="button" accessibilityState={{ disabled: locked || micActive }} disabled={locked || micActive} onPress={skip} style={[styles.side, (locked || micActive) && styles.disabled]} testID="scene-say-it-skip">
             <Text style={styles.sideText}>Skip</Text>
           </Pressable>
@@ -211,13 +213,13 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
             accessibilityHint={recognizerReady ? 'Your phone turns what you say into text so Bolo can check it. Bolo does not keep the audio.' : 'Confirms you said the phrase out loud. Nothing is recorded.'}
             accessibilityLabel={micLabel}
             accessibilityRole="button"
-            accessibilityState={working ? { busy: true, disabled: true } : { disabled: locked }}
+            accessibilityState={{ busy: working, disabled: locked || working }}
             disabled={locked || working}
             onPress={pressMic}
-            style={[styles.micRing, recording && styles.micRingLive, (locked || working) && styles.disabled]}
+            style={[styles.micRing, shortScreen && styles.compactRing, recording && styles.micRingLive, (locked || working) && styles.disabled]}
             testID="scene-say-it-mic"
           >
-            <View style={[styles.mic, recording && styles.micLive]}>
+            <View style={[styles.mic, shortScreen && styles.compactMic, recording && styles.micLive]}>
               {recording ? <Square color={colors.white} fill={colors.white} size={26} /> : recognizerReady ? <Mic color={colors.white} size={34} /> : <Check color={colors.white} size={34} />}
             </View>
           </Pressable>
@@ -242,6 +244,10 @@ const SIDE_SIZE = 52;
 
 const useStyles = makeStyles((c) => ({
   container: { flexGrow: 1, justifyContent: 'space-between', gap: spacing.xl },
+  compactGap: { gap: spacing.sm },
+  compactCard: { paddingVertical: spacing.md, paddingHorizontal: spacing.sm },
+  compactRing: { width: MIC_SIZE, height: MIC_SIZE },
+  compactMic: { width: MIC_SIZE - spacing.lg, height: MIC_SIZE - spacing.lg },
   top: { gap: spacing.lg },
   card: { alignItems: 'center', gap: spacing.xs, backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.xl, borderCurve: 'continuous', paddingHorizontal: spacing.lg, paddingVertical: spacing.xl },
   face: { width: 52, height: 52, borderRadius: radius.pill, borderWidth: 2, borderColor: c.gold, backgroundColor: c.brandSoft, marginBottom: spacing.xs },

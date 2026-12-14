@@ -46,8 +46,8 @@ export function AshaStage({ line, latin, translation, listenOnly = false, pose, 
           <Text style={styles.listenOnly} testID="scene-asha-listen-only">Listen closely…</Text>
         ) : (
           <View style={styles.lineBlock}>
-            {scriptPreference !== 'latin' ? <Text accessibilityLanguage="hi-IN" style={styles.hindi} testID="scene-asha-line">{line}</Text> : null}
-            {scriptPreference !== 'devanagari' ? <Text style={scriptPreference === 'latin' ? styles.latinOnly : styles.latin}>{latin ?? romanizeDevanagari(line)}</Text> : null}
+            {scriptPreference !== 'latin' ? <Text accessibilityLanguage="hi-IN" style={largeText ? styles.hindiLarge : styles.hindi} testID="scene-asha-line">{line}</Text> : null}
+            {scriptPreference !== 'devanagari' ? <Text style={scriptPreference === 'latin' ? (largeText ? styles.latinOnlyLarge : styles.latinOnly) : styles.latin}>{latin ?? romanizeDevanagari(line)}</Text> : null}
           </View>
         )}
         {translated && translation ? <Text style={styles.translation} testID="scene-asha-translation">{translation}</Text> : null}
@@ -103,11 +103,13 @@ const useStyles = makeStyles((c) => ({
   stage: { gap: 0 },
   // A speech bubble: every corner is round except the one that points down at Asha.
   bubble: { alignSelf: 'flex-start', maxWidth: '88%', backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.xl, borderBottomRightRadius: spacing.xs, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.md, zIndex: 1 },
-  bubbleLarge: { maxWidth: '100%', alignSelf: 'stretch' },
+  bubbleLarge: { maxWidth: '100%', alignSelf: 'stretch', paddingHorizontal: spacing.sm },
   lineBlock: { gap: 2 },
   hindi: { ...hindiType(28), color: c.ink },
+  hindiLarge: { ...hindiType(24), color: c.ink },
   latin: { ...type.body, color: c.muted },
   latinOnly: { ...type.title, color: c.ink },
+  latinOnlyLarge: { ...type.label, color: c.ink },
   listenOnly: { ...type.headline, color: c.muted },
   translation: { ...type.body, color: c.ink },
   chips: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },

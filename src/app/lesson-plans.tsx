@@ -10,7 +10,7 @@ import { bundledScenes, getScene } from '@/data/scenes';
 import { lessonPlans, type LessonPlan } from '@/data/lesson-plans';
 import { PlanIcon } from '@/components/plan-icon';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
-import { currentLessonPlan, inProgressLesson } from '@/lib/lesson-path';
+import { inProgressLesson, selectNextLesson } from '@/lib/lesson-path';
 import type { SceneProgress } from '@/state/app-state-types';
 import { useAppState } from '@/state/app-state';
 import { buttons, layout, lift, makeStyles, radius, spacing, type NamedStyles, type, useSharedStyles, useTheme } from '@/theme';
@@ -29,8 +29,7 @@ export default function LessonPlansScreen() {
   const { learnerProfile, sceneProgress } = useAppState();
   const selectedPlanId = Array.isArray(planId) ? planId[0] : planId;
   const selectedPlan = lessonPlans.find((plan) => plan.id === selectedPlanId);
-  const activeLesson = inProgressLesson(sceneProgress);
-  const currentPlan = currentLessonPlan(sceneProgress, learnerProfile);
+  const { plan: currentPlan, mode, lessonId } = selectNextLesson(sceneProgress, learnerProfile);
   const guidedLessonCount = lessonPlans.filter((plan) => plan.id !== 'creator').reduce((total, plan) => total + plan.lessonIds.length, 0);
 
   if (selectedPlan) {
@@ -59,7 +58,7 @@ export default function LessonPlansScreen() {
           const nextIndex = plan.lessonIds.findIndex((id) => (sceneProgress[id]?.completions ?? 0) === 0);
           const percent = Math.round(completed / plan.lessonIds.length * 100);
           const isCurrent = plan.id === currentPlan.id;
-          const activeLessonIndex = activeLesson?.plan.id === plan.id ? plan.lessonIds.indexOf(activeLesson.lessonId) : -1;
+          const activeLessonIndex = isCurrent && mode === 'continue' ? plan.lessonIds.indexOf(lessonId) : -1;
           const status = isCurrent
             ? activeLessonIndex >= 0
               ? `In progress · Lesson ${activeLessonIndex + 1}`
@@ -160,16 +159,7 @@ function PlanLessons({ plan, router, sceneProgress }: { plan: LessonPlan; router
   const [canGoBack] = useState(() => router.canGoBack());
   const completed = plan.lessonIds.filter((id) => (sceneProgress[id]?.completions ?? 0) > 0).length;
   const nextLessonIndex = plan.lessonIds.findIndex((id) => (sceneProgress[id]?.completions ?? 0) === 0);
-  const inProgressLessonId = plan.lessonIds
-    .filter((lessonId) => (sceneProgress[lessonId]?.completions ?? 0) === 0 && (sceneProgress[lessonId]?.lastBeatIndex ?? 0) > 0)
-    .reduce<string | undefined>((selected, candidate) => {
-      if (!selected) return candidate;
-      const candidateTime = Date.parse(sceneProgress[candidate]?.lastPracticedAt ?? '');
-      const selectedTime = Date.parse(sceneProgress[selected]?.lastPracticedAt ?? '');
-      const normalizedCandidateTime = Number.isNaN(candidateTime) ? 0 : candidateTime;
-      const normalizedSelectedTime = Number.isNaN(selectedTime) ? 0 : selectedTime;
-      return normalizedCandidateTime > normalizedSelectedTime ? candidate : selected;
-    }, undefined);
+  const inProgressLessonId = inProgressLesson(sceneProgress, [plan])?.lessonId;
   const currentIndex = inProgressLessonId
     ? plan.lessonIds.indexOf(inProgressLessonId)
     : nextLessonIndex < 0

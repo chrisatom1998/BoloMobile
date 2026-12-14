@@ -8,6 +8,8 @@ let mockOnboardingMode: string | undefined = 'recalibrate';
 let mockAppState: Record<string, unknown>;
 let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
 
+jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
+
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ mode: mockOnboardingMode }),
   useRouter: () => mockRouter,
@@ -68,6 +70,24 @@ describe('OnboardingScreen finish', () => {
     await fireEvent.press(view.getByTestId('onboarding-continue'));
     return view;
   }
+
+  it('can skip or replay the tour without resetting a greeting or completing setup', async () => {
+    mockOnboardingMode = undefined;
+    mockAppState.learnerProfile = { completed: false };
+    const view = await render(<OnboardingScreen />);
+    await fireEvent.press(view.getByTestId('onboarding-reply-namaste'));
+    expect(within(view.getByTestId('onboarding-scroll')).queryByTestId('onboarding-continue')).toBeNull();
+    await fireEvent.press(view.getByTestId('onboarding-tour'));
+    await fireEvent.press(view.getByTestId('tutorial-next'));
+    await fireEvent.press(view.getByTestId('tutorial-close'));
+    expect(view.getByTestId('onboarding-continue')).toBeEnabled();
+    await fireEvent.press(view.getByTestId('onboarding-continue'));
+    await fireEvent.press(view.getByTestId('onboarding-tour'));
+    expect(view.getByTestId('tutorial-step-label')).toHaveTextContent('Step 1 of 3');
+    await fireEvent.press(view.getByTestId('tutorial-close'));
+    expect(view.getByText('Where are you starting?')).toBeTruthy();
+    expect(mockCompleteOnboarding).not.toHaveBeenCalled();
+  });
 
   it('stays on the screen and explains when the completed setup cannot be stored', async () => {
     mockCompleteOnboarding.mockRejectedValueOnce(new Error('disk full'));

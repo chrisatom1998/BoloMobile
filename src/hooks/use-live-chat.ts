@@ -7,8 +7,9 @@ import type { RealtimeVoiceStatus } from '@/hooks/use-realtime-conversation';
 import { showAppAlert } from '@/lib/app-alert';
 import { archiveAshaChat, deleteAllAshaChats, subscribeAshaChatSwitch } from '@/lib/asha-chat-archive-store';
 import { clearAshaSessionContent } from '@/lib/asha-session-log-store';
+import { onChatRequestCancellation } from '@/lib/chat-requests';
 import { hapticTap } from '@/lib/haptics';
-import { preloadSpeech, speakText, stopSpeaking } from '@/lib/speech';
+import { speakText, stopSpeaking } from '@/lib/speech';
 import type { VoiceAudioMode } from '@/lib/voice';
 import { sendMobileChat } from '@/services/bolo-api';
 import type { AshaResponseLanguage, ChatMessage, LearnerProfile, StructuredPhrase, StructuredReply } from '@/state/app-state-types';
@@ -127,12 +128,14 @@ export function useLiveChat({
 
   const messageCountRef = useRef(0);
   const aiConsentRef = useRef(aiConsent);
+  const clientIdRef = useRef(clientId);
   // Sync before paint so the first native content-size event sees the new count.
   useLayoutEffect(() => {
     messageCountRef.current = messageCount;
     aiConsentRef.current = aiConsent;
+    clientIdRef.current = clientId;
     activeModeRef.current = activeMode;
-  }, [activeMode, aiConsent, messageCount]);
+  }, [activeMode, aiConsent, clientId, messageCount]);
 
   const releaseAnimatedFollow = useCallback(() => {
     animatedFollowRef.current = false;
@@ -260,6 +263,27 @@ export function useLiveChat({
     };
   }, [activeMode, aiConsent, armAnimatedFollow, messageCount, pendingUserMessage, reducedMotion, releaseAnimatedFollow]);
 
+  const cancelPendingReply = useCallback(() => {
+    if (!requestRef.current) return;
+    requestRef.current.abort();
+    requestRef.current = null;
+    abortReplySpeech();
+    forceFollowIdRef.current = null;
+    setBusy(false);
+    setPendingUserMessage(null);
+  }, [abortReplySpeech]);
+
+  // A blur alone still lets a reply land. A change of consent or identity must
+  // cancel even if the screen stays mounted, including the API's network retry.
+  useLayoutEffect(() => {
+    if (!aiConsent) return undefined;
+    const unsubscribe = onChatRequestCancellation(cancelPendingReply);
+    return () => {
+      unsubscribe();
+      cancelPendingReply();
+    };
+  }, [aiConsent, cancelPendingReply, clientId]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -276,7 +300,8 @@ export function useLiveChat({
   const recordTurn = useCallback((result: { transcript: string; reply: string; language: 'en' | 'hi'; structured?: StructuredReply }) => {
     if (!mountedRef.current) return;
     const now = Date.now();
-    void (result.language === 'hi' ? preloadSpeech(result.reply, 'hi') : preloadSpeech(result.reply));
+    // speakText prepares clips with an abort signal. A detached preload could
+    // keep sending the reply for speech after consent was withdrawn.
     const additions: ChatMessage[] = [];
     if (result.transcript.trim()) additions.push({ id: `you-${now}`, role: 'you', text: result.transcript.trim() });
     additions.push({
@@ -322,30 +347,31 @@ export function useLiveChat({
     updateLearnerProfile({ responseLanguage: nextLanguage });
   }, [clearAudioError, clearLiveCaptions, languageControlLocked, responseLanguage, setError, updateLearnerProfile]);
 
-  const resetChat = useCallback((): Promise<boolean> => {
+  const resetChat = useCallback((keepPrevious = false): Promise<boolean> => {
     if (chatResetRef.current) return chatResetRef.current;
     // Invalidate a pending typed request before clearing, even if its network
     // response arrives after abort. No old turn may repopulate the new chat.
-    requestRef.current?.abort();
-    requestRef.current = null;
-    replySpeechRef.current?.abort();
-    replySpeechRef.current = null;
-    setBusy(false);
-    setPendingUserMessage(null);
+    cancelPendingReply();
     setClearingChat(true);
     void stopSpeaking();
     clearLiveVoiceState();
     onResetUi();
     setError('');
     clearAudioError();
-    const pending = clearChatHistory().finally(() => {
+    // A new conversation must not remove the only copy of a chat. Keep the
+    // reset locked during the save and leave newer messages alone.
+    const messages = chatHistoryRef.current;
+    const clear = keepPrevious && messages.length > 0
+      ? archiveAshaChat(messages).then((saved) => saved && chatHistoryRef.current === messages && clearChatHistory())
+      : clearChatHistory();
+    const pending = clear.catch(() => false).finally(() => {
       if (chatResetRef.current !== pending) return;
       chatResetRef.current = null;
       if (mountedRef.current) setClearingChat(false);
     });
     chatResetRef.current = pending;
     return pending;
-  }, [clearAudioError, clearChatHistory, clearLiveVoiceState, onResetUi, setError]);
+  }, [cancelPendingReply, clearAudioError, clearChatHistory, clearLiveVoiceState, onResetUi, setError]);
 
   const clearSavedChat = useCallback(async () => {
     // The confirmation can remain open while new work starts. Read refs here,
@@ -368,22 +394,22 @@ export function useLiveChat({
   // Chat history is about to replace the chat on screen with a past one. Drop a typed
   // request still in flight, or its reply would be appended to the reopened chat,
   // and clear stale banners or live captions from the earlier session.
-  useEffect(() => subscribeAshaChatSwitch(() => {
+  useEffect(() => subscribeAshaChatSwitch((destination) => {
+    // Returning to this same chat must not interrupt its pending answer.
+    if (destination === 'current' || destination === 'voice') {
+      setActiveMode(destination === 'voice' ? 'voice' : 'chat');
+      return;
+    }
     chatActivityRef.current += 1;
-    requestRef.current?.abort();
-    requestRef.current = null;
-    replySpeechRef.current?.abort();
-    replySpeechRef.current = null;
+    cancelPendingReply();
     void stopSpeaking();
     if (!mountedRef.current) return;
-    setBusy(false);
-    setPendingUserMessage(null);
     clearInterruptedReason();
     setError('');
     clearAudioError();
     clearLiveCaptions();
     setActiveMode('chat');
-  }), [clearAudioError, clearInterruptedReason, clearLiveCaptions, setActiveMode, setError]);
+  }), [cancelPendingReply, clearAudioError, clearInterruptedReason, clearLiveCaptions, setActiveMode, setError]);
 
   /** New chat: the chat on screen moves to Chat history and the screen starts empty. */
   const startNewChat = useCallback(async () => {
@@ -392,9 +418,7 @@ export function useLiveChat({
     if (messages.length === 0) return;
     hapticTap();
     const activity = ++chatActivityRef.current;
-    // Built from the messages now, so the reset below cannot empty the saved copy.
-    void archiveAshaChat(messages);
-    const cleared = await resetChat();
+    const cleared = await resetChat(true);
     if (mountedRef.current && chatActivityRef.current === activity && !cleared) {
       setChatError('A new chat could not be started. Please try again.');
     }
@@ -415,9 +439,9 @@ export function useLiveChat({
     );
   }, [clearChatDisabled, clearSavedChat]);
 
-  const sendText = useCallback(async (raw: string): Promise<boolean> => {
+  const sendText = useCallback(async (raw: string, keepUnsent?: (text: string) => void): Promise<boolean> => {
     const text = raw.trim().slice(0, 500);
-    if (!aiConsent || !text || busy || realtimeLocked || requestRef.current || chatResetRef.current || realtimeStatusRef.current !== 'disconnected') return false;
+    if (!aiConsent || !aiConsentRef.current || clientIdRef.current !== clientId || !text || busy || realtimeLocked || requestRef.current || chatResetRef.current || realtimeStatusRef.current !== 'disconnected') return false;
     hapticTap();
     chatActivityRef.current += 1;
     const userMessage: ChatMessage = { id: `you-${Date.now()}`, role: 'you', text };
@@ -431,7 +455,7 @@ export function useLiveChat({
     requestRef.current = controller;
     try {
       const result = await sendMobileChat({ text, messages: chatHistory, clientId, responseLanguage }, controller.signal);
-      if (!mountedRef.current || controller.signal.aborted) {
+      if (!mountedRef.current || controller.signal.aborted || requestRef.current !== controller || !aiConsentRef.current || clientIdRef.current !== clientId) {
         if (forceFollowIdRef.current === userMessage.id) forceFollowIdRef.current = null;
         if (mountedRef.current) clearPendingUserMessage(userMessage.id);
         return false;
@@ -462,6 +486,9 @@ export function useLiveChat({
       if (forceFollowIdRef.current === userMessage.id) forceFollowIdRef.current = null;
       if (mountedRef.current) clearPendingUserMessage(userMessage.id);
       if (mountedRef.current && !controller.signal.aborted) {
+        // Shortcuts have no draft of their own. Leave the question ready for
+        // the learner to send again after a connection failure.
+        keepUnsent?.(text);
         setChatError(cause instanceof Error ? cause.message : 'Asha could not answer right now.');
       }
       return false;
@@ -477,10 +504,7 @@ export function useLiveChat({
     chatActivityRef.current += 1;
   }, []);
 
-  const archiveAndResetChat = useCallback(() => {
-    void archiveAshaChat(chatHistoryRef.current);
-    return resetChat();
-  }, [resetChat]);
+  const archiveAndResetChat = useCallback(() => resetChat(true), [resetChat]);
 
   return {
     abortReplySpeech,

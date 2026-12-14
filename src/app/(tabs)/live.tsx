@@ -1,4 +1,4 @@
-import { useFocusEffect, useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { setStatusBarStyle } from 'expo-status-bar';
 import { History } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
@@ -76,7 +76,8 @@ export default function LiveScreen() {
     setErrorState(message);
   }, []);
 
-  const [activeMode, setActiveModeState] = useState<'voice' | 'chat'>('voice');
+  const { mode } = useLocalSearchParams<{ mode?: string }>();
+  const [activeMode, setActiveModeState] = useState<'voice' | 'chat'>(mode === 'chat' ? 'chat' : 'voice');
   const setActiveMode = useCallback((mode: 'voice' | 'chat') => {
     // Switching from Voice into Chat clears voice-specific errors so they do not linger in Chat.
     if (mode === 'chat' && errorSourceRef.current === 'voice') {
@@ -188,32 +189,41 @@ export default function LiveScreen() {
   // "Chat with Asha about it" on a lesson's finish screen: open Chat on a fresh conversation and send
   // the learner's opener (the lesson and its phrases), so Asha answers about that lesson.
   const lessonOpenerRef = useRef<string | null>(null);
+  const lessonAwaitingConsent = useRef<string | null>(null);
   const [lessonOpenerTick, setLessonOpenerTick] = useState(0);
   const { busy: chatBusy, clearingChat, sendText } = chat;
   const realtimeIdle = voice.realtimeStatus === 'disconnected';
-  useEffect(() => {
-    if (!screenFocused) {
-      lessonOpenerRef.current = null;
-      return;
-    }
-    const opener = takePendingLessonChat();
+  useFocusEffect(useCallback(() => {
+    if (!screenFocused) return;
+    const opener = takePendingLessonChat() ?? lessonAwaitingConsent.current;
     // A live call owns the conversation; the lesson chat is not started over it.
     if (!opener || !realtimeIdle) return;
+    setActiveMode('chat');
+    if (!aiConsent) {
+      // Keep the existing conversation intact until the learner opts in.
+      lessonAwaitingConsent.current = opener;
+      setConsentSheetOpen(true);
+      return;
+    }
+    lessonAwaitingConsent.current = null;
     let cancelled = false;
     void archiveAndResetChat().then((cleared) => {
-      if (cancelled || !mountedRef.current || !isFocusedRef.current || !cleared) return;
+      if (cancelled || !mountedRef.current || !isFocusedRef.current) return;
+      if (!cleared) {
+        setChatError('Bolo could not save your previous chat. Please try again.');
+        return;
+      }
       lessonOpenerRef.current = opener;
-      setActiveMode('chat');
       setLessonOpenerTick((tick) => tick + 1);
     });
     return () => { cancelled = true; };
-  }, [archiveAndResetChat, realtimeIdle, screenFocused, setActiveMode]);
+  }, [aiConsent, archiveAndResetChat, realtimeIdle, screenFocused, setActiveMode, setChatError]));
   useEffect(() => {
     const opener = lessonOpenerRef.current;
     // Wait for the emptied chat, so the earlier conversation is not sent along as context.
     if (!opener || !screenFocused || !aiConsent || !realtimeIdle || chatBusy || clearingChat || chatHistory.length > 0) return;
     lessonOpenerRef.current = null;
-    void sendText(opener);
+    void sendText(opener, composerRef.current?.keepUnsent);
   }, [aiConsent, chatBusy, chatHistory.length, clearingChat, lessonOpenerTick, realtimeIdle, screenFocused, sendText]);
   const {
     disconnectFloatingIfNotMinimized,
@@ -241,6 +251,8 @@ export default function LiveScreen() {
   const pendingComposerFocusRef = useRef(false);
   const focusAshaComposer = useCallback(() => {
     if (!aiConsent) {
+      pendingComposerFocusRef.current = true;
+      setActiveMode('chat');
       setConsentSheetOpen(true);
       return;
     }
@@ -252,10 +264,10 @@ export default function LiveScreen() {
     composerRef.current?.focus();
   }, [activeMode, aiConsent, setActiveMode]);
   useEffect(() => {
-    if (activeMode !== 'chat' || !pendingComposerFocusRef.current) return;
+    if (!aiConsent || activeMode !== 'chat' || !pendingComposerFocusRef.current) return;
     pendingComposerFocusRef.current = false;
     composerRef.current?.focus();
-  }, [activeMode]);
+  }, [activeMode, aiConsent]);
 
   // Same gate as the portrait control, plus connecting (the button blocks that itself)
   // and a missing turn action, which happens when the floating session has no voice yet.
@@ -301,6 +313,10 @@ export default function LiveScreen() {
     resetPracticeTimer();
     return () => {
       isFocusedRef.current = false;
+      lessonOpenerRef.current = null;
+      lessonAwaitingConsent.current = null;
+      pendingComposerFocusRef.current = false;
+      setConsentSheetOpen(false);
       continueChatOnConnectRef.current = false;
       setScreenFocused(false);
       abortReplySpeech();
@@ -599,7 +615,18 @@ export default function LiveScreen() {
       wordSheetVisible={wordSheetVisible}
       wrapHeaderForMinimize={wrapHeaderForMinimize}
     >
-      <AiConsentGate actionLabel="Enable live practice" title="Before your first live conversation" onCloseSheet={() => setConsentSheetOpen(false)} presentation="sheet" reducedMotion={reducedMotion} sheetVisible={consentSheetOpen} />
+      <AiConsentGate
+        actionLabel={activeMode === 'chat' ? 'Enable Asha coaching' : 'Enable live practice'}
+        title={activeMode === 'chat' ? 'Before chatting with Asha' : 'Before your first live conversation'}
+        onCloseSheet={() => {
+          lessonAwaitingConsent.current = null;
+          pendingComposerFocusRef.current = false;
+          setConsentSheetOpen(false);
+        }}
+        presentation="sheet"
+        reducedMotion={reducedMotion}
+        sheetVisible={consentSheetOpen}
+      />
     </LiveScreenView>
   );
 }

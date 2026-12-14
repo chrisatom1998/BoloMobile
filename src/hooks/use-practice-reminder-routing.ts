@@ -7,6 +7,7 @@ const PRACTICE_REMINDER_ROUTE = '/review' as const;
 type NotificationResponseLike = {
   actionIdentifier: string;
   notification: {
+    date?: number;
     request: {
       content: { data?: Record<string, unknown> | null };
       identifier: string;
@@ -21,7 +22,7 @@ export function practiceReminderRoute(response: NotificationResponseLike, defaul
     : null;
 }
 
-export function usePracticeReminderRouting(enabled: boolean) {
+export function usePracticeReminderRouting(enabled: boolean, hasPracticePhrases: boolean) {
   const router = useRouter();
   const handledResponseIds = useRef(new Set<string>());
 
@@ -47,12 +48,14 @@ export function usePracticeReminderRouting(enabled: boolean) {
       }),
     });
     const handle = (response: NotificationResponseLike) => {
-      const responseId = response.notification.request.identifier;
+      // Every delivery of a recurring reminder shares its schedule identifier.
+      // The cold-start response and listener describe the same delivery only if the date also matches.
+      const responseId = `${response.notification.request.identifier}:${response.notification.date ?? ''}`;
       if (!active || handledResponseIds.current.has(responseId)) return;
       const route = practiceReminderRoute(response, Notifications.DEFAULT_ACTION_IDENTIFIER);
       if (!route) return;
       handledResponseIds.current.add(responseId);
-      router.push(route);
+      router.push(hasPracticePhrases ? route : '/');
       void Notifications.clearLastNotificationResponseAsync().catch(() => undefined);
     };
 
@@ -65,5 +68,5 @@ export function usePracticeReminderRouting(enabled: boolean) {
       active = false;
       subscription?.remove();
     };
-  }, [enabled, router]);
+  }, [enabled, hasPracticePhrases, router]);
 }

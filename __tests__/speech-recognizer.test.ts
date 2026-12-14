@@ -21,6 +21,8 @@ jest.mock('expo', () => ({
   requireOptionalNativeModule: jest.fn(() => mockModule),
 }));
 
+import { Platform } from 'react-native';
+
 import {
   MAX_RECOGNITION_MS,
   RECOGNITION_ERROR_COPY,
@@ -86,6 +88,22 @@ describe('speech recognizer wrapper', () => {
     await expect(requestRecognitionPermission()).resolves.toBe('blocked');
     mockNative.requestPermissionsAsync.mockResolvedValueOnce({ granted: false, canAskAgain: true, restricted: true } as never);
     await expect(requestRecognitionPermission()).resolves.toBe('blocked');
+  });
+
+  it('only opens the Android permission activity if a prompt is necessary', async () => {
+    const original = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    try {
+      await expect(requestRecognitionPermission()).resolves.toBe('granted');
+      mockNative.getPermissionsAsync.mockResolvedValueOnce({ granted: false, canAskAgain: false });
+      await expect(requestRecognitionPermission()).resolves.toBe('blocked');
+      expect(mockNative.requestPermissionsAsync).not.toHaveBeenCalled();
+      mockNative.getPermissionsAsync.mockResolvedValueOnce({ granted: false, canAskAgain: true });
+      await expect(requestRecognitionPermission()).resolves.toBe('granted');
+      expect(mockNative.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: original });
+    }
   });
 
   it('maps recognizer volume to 0..1', () => {

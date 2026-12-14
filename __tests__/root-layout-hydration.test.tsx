@@ -4,15 +4,23 @@ import type { PropsWithChildren, ReactElement } from 'react';
 import RootLayout from '@/app/_layout';
 
 let mockHydrated = false;
+let mockLoadFailure: 'progress' | 'chat' | null = null;
+const mockRetryLoad = jest.fn();
 const mockRouterReplace = jest.fn();
+const mockDismissAll = jest.fn();
+let mockClientId = 'existing-installation';
 
 jest.mock('@/state/app-state', () => ({
   AppStateProvider: ({ children }: PropsWithChildren) => children,
-  useAppState: () => ({ hydrated: mockHydrated }),
+  useAppState: () => ({ hydrated: mockHydrated, loadFailure: mockLoadFailure, retryLoad: mockRetryLoad, clientId: mockClientId }),
 }));
 
 jest.mock('@/hooks/use-practice-reminder-routing', () => ({
   usePracticeReminderRouting: jest.fn(),
+}));
+
+jest.mock('@/state/asha-voice-session', () => ({
+  AshaVoiceSessionProvider: ({ children }: PropsWithChildren) => children,
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
@@ -29,7 +37,7 @@ jest.mock('expo-router', () => {
   );
   return {
     Stack,
-    router: { replace: (...args: unknown[]) => mockRouterReplace(...args) },
+    router: { replace: (...args: unknown[]) => mockRouterReplace(...args), canDismiss: () => true, dismissAll: () => mockDismissAll() },
   };
 });
 
@@ -38,7 +46,22 @@ import { Stack } from 'expo-router';
 describe('RootLayout hydration gate', () => {
   beforeEach(() => {
     mockHydrated = false;
+    mockClientId = 'existing-installation';
+    mockLoadFailure = null;
     jest.clearAllMocks();
+  });
+
+  it('offers a retry instead of setup when local data is temporarily unavailable', async () => {
+    mockLoadFailure = 'progress';
+    const screen = await render(<RootLayout />);
+    expect(screen.queryByTestId('app-stack')).toBeNull();
+    expect(screen.queryByText('Remove this chat and continue')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    expect(mockRetryLoad).toHaveBeenCalledTimes(1);
+    mockLoadFailure = 'chat';
+    await screen.rerender(<RootLayout />);
+    expect(screen.getByRole('button', { name: 'Remove this chat and continue' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
 
   it('does not mount the navigator until persisted app state has hydrated', async () => {
@@ -70,6 +93,33 @@ describe('RootLayout hydration gate', () => {
       title: 'Bolo',
       headerBackTitle: 'Bolo',
     });
+  });
+
+  it('starts setup and removes old screens only after a hydrated installation is wiped', async () => {
+    mockHydrated = true;
+    const screen = await render(<RootLayout />);
+    expect(mockRouterReplace).not.toHaveBeenCalled();
+    mockClientId = 'new-installation';
+    await screen.rerender(<RootLayout />);
+    expect(mockDismissAll).toHaveBeenCalledTimes(1);
+    expect(mockRouterReplace).toHaveBeenCalledWith('/onboarding');
+    expect(mockDismissAll.mock.invocationCallOrder[0]).toBeLessThan(mockRouterReplace.mock.invocationCallOrder[0] ?? 0);
+  });
+
+  it('offers Done on linked pages only when there is no native Back button', async () => {
+    mockHydrated = true;
+    await render(<RootLayout />);
+    const stack = Stack as unknown as jest.Mock;
+    const options = stack.mock.calls[0][0].screenOptions;
+    for (const name of ['settings', 'privacy', 'diagnostics', 'lesson-plans', 'pronunciation', 'chat-history', 'last-session']) {
+      const route = { name };
+      expect(options({ navigation: { canGoBack: () => true }, route }).headerRight).toBeUndefined();
+      const cold = options({ navigation: { canGoBack: () => false }, route });
+      const screen = await render(cold.headerRight());
+      await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+      expect(mockRouterReplace).toHaveBeenLastCalledWith(name === 'chat-history' || name === 'last-session' ? '/live' : '/');
+      await screen.unmount();
+    }
   });
 
   it('routes Quick review header Done back when possible and replaces to Today on direct deep links', async () => {

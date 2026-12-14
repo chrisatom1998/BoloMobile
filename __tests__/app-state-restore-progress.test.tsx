@@ -25,7 +25,7 @@ jest.mock('@react-native-async-storage/async-storage', () => {
 
 jest.mock('@/lib/app-alert', () => ({ showAppAlert: jest.fn() }));
 jest.mock('@/lib/observability', () => ({ clearObservability: jest.fn(async () => undefined), observe: jest.fn() }));
-jest.mock('@/lib/ai-voice-player', () => ({ clearAiVoicePlaybackCache: jest.fn() }));
+jest.mock('@/lib/speech', () => ({ clearSpeechCache: jest.fn(async () => undefined) }));
 jest.mock('@/lib/practice-widget', () => ({ updatePracticeWidget: jest.fn() }));
 jest.mock('@/lib/practice-reminder', () => ({ cancelPracticeReminder: jest.fn() }));
 

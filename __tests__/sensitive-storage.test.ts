@@ -1,4 +1,5 @@
 import { ASHA_SESSION_INDEX_KEY, ashaSessionKey, type AshaSessionRecord } from '../src/lib/asha-session-log';
+import { ashaChatKey, createAshaChatRecord } from '../src/lib/asha-chat-archive';
 import {
   HISTORY_SEAL_ACCOUNT,
   SENSITIVE_VALUE_PREFIX,
@@ -188,6 +189,8 @@ describe('sensitive on-device storage', () => {
 
 const asyncStorage = jest.requireMock('@react-native-async-storage/async-storage').default as {
   __store: Map<string, string>;
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
 };
 
 function endedRecord(text: string): AshaSessionRecord {
@@ -215,7 +218,60 @@ describe('Asha session log encryption migration', () => {
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     jest.useRealTimers();
+  });
+
+  it('preserves an unreadable session and chat, then retries in the same process when the key returns', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const record = endedRecord(secret);
+    const chat = createAshaChatRecord([{ id: 'you-1700000000000', role: 'you', text: secret }]);
+    if (!chat) throw new Error('Invalid chat fixture');
+    const sessionKey = ashaSessionKey(record.id);
+    const chatKey = ashaChatKey(chat.id);
+    await writeSensitiveItem(asyncStorage, sessionKey, JSON.stringify(record));
+    await writeSensitiveItem(asyncStorage, ASHA_SESSION_INDEX_KEY, JSON.stringify([{ id: record.id, startedAt: record.startedAt }]));
+    await writeSensitiveItem(asyncStorage, chatKey, JSON.stringify(chat));
+    const key = asyncStorage.__store.get(HISTORY_SEAL_ACCOUNT);
+    if (!key) throw new Error('Missing test key');
+    asyncStorage.__store.delete(HISTORY_SEAL_ACCOUNT);
+    const sealed = new Map(asyncStorage.__store);
+    let sessions!: typeof import('../src/lib/asha-session-log-store');
+    let chats!: typeof import('../src/lib/asha-chat-archive-store');
+    jest.isolateModules(() => {
+      sessions = jest.requireActual<typeof sessions>('../src/lib/asha-session-log-store');
+      chats = jest.requireActual<typeof chats>('../src/lib/asha-chat-archive-store');
+    });
+    await sessions.ensureAshaSessionLogLoaded();
+    await chats.ensureAshaChatsLoaded();
+    expect(sessions.getAshaSessions()).toEqual([]);
+    expect(chats.getAshaChats()).toEqual([]);
+    await expect(sessions.clearAshaSessionContent()).rejects.toThrow('could not read every saved session');
+    expect(asyncStorage.__store).toEqual(sealed);
+    asyncStorage.__store.set(HISTORY_SEAL_ACCOUNT, key);
+    await sessions.ensureAshaSessionLogLoaded();
+    await chats.ensureAshaChatsLoaded();
+    expect(sessions.getAshaSessions()).toEqual([record]);
+    expect(chats.getAshaChats()).toEqual([chat]);
+  });
+
+  it('keeps other records readable and allows explicit deletion when one encrypted value cannot open', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const good = endedRecord(secret);
+    const lockedKey = ashaSessionKey('locked');
+    const encrypted = `${SENSITIVE_VALUE_PREFIX}AAAA`;
+    await writeSensitiveItem(asyncStorage, ashaSessionKey(good.id), JSON.stringify(good));
+    asyncStorage.__store.set(lockedKey, encrypted);
+    let sessions!: typeof import('../src/lib/asha-session-log-store');
+    jest.isolateModules(() => {
+      sessions = jest.requireActual<typeof sessions>('../src/lib/asha-session-log-store');
+    });
+    await sessions.ensureAshaSessionLogLoaded();
+    expect(sessions.getAshaSessions()).toEqual([good]);
+    expect(asyncStorage.__store.get(lockedKey)).toBe(encrypted);
+    await sessions.deleteAllAshaSessions();
+    expect(asyncStorage.__store.has(lockedKey)).toBe(false);
+    expect(asyncStorage.__store.has(ashaSessionKey(good.id))).toBe(false);
   });
 
   it('reads a legacy plaintext session, returns the transcript, and rewrites it encrypted', async () => {
@@ -226,8 +282,8 @@ describe('Asha session log encryption migration', () => {
     let store!: typeof import('../src/lib/asha-session-log-store');
     let reveal!: typeof revealSensitiveValue;
     jest.isolateModules(() => {
-      store = require('../src/lib/asha-session-log-store') as typeof store;
-      reveal = (require('../src/lib/sensitive-storage') as typeof import('../src/lib/sensitive-storage')).revealSensitiveValue;
+      store = jest.requireActual<typeof store>('../src/lib/asha-session-log-store');
+      reveal = jest.requireActual<typeof import('../src/lib/sensitive-storage')>('../src/lib/sensitive-storage').revealSensitiveValue;
     });
 
     await store.ensureAshaSessionLogLoaded();

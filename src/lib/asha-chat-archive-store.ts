@@ -33,10 +33,10 @@ type LocalStorage = {
 };
 
 // Lazy like the session log: pure UI tests import this without a native bridge.
-function storage(): LocalStorage {
+function storage(onUnavailable?: (key: string) => void): LocalStorage {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const asyncStorage = (require('@react-native-async-storage/async-storage') as { default: LocalStorage }).default;
-  return wrapSensitiveStorage(asyncStorage);
+  return wrapSensitiveStorage(asyncStorage, onUnavailable);
 }
 
 async function allChatKeys(): Promise<string[]> {
@@ -45,8 +45,7 @@ async function allChatKeys(): Promise<string[]> {
   return keys.filter(isAshaChatKey);
 }
 
-async function readMany(keys: string[]): Promise<[string, string | null][]> {
-  const store = storage();
+async function readMany(keys: string[], store: LocalStorage): Promise<[string, string | null][]> {
   if (typeof store.multiGet === 'function') return (await store.multiGet(keys)).map(([key, value]) => [key, value]);
   return Promise.all(keys.map(async (key): Promise<[string, string | null]> => [key, await store.getItem(key)]));
 }
@@ -88,30 +87,42 @@ function enqueueWrite(step: () => Promise<void>): Promise<void> {
 
 async function hydrate() {
   const startedGeneration = generation;
+  let incomplete = false;
   const loaded: AshaChatRecord[] = [];
   const damaged: string[] = [];
   try {
     const keys = await allChatKeys();
-    const values = keys.length ? await readMany(keys) : [];
+    const reader = storage(() => { incomplete = true; });
+    const values = keys.length ? await readMany(keys, reader) : [];
     for (const [key, value] of values) {
+      // No readable value is not proof of damage. Leave the original in place.
+      if (value === null) continue;
       const record = sanitizeAshaChat(value);
       if (record && record.id === ashaChatIdFromKey(key)) loaded.push(record);
       else damaged.push(key);
     }
   } catch (error) {
     reportFailure('Bolo could not read Asha chat history.', error);
+    if (generation === startedGeneration) hydration = null;
     return;
   }
   // Everything was deleted while this read was in flight; nothing read may come back.
   if (generation !== startedGeneration) return;
-  const kept = pruneAshaChats(loaded);
+  // A retry may find a chat saved in the meantime. Prefer the newest
+  // in-memory copy, including a conversation whose write is still queued.
+  const inMemory = new Set(chats.map((chat) => chat.id));
+  const kept = pruneAshaChats([...chats, ...loaded.filter((chat) => !inMemory.has(chat.id))]);
   const keptIds = new Set(kept.map((chat) => chat.id));
   replaceChats(kept);
+  if (incomplete) {
+    hydration = null;
+    return;
+  }
   const stale = [...damaged, ...loaded.filter((chat) => !keptIds.has(chat.id)).map((chat) => ashaChatKey(chat.id))];
   if (stale.length) void enqueueWrite(() => removeMany(stale)).catch((error: unknown) => reportFailure('Bolo could not tidy Asha chat history.', error));
 }
 
-/** Reads chat history once. Later calls resolve immediately. */
+/** Another visit retries a partial read without deleting inaccessible chats. */
 export function ensureAshaChatsLoaded(): Promise<void> {
   hydration ??= hydrate();
   return hydration;
@@ -138,9 +149,9 @@ export function useAshaChats(): AshaChatRecord[] {
 
 /**
  * Saves the chat that is about to leave the Asha screen. The record is built
- * from `messages` right away, so the caller may clear the screen without
- * waiting. Resolves false when there was nothing to save or the write failed;
- * a failed write still leaves the chat listed until the app closes.
+ * from `messages` right away. Callers wait for a successful write before
+ * replacing a non-empty chat. Resolves false when empty or on write failure.
+ * A failed write still leaves the chat listed until the app closes.
  */
 export async function archiveAshaChat(messages: readonly ChatMessage[]): Promise<boolean> {
   const record = createAshaChatRecord(messages);
@@ -168,22 +179,23 @@ export async function archiveAshaChat(messages: readonly ChatMessage[]): Promise
   }
 }
 
-const switchListeners = new Set<() => void>();
+type ChatDestination = 'current' | 'replacement' | 'voice';
+const switchListeners = new Set<(destination: ChatDestination) => void>();
 
 /**
  * The Asha screen listens for another screen replacing the current chat, so a
  * typed reply still on its way cannot land in the chat that took its place.
  */
-export function subscribeAshaChatSwitch(listener: () => void): () => void {
+export function subscribeAshaChatSwitch(listener: (destination: ChatDestination) => void): () => void {
   switchListeners.add(listener);
   return () => {
     switchListeners.delete(listener);
   };
 }
 
-/** Call just before the current chat is replaced by a past one. */
-export function announceAshaChatSwitch() {
-  switchListeners.forEach((listener) => listener());
+/** Select the requested mode. Only replacing the conversation should cancel a pending reply. */
+export function announceAshaChatSwitch(destination: ChatDestination = 'replacement') {
+  switchListeners.forEach((listener) => listener(destination));
 }
 
 /** Removes one past chat: the learner deleted it, or reopened it as the current chat. */

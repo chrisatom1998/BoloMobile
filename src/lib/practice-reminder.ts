@@ -48,7 +48,7 @@ export async function schedulePracticeReminder(current: ReminderSettings, hour: 
   const notificationId = await Notifications.scheduleNotificationAsync({
     content: {
       title: 'A little Hindi goes a long way',
-      body: 'Your next Bolo scene and phrase review are ready.',
+      body: 'Take a few minutes to practice Hindi.',
       data: { kind: PRACTICE_REMINDER_KIND, url: '/review' },
     },
     trigger: {
