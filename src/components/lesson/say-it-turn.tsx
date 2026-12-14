@@ -6,15 +6,19 @@ import { AshaPoseImage } from '@/components/asha-pose-image';
 import { Waveform } from '@/components/pronunciation/waveform';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { usePronunciationAttempt } from '@/hooks/use-pronunciation-attempt';
-import { hapticSelect, hapticSuccess } from '@/lib/haptics';
-import { scoreTranscript } from '@/lib/pronunciation-score';
+import { hapticSelect } from '@/lib/haptics';
+import { scoreTranscript, type Alignment } from '@/lib/pronunciation-score';
 import type { ScriptPreference } from '@/state/app-state-types';
 import { buttons, hindiType, layout, lift, makeStyles, radius, spacing, type, useTheme } from '@/theme';
 
-/** A spoken attempt passes when at least half of the phrase was heard. Recognizers mishear learners, so this is generous. */
-export const SAY_IT_PASS_SCORE = 50;
-/** A typed answer has no accent to forgive, so it needs to be nearly right. */
-export const TYPE_IT_PASS_SCORE = 80;
+const LESSON_PASS_SCORE = 80;
+
+// Adding or dropping "nahin" can reverse the meaning even when the score is high.
+function passesLessonPhrase(result: (Alignment & { score: number | null }) | null) {
+  return result !== null && result.score !== null && result.score >= LESSON_PASS_SCORE
+    && result.extras.length === 0
+    && result.words.every(({ status }) => status === 'good' || status === 'close');
+}
 
 export type SayItResult = 'correct' | 'incorrect' | 'skipped';
 export type SayItDetail = {
@@ -77,13 +81,11 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
   }
 
   // An automatic score settles the turn. Anything else stays open for another try.
-  const autoScore = attempt?.mode === 'auto' ? attempt.score : null;
-  const heard = attempt?.mode === 'auto' ? attempt.transcript : '';
   useEffect(() => {
-    if (autoScore === null || resolvedRef.current) return;
+    if (attempt?.mode !== 'auto' || attempt.score === null || resolvedRef.current) return;
     resolvedRef.current = true;
-    onResolve(autoScore >= SAY_IT_PASS_SCORE ? 'correct' : 'incorrect', { via: 'voice', heard });
-  }, [autoScore, heard, onResolve]);
+    onResolve(passesLessonPhrase(attempt) ? 'correct' : 'incorrect', { via: 'voice', heard: attempt.transcript });
+  }, [attempt, onResolve]);
 
   function pressMic() {
     if (locked || working) return;
@@ -101,7 +103,6 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
 
   function confirmSaid() {
     if (locked) return;
-    hapticSuccess();
     resolve('correct', { via: 'self' });
   }
 
@@ -116,10 +117,7 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
     const answer = typed.trim();
     if (locked || !answer) return;
     const scored = scoreTranscript({ hi: target.hi, ro: target.latin }, answer);
-    // One word more or less can flip the meaning ("nahin"), so a typed answer needs every word and nothing left over.
-    // A close spelling still counts.
-    const complete = scored !== null && scored.extras.length === 0 && scored.words.every((word) => word.status !== 'missed');
-    resolve(complete && scored.score >= TYPE_IT_PASS_SCORE ? 'correct' : 'incorrect', { via: 'typed', heard: answer });
+    resolve(passesLessonPhrase(scored) ? 'correct' : 'incorrect', { via: 'typed', heard: answer });
   }
 
   const status = phase === 'requesting'
