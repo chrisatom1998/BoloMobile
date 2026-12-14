@@ -1,4 +1,4 @@
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react-native';
 import { AccessibilityInfo, AppState, Linking, type AppStateStatus } from 'react-native';
 
 jest.mock('@react-native-async-storage/async-storage', () => {
@@ -77,11 +77,12 @@ import { PronunciationList } from '@/components/pronunciation/pronunciation-list
 import { PronunciationPractice } from '@/components/pronunciation/pronunciation-practice';
 import { Waveform, waveformPeaks } from '@/components/pronunciation/waveform';
 import { getPronunciationPhrase, pronunciationPhrases } from '@/data/pronunciation-phrases';
-import { resetPronunciationRecognizerStateForTests } from '@/hooks/use-pronunciation-attempt';
+import { resetPronunciationRecognizerStateForTests, usePronunciationAttempt } from '@/hooks/use-pronunciation-attempt';
 import { PRONUNCIATION_PROGRESS_KEY } from '@/lib/pronunciation-progress';
 import { getPronunciationProgress, resetPronunciationProgressStoreForTests } from '@/lib/pronunciation-progress-store';
 
 const asyncStorage = jest.requireMock('@react-native-async-storage/async-storage').default as { __store: Map<string, string> };
+const { hapticSuccess } = jest.requireMock('@/lib/haptics') as { hapticSuccess: jest.Mock };
 const voice = jest.requireMock('@/lib/voice') as { endRealtimeVoiceSession: jest.Mock; resetVoiceAudioMode: jest.Mock; setVoiceAudioMode: jest.Mock };
 const speech = jest.requireMock('@/lib/speech') as { stopSpeaking: jest.Mock };
 const player = jest.requireMock('@/lib/offline-voice-player') as { playBundledAudio: jest.Mock };
@@ -129,6 +130,23 @@ describe('pronunciation practice', () => {
     mockVoiceState.liveCall = false;
     mockParams = {};
     announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+  });
+
+  it.each([
+    { mode: 'lesson', options: { saveProgress: false }, buzzes: 0 },
+    { mode: 'standalone', options: undefined, buzzes: 1 },
+  ])('uses the correct success vibration count for a scored $mode attempt', async ({ options, buzzes }) => {
+    const { result } = await renderHook(() => usePronunciationAttempt(water, undefined, options));
+    recognizer.startRecognition.mockReturnValueOnce({
+      abort: mockSession.abort,
+      stop: mockSession.stop,
+      done: Promise.resolve(outcome({ transcript: water.hi })),
+    });
+
+    await act(async () => { await result.current.start(); });
+
+    expect(result.current.attempt).toMatchObject({ mode: 'auto', score: 100 });
+    expect(hapticSuccess).toHaveBeenCalledTimes(buzzes);
   });
 
   it('scores a recognized attempt, shows the transcript and each word, and saves progress', async () => {

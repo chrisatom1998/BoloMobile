@@ -251,7 +251,8 @@ export function usePronunciationAttempt(phrase: AttemptPhrase, onBeforeRecord?: 
     if (scored) {
       hardFailures = 0;
       baseRef.current = saveProgress ? recordPronunciationScore(current.id, scored.score, 'auto', null) : null;
-      hapticSuccess();
+      // Lesson turns give their own feedback after checking the full phrase.
+      if (saveProgress) hapticSuccess();
       setAttempt({
         mode: 'auto',
         words: scored.words,
