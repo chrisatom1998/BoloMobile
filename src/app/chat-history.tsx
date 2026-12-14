@@ -10,7 +10,7 @@ import { showAppAlert } from '@/lib/app-alert';
 import { MAX_ASHA_CHATS, ashaChatHasVoice, ashaChatPreview, ashaChatTitle, createAshaChatRecord, type AshaChatRecord } from '@/lib/asha-chat-archive';
 import { announceAshaChatSwitch, archiveAshaChat, removeAshaChat, useAshaChats } from '@/lib/asha-chat-archive-store';
 import { ashaSessionLogEnabled } from '@/lib/asha-session-log';
-import { clearAshaSessionContentForRows } from '@/lib/asha-session-log-store';
+import { clearAshaSessionContentForRows, UnavailableCallError } from '@/lib/asha-session-log-store';
 import { useAshaVoiceSession } from '@/state/asha-voice-session';
 import { useAppState } from '@/state/app-state';
 import { buttons, layout, makeStyles, radius, spacing, useSharedStyles, useTheme, type, lift } from '@/theme';
@@ -151,17 +151,23 @@ function SavedChat({ chatId }: { chatId?: string }) {
   const current = chatId === undefined;
   const chat = current ? createAshaChatRecord(chatHistory) : chats.find((candidate) => candidate.id === chatId);
   const title = current ? 'Current chat' : 'Past chat';
-  const [working, setWorking] = useState(false);
+  const [operation, setOperation] = useState<'opening' | 'deleting' | null>(null);
+  const working = operation !== null;
   const workingRef = useRef(false);
   // Set just before this chat leaves history, so its removal does not flash the "no longer saved" card.
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState('');
   const mountedRef = useRef(true);
   const callActive = floatingAsha.available && floatingAsha.status !== 'disconnected';
+  // A confirmation can outlive the selected chat, or a new call can start.
+  const target = current ? chatHistory : chat?.messages;
+  const latestTarget = useRef(target);
+  latestTarget.current = current && callActive ? undefined : target;
   const bottomPadding = Platform.OS === 'android' ? spacing.xxl + insets.bottom : spacing.xxl;
 
-  useEffect(() => () => {
-    mountedRef.current = false;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
   }, []);
 
   /** Makes this the chat on the Asha screen. The chat that was open there is saved first. */
@@ -173,7 +179,7 @@ function SavedChat({ chatId }: { chatId?: string }) {
       return;
     }
     workingRef.current = true;
-    setWorking(true);
+    setOperation('opening');
     setError('');
     // A copy of the open chat already in history (an interrupted reopen) is the same
     // conversation: keep what is on screen and drop the older copy, while still
@@ -190,7 +196,7 @@ function SavedChat({ chatId }: { chatId?: string }) {
     if (!reopened) {
       workingRef.current = false;
       if (!mountedRef.current) return;
-      setWorking(false);
+      setOperation(null);
       setError('This chat could not be opened. Please try again.');
       return;
     }
@@ -202,31 +208,43 @@ function SavedChat({ chatId }: { chatId?: string }) {
     if (mountedRef.current) router.dismissTo(chatRoute);
   }, [aiConsent, appendChatMessages, callActive, chat, chatHistory, clearChatHistory, current, router, working]);
 
-  const deleteChat = useCallback(async () => {
-    if (!chat || workingRef.current || (current && callActive)) return;
+  const deleteChat = useCallback(async function deleteSelected(readableOnly = false) {
+    if (!mountedRef.current || !chat || workingRef.current || !target || latestTarget.current !== target) return;
     workingRef.current = true;
-    setWorking(true);
+    setOperation('deleting');
     setError('');
     setLeaving(true);
     // A voice call's lines are also kept for Last session; "removed from this device" covers that copy.
-    const removed = await clearAshaSessionContentForRows(chat.messages.map((message) => message.id))
-      .then(async () => {
-        if (current) return clearChatHistory();
+    try {
+      const ids = chat.messages.map((message) => message.id);
+      if (readableOnly) await clearAshaSessionContentForRows(ids, 'readableOnly');
+      else await clearAshaSessionContentForRows(ids);
+      if (latestTarget.current !== target) throw new Error('The selected chat changed.');
+      if (current) {
+        if (!await clearChatHistory()) throw new Error('Current chat could not be removed.');
+      } else {
         await removeAshaChat(chat.id);
-        return true;
-      })
-      .catch(() => false);
-    if (!mountedRef.current) return;
-    if (removed) {
-      workingRef.current = false;
-      leaveDetail(router);
+      }
+      if (mountedRef.current) leaveDetail(router);
       return;
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setLeaving(false);
+      setOperation(null);
+      if (!(error instanceof UnavailableCallError) || readableOnly) {
+        setError('This chat could not be fully deleted. Please try again.');
+        return;
+      }
+      setError('Open Last voice call details in History to check unavailable calls, then try again.');
+    } finally {
+      workingRef.current = false;
     }
-    workingRef.current = false;
-    setLeaving(false);
-    setWorking(false);
-    setError('This chat could not be fully deleted. Please try again.');
-  }, [callActive, chat, clearChatHistory, current, router]);
+    // Release the lock before showing the prompt. Web confirmations run synchronously.
+    showAppAlert('Some calls couldn’t open', 'Delete this chat and its readable transcripts? A copy may remain in an unavailable call. You can check those calls in Last voice call details.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete readable copies', style: 'destructive', onPress: () => void deleteSelected(true) },
+    ]);
+  }, [chat, clearChatHistory, current, router, target]);
 
   const confirmDelete = useCallback(() => {
     if (workingRef.current || working) return;
@@ -278,7 +296,7 @@ function SavedChat({ chatId }: { chatId?: string }) {
           style={[sharedStyles.primaryButton, continueDisabled && styles.disabled]}
           testID="chat-history-continue"
         >
-          <Text style={sharedStyles.primaryButtonText}>{working ? 'Opening…' : 'Continue this chat'}</Text>
+          <Text style={sharedStyles.primaryButtonText}>{operation === 'opening' ? 'Opening…' : 'Continue this chat'}</Text>
         </Pressable>
         <Text style={styles.footnote}>{continueNote}</Text>
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
@@ -298,7 +316,7 @@ function SavedChat({ chatId }: { chatId?: string }) {
         style={[styles.deleteButton, working && styles.disabled]}
       >
         <Trash2 color={colors.danger} size={18} />
-        <Text style={styles.deleteText}>Delete chat</Text>
+        <Text style={styles.deleteText}>{operation === 'deleting' ? 'Deleting…' : 'Delete chat'}</Text>
       </Pressable>
     </ScrollView>
   );

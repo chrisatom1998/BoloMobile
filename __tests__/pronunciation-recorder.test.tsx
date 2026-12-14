@@ -36,7 +36,8 @@ jest.mock('expo-file-system', () => ({
       base64: jest.fn(async () => 'YXVkaW8='),
       delete: fileSystem.__deleteMock,
       exists: true,
-      type: 'audio/mp4',
+      // Android 15 reports this even for the recorder's .m4a files.
+      type: 'audio/mpeg',
       uri,
     };
   }),
@@ -125,6 +126,10 @@ describe('PronunciationRecorder (#39 AbortController lifetime)', () => {
     );
 
     await recordAndSubmit(view);
+    expect(checkPronunciationMock).toHaveBeenCalledWith(
+      expect.objectContaining({ audioBase64: 'YXVkaW8=', mimeType: 'audio/mp4' }),
+      expect.any(AbortSignal),
+    );
     await waitFor(() => expect(view.getByText('Clear vowel length.')).toBeTruthy());
 
     // Feedback card is shown and recorder is immediately ready again while speech is still running.

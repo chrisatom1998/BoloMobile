@@ -3,6 +3,7 @@ import { Platform, StyleSheet } from 'react-native';
 
 import ChatHistoryScreen from '../src/app/chat-history';
 import { createAshaChatRecord, type AshaChatRecord } from '../src/lib/asha-chat-archive';
+import { UnavailableCallError } from '../src/lib/asha-session-log-store';
 import type { ChatMessage } from '../src/state/app-state-types';
 import { spacing } from '../src/theme';
 
@@ -18,7 +19,7 @@ let mockFloatingStatus: 'disconnected' | 'ready' = 'disconnected';
 const mockClearChatHistory = jest.fn(async () => true);
 const mockAppendChatMessages = jest.fn(async (_messages: unknown) => true);
 const mockAnnounceSwitch = jest.fn();
-const mockClearSessionRows = jest.fn(async (_ids: readonly string[]) => undefined);
+const mockClearSessionRows = jest.fn(async (_ids: readonly string[], _scope?: string) => undefined);
 const mockArchive = jest.fn(async (_messages: unknown) => true);
 const mockRemove = jest.fn(async (_id: string) => undefined);
 const mockShowAppAlert = jest.fn();
@@ -34,7 +35,8 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('@/lib/app-alert', () => ({ showAppAlert: (...args: unknown[]) => mockShowAppAlert(...args) }));
 jest.mock('@/lib/asha-session-log-store', () => ({
-  clearAshaSessionContentForRows: (ids: readonly string[]) => mockClearSessionRows(ids),
+  clearAshaSessionContentForRows: (...args: [readonly string[], string?]) => mockClearSessionRows(...args),
+  UnavailableCallError: class UnavailableCallError extends Error {},
 }));
 jest.mock('@/lib/asha-chat-archive-store', () => ({
   announceAshaChatSwitch: (...args: unknown[]) => mockAnnounceSwitch(...args),
@@ -337,6 +339,50 @@ describe('Chat history screen', () => {
     expect(mockRemove).toHaveBeenCalledWith(voiceChat.id);
     expect(mockClearSessionRows).toHaveBeenCalledWith(voiceChat.messages.map((message) => message.id));
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('points to call recovery only when the requested call could not be read', async () => {
+    mockParams = { chatId: voiceChat.id };
+    mockClearSessionRows.mockRejectedValueOnce(new UnavailableCallError());
+    const view = await render(<ChatHistoryScreen />);
+    await fireEvent.press(view.getByLabelText('Delete this chat'));
+    await act(async () => { alertAction('Delete chat')?.onPress?.(); });
+    expect(view.getByRole('alert')).toHaveTextContent(/Last voice call details/);
+    expect(mockShowAppAlert).toHaveBeenLastCalledWith('Some calls couldn’t open', expect.stringMatching(/copy may remain/), expect.any(Array));
+    expect(alertAction('Cancel')).toMatchObject({ style: 'cancel' });
+    expect(mockRemove).not.toHaveBeenCalled();
+    expect(mockRouter.back).not.toHaveBeenCalled();
+  });
+
+  it('requires a second explicit choice to remove the readable copies of a voice chat', async () => {
+    mockParams = { chatId: voiceChat.id };
+    mockClearSessionRows.mockRejectedValueOnce(new UnavailableCallError());
+    const view = await render(<ChatHistoryScreen />);
+    await fireEvent.press(view.getByLabelText('Delete this chat'));
+    await act(async () => { alertAction('Delete chat')?.onPress?.(); });
+    expect(mockRemove).not.toHaveBeenCalled();
+    await act(async () => { alertAction('Delete readable copies')?.onPress?.(); });
+    expect(mockClearSessionRows).toHaveBeenLastCalledWith(voiceChat.messages.map((message) => message.id), 'readableOnly');
+    expect(mockRemove).toHaveBeenCalledWith(voiceChat.id);
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a stale partial-delete confirmation after the current chat changes', async () => {
+    mockAiConsent = false;
+    mockParams = { current: '1' };
+    mockChatHistory = voiceChat.messages;
+    mockClearSessionRows.mockRejectedValueOnce(new UnavailableCallError());
+    const view = await render(<ChatHistoryScreen />);
+    await fireEvent.press(view.getByLabelText('Delete this chat'));
+    await act(async () => { alertAction('Delete chat')?.onPress?.(); });
+    const stale = alertAction('Delete readable copies');
+    expect(stale).toBeDefined();
+    mockChatHistory = currentChat;
+    await view.rerender(<ChatHistoryScreen />);
+    await act(async () => { stale?.onPress?.(); });
+    expect(mockClearSessionRows).toHaveBeenCalledTimes(1);
+    expect(mockClearChatHistory).not.toHaveBeenCalled();
+    expect(mockRemove).not.toHaveBeenCalled();
   });
 
   it('stays put and says so when a delete cannot finish', async () => {

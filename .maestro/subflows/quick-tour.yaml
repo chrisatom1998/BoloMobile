@@ -23,6 +23,13 @@ appId: com.bolo.hindi
 - tapOn:
     id: "tutorial-reply-fine"
 - assertVisible: "That’s right."
+- assertVisible: "Practice again"
+- tapOn:
+    id: "tutorial-reply-retry"
+- assertNotVisible: "That’s right."
+- tapOn:
+    id: "tutorial-reply-fine"
+- assertVisible: "That’s right."
 - tapOn:
     id: "tutorial-next"
 - tapOn:

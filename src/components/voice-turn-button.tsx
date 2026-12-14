@@ -254,6 +254,8 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
   useEffect(() => () => onActivityChangeRef.current?.(false), []);
 
   const label = starting ? 'Starting…' : busy ? 'Asha is thinking…' : isRecording ? `Stop · ${Math.max(1, Math.ceil(recorderState.durationMillis / 1000))}s` : idleLabel;
+  // TalkBack can retain a removed accessibilityValue after the request ends.
+  const androidProgress = Platform.OS === 'android' && (starting || busy);
   const unavailable = disabled || busy || starting;
   const styles = useStyles();
   const { colors } = useTheme();
@@ -263,9 +265,9 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
     <View style={styles.wrapper}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={isRecording ? 'Stop recording' : idleLabel}
-        accessibilityState={busy || starting ? { disabled: unavailable, busy: true } : { disabled: unavailable }}
-        accessibilityValue={busy || starting ? { text: label } : undefined}
+        accessibilityLabel={androidProgress ? label : isRecording ? 'Stop recording' : idleLabel}
+        accessibilityState={{ disabled: unavailable, busy: busy || starting }}
+        accessibilityValue={!androidProgress && (busy || starting) ? { text: label } : undefined}
         disabled={unavailable}
         onPress={isRecording ? () => void finish() : () => void start()}
         style={[styles.button, quietIdle && styles.secondary, isRecording && styles.recording, (busy || starting) && styles.working, disabled && styles.disabled]}

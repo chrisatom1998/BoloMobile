@@ -404,6 +404,27 @@ describe('Asha session log store', () => {
   });
 
   describe('explicit Clear chat', () => {
+    it('clears the final version when the call ends behind a slow disk write', async () => {
+      const store = loadStore();
+      await store.ensureAshaSessionLogLoaded();
+      const slowWrite = deferred<void>();
+      asyncStorage.setItem.mockImplementationOnce(async (key: string, value: string) => {
+        await slowWrite.promise;
+        asyncStorage.__store.set(key, value);
+      });
+      store.logAshaSessionEvent({ type: 'starting' }, 'en', { id: 'finishing' });
+      store.logAshaSessionSnapshot([row('live-finishing-0', 'you', 'Private')]);
+      await flush();
+      const clearing = store.clearAshaSessionContent();
+      await flush();
+      store.logAshaSessionEvent({ type: 'ended', reason: 'user_ended' }, 'en');
+      slowWrite.resolve();
+      await clearing;
+      await flush();
+      expect(storedRecord('finishing')).toMatchObject({ rows: [], state: 'ended', endReason: 'user_ended' });
+      expect(store.getAshaSessions()[0]?.rows).toEqual([]);
+    });
+
     it('removes rows and tool content from every saved session, keeps metadata, persists each record, and leaves the index alone', async () => {
       seed(endedRecord);
       seed({ ...endedRecord, id: 'older', startedAt: '2026-10-29T09:00:00.000Z' });
@@ -485,6 +506,9 @@ describe('Asha session log store', () => {
       await runSession(store, 'session-1', '2026-10-31T10:00:00.000Z');
       asyncStorage.setItem.mockRejectedValueOnce(new Error('disk full'));
       await expect(store.clearAshaSessionContentForRows(['live-session-1-0'])).rejects.toThrow('disk full');
+      expect(store.getAshaSessions()[0]?.rows).toHaveLength(1);
+      await store.clearAshaSessionContentForRows(['live-session-1-0']);
+      expect(storedRecord('session-1')?.rows).toEqual([]);
       warning.mockRestore();
     });
   });

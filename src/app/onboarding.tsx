@@ -45,7 +45,7 @@ const goals: { value: LearningGoal; label: string }[] = [
   { value: 'work', label: 'Work' },
 ];
 
-type Choice<T extends string> = { detail?: string; hindi?: boolean; label: string; value: T };
+type Choice<T extends string> = { correct?: boolean; detail?: string; hindi?: boolean; label: string; value: T };
 
 function ChoiceRow<T extends string>({ choices, label, onChange, testIDFor, value }: {
   choices: Choice<T>[];
@@ -59,6 +59,7 @@ function ChoiceRow<T extends string>({ choices, label, onChange, testIDFor, valu
     <View accessibilityLabel={label} accessibilityRole="radiogroup" style={styles.choices}>
       {choices.map((choice) => {
         const selected = choice.value === value;
+        const incorrect = selected && choice.correct === false;
         return (
           <Pressable
             key={choice.value}
@@ -66,10 +67,12 @@ function ChoiceRow<T extends string>({ choices, label, onChange, testIDFor, valu
             accessibilityRole="radio"
             accessibilityState={{ checked: selected }}
             onPress={() => onChange(choice.value)}
-            style={[styles.choice, selected && styles.choiceSelected]}
+            style={[styles.choice, selected && styles.choiceSelected, incorrect && styles.choiceIncorrect]}
             testID={testIDFor?.(choice)}
           >
-            <View style={[styles.mark, selected && styles.markSelected]}>{selected ? <Text maxFontSizeMultiplier={1.2} style={styles.markCheck}>✓</Text> : null}</View>
+            <View style={[styles.mark, selected && styles.markSelected, incorrect && styles.markIncorrect]}>
+              {selected ? <Text maxFontSizeMultiplier={1.2} style={styles.markCheck}>{incorrect ? '×' : '✓'}</Text> : null}
+            </View>
             <View style={styles.choiceCopy}>
               <Text style={[styles.choiceLabel, choice.hindi && styles.choiceHindi]}>{choice.label}</Text>
               {choice.detail ? <Text style={styles.choiceDetail}>{choice.detail}</Text> : null}
@@ -87,7 +90,9 @@ export default function OnboardingScreen() {
   const { completeOnboarding, goal: savedGoal, learnerProfile, sceneProgress } = useAppState();
   const insets = useSafeAreaInsets();
   const { height, fontScale } = useWindowDimensions();
-  const compact = height - insets.top - insets.bottom < 720;
+  const usableHeight = height - insets.top - insets.bottom;
+  const compact = usableHeight < 720;
+  const inlineGreeting = usableHeight < 620 && fontScale <= 1.1;
   const largeText = fontScale >= layout.accessibilityFontScale;
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
@@ -98,6 +103,7 @@ export default function OnboardingScreen() {
   const autoplayGreeting = useRef(Platform.OS !== 'web');
   const step = steps[stepIndex] ?? 'goal';
   const [replayToken, setReplayToken] = useState(0);
+  const [greetingAudio, setGreetingAudio] = useState<'idle' | 'played' | 'unavailable'>('idle');
   const [reply, setReply] = useState<ReplyId | null>(null);
   const [level, setLevel] = useState<LearnerLevel>(recalibrating ? learnerProfile.level : 'new');
   const [scriptPreference, setScriptPreference] = useState<ScriptPreference>(recalibrating ? learnerProfile.scriptPreference : 'both');
@@ -117,9 +123,10 @@ export default function OnboardingScreen() {
     const controller = new AbortController();
     void (async () => {
       try {
-        await playOfflineSpeech(NAMASTE_CLIP, controller.signal);
+        const played = await playOfflineSpeech(NAMASTE_CLIP, controller.signal);
+        if (!controller.signal.aborted) setGreetingAudio(played ? 'played' : 'unavailable');
       } catch {
-        // The clip is bundled. A playback failure still leaves the replies on screen.
+        if (!controller.signal.aborted) setGreetingAudio('unavailable');
       }
     })();
     return () => controller.abort();
@@ -237,21 +244,28 @@ export default function OnboardingScreen() {
             {step === 'listen' ? (
               <View style={[styles.stack, compact && styles.compactStack]}>
                 <Text accessibilityRole="header" style={largeText ? styles.subheading : styles.heading}>Hear this</Text>
-                <Text accessibilityLanguage="hi-IN" style={[styles.hindi, compact && styles.compactHindi, largeText && styles.largeTextHindi]}>नमस्ते</Text>
-                <Text style={styles.latin}>Namaste</Text>
-                <Text style={sharedStyles.body}>Try a Hindi greeting. No internet or microphone needed.</Text>
+                <View style={[styles.stack, compact && styles.compactStack, inlineGreeting && styles.inlineGreeting]}>
+                  <Text accessibilityLanguage="hi-IN" style={[styles.hindi, compact && styles.compactHindi, inlineGreeting && styles.inlineHindi, largeText && styles.largeTextHindi]}>नमस्ते</Text>
+                  <Text style={styles.latin}>Namaste</Text>
+                </View>
+                <Text accessibilityLiveRegion="polite" style={sharedStyles.body}>
+                  {greetingAudio === 'unavailable'
+                    ? 'Audio unavailable. Namaste means hello. You can still choose a reply.'
+                    : inlineGreeting ? 'No internet or mic needed.' : 'Try a Hindi greeting. No internet or microphone needed.'}
+                </Text>
                 <Pressable accessibilityLabel="Hear नमस्ते" accessibilityRole="button" onPress={() => { autoplayGreeting.current = true; setReplayToken((current) => current + 1); }} style={styles.hearButton} testID="onboarding-hear-again">
-                  <Text style={styles.hearText}>{Platform.OS === 'web' && replayToken === 0 ? 'Listen' : 'Hear it again'}</Text>
+                  <Text style={styles.hearText}>{greetingAudio === 'played' ? 'Hear it again' : 'Listen'}</Text>
                 </Pressable>
-                <Text style={styles.prompt}>Which reply fits?</Text>
+                <Text accessibilityLiveRegion="polite" style={[styles.prompt, reply && !heardNamaste && styles.miss]}>
+                  {reply && !heardNamaste ? 'Try “Namaste” to say hello.' : 'Which reply fits?'}
+                </Text>
                 <ChoiceRow
-                  choices={replies.map((item) => ({ detail: `${item.latin}, ${item.en}`, hindi: true, label: item.hi, value: item.id }))}
+                  choices={replies.map((item) => ({ correct: item.correct, detail: `${item.latin}, ${item.en}`, hindi: true, label: item.hi, value: item.id }))}
                   label="Reply to नमस्ते"
                   onChange={setReply}
-                  testIDFor={(choice) => choice.value === 'namaste' ? 'onboarding-reply-namaste' : undefined}
+                  testIDFor={(choice) => `onboarding-reply-${choice.value}`}
                   value={reply}
                 />
-                {reply && !heardNamaste ? <Text accessibilityLiveRegion="polite" style={styles.miss}>Listen again — नमस्ते is hello.</Text> : null}
               </View>
             ) : null}
 
@@ -337,6 +351,8 @@ const useStyles = makeStyles((c) => ({
   },
   compactColumn: { gap: spacing.sm },
   compactStack: { gap: spacing.xs },
+  inlineGreeting: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md },
+  inlineHindi: hindiType(32),
   compactHindi: hindiType(44),
   largeTextHindi: hindiType(24),
   footer: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', paddingHorizontal: spacing.xl, paddingTop: spacing.sm, gap: spacing.xs },
@@ -360,7 +376,7 @@ const useStyles = makeStyles((c) => ({
   prompt: { ...type.label, color: c.ink, marginTop: spacing.sm, fontWeight: '700' },
   hearButton: { ...buttons.secondary, alignSelf: 'flex-start', minHeight: 44 },
   hearText: buttons.secondaryText,
-  miss: { ...type.caption, color: c.muted },
+  miss: { color: c.danger },
   saveError: { ...type.caption, color: c.danger, textAlign: 'center' },
   choices: { gap: spacing.sm },
   choice: {
@@ -377,8 +393,10 @@ const useStyles = makeStyles((c) => ({
     paddingVertical: spacing.sm,
   },
   choiceSelected: { borderColor: c.ink, borderWidth: 2 },
+  choiceIncorrect: { backgroundColor: c.dangerSoft, borderColor: c.dangerLine },
   mark: { alignItems: 'center', justifyContent: 'center', borderColor: c.lineStrong, borderRadius: radius.pill, borderWidth: 1.5, height: 22, width: 22 },
   markSelected: { backgroundColor: c.ink, borderColor: c.ink },
+  markIncorrect: { backgroundColor: c.danger, borderColor: c.danger },
   markCheck: { ...type.caption, color: c.white, fontWeight: '700' },
   choiceCopy: { flex: 1, gap: spacing.xs, minWidth: 0 },
   choiceLabel: { ...type.label, color: c.ink, fontWeight: '700' },

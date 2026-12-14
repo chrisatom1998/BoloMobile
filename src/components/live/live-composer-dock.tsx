@@ -1,4 +1,4 @@
-import { AlertCircle, Mic, MicOff, X } from 'lucide-react-native';
+import { AlertCircle, Mic, MicOff, Square, X } from 'lucide-react-native';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
 import type { Href } from 'expo-router';
 import { useEffect, useReducer } from 'react';
@@ -56,13 +56,17 @@ export function LiveComposerDock({
   setHideSuggestionsChipWidth,
   setMicrophonePhase,
   setSuggestionsOpen,
+  stopReplyAudio,
   styles,
   suggestionsOpen,
 }: LiveScreenViewProps) {
   // The composer owns its draft. A canceled send otherwise leaves the deleted
   // question in the text box, ready to send again in the next conversation.
   const [draftVersion, resetDraft] = useReducer((version: number) => version + 1, 0);
-  useEffect(() => onChatRequestCancellation(resetDraft), []);
+  useEffect(() => {
+    if (!pendingUserMessage) return;
+    return onChatRequestCancellation(resetDraft);
+  }, [pendingUserMessage]);
   const collapseSuggestions = accessibilityCompact || hasTranscriptMessages;
   const bottomPadding = Platform.OS === 'ios'
     ? spacing.sm
@@ -271,7 +275,17 @@ export function LiveComposerDock({
         </View>
       )}
       <View style={styles.composerEntry}>
-        {composerMicActionBound ? (
+        {stopReplyAudio ? (
+          <Pressable
+            accessibilityLabel="Stop reading Asha’s reply"
+            accessibilityRole="button"
+            onPress={stopReplyAudio}
+            style={styles.composerMic}
+            testID="chat-stop-audio"
+          >
+            <Square color={colors.brandText} fill={colors.brandText} size={15} />
+          </Pressable>
+        ) : composerMicActionBound ? (
           <Pressable
             accessibilityHint={realtimeStatus === 'disconnected'
               ? 'Continues this chat in a live call with your microphone on.'

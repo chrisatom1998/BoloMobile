@@ -14,7 +14,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     setItem: jest.fn(async (key: string, value: string) => { mockAsyncStore.set(key, value); }),
   },
 }));
-jest.mock('expo-audio', () => ({ requestRecordingPermissionsAsync: jest.fn(), setAudioModeAsync: jest.fn() }));
+jest.mock('expo-audio', () => ({ getRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })), requestRecordingPermissionsAsync: jest.fn(), setAudioModeAsync: jest.fn() }));
 jest.mock('@/lib/voice-session', () => ({ activateVoiceChatSession: jest.fn(), releaseAudioSessionBeforeCall: jest.fn(), restoreDefaultAudioSessionMode: jest.fn() }));
 jest.mock('expo-device', () => ({ get isDevice() { return mockIsDevice; } }));
 jest.mock('@/lib/realtime-peer', () => ({ createRealtimePeerSession: jest.fn() }));

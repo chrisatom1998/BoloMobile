@@ -71,7 +71,7 @@ describe('BoloTutorial', () => {
     expect(view.getByTestId('scene-listen')).toBeTruthy();
     expect(view.getByTestId('scene-listen-slow')).toBeTruthy();
     expect(view.getByTestId('scene-translate')).toBeTruthy();
-    expect(view.getByTestId('tutorial-audio-status')).toHaveTextContent('Try Translate to see the English meaning.');
+    expect(view.getByTestId('tutorial-audio-status')).toHaveTextContent('Translate shows or hides English.');
     expect(view.queryByTestId('tutorial-back')).toBeNull();
     expect(view.getByTestId('tutorial-next')).toBeTruthy();
     expect(view.queryByTestId('tutorial-done')).toBeNull();
@@ -129,7 +129,7 @@ describe('BoloTutorial', () => {
     expect(view.getByTestId('tutorial-step-title')).toHaveTextContent('Try a reply');
 
     await fireEvent.press(view.getByTestId('tutorial-back'));
-    expect(view.getByTestId('tutorial-audio-status')).toHaveTextContent('Try Translate to see the English meaning.');
+    expect(view.getByTestId('tutorial-audio-status')).toHaveTextContent('Translate shows or hides English.');
     expect(mockPlayOfflineSpeech).toHaveBeenCalledTimes(1);
   });
 
@@ -206,6 +206,7 @@ describe('BoloTutorial', () => {
     await fireEvent.press(view.getByTestId('tutorial-reply-goodbye'));
     const feedback = view.getByTestId('tutorial-reply-feedback');
     expect(within(feedback).getByText('Not quite.')).toBeTruthy();
+    expect(within(feedback).getByText('Try again')).toBeTruthy();
     expect(within(feedback).getByText(/means “Goodbye\.” Try the other reply\./u)).toBeTruthy();
     expect(announce).toHaveBeenCalledWith('Not quite. That one means goodbye. Try the other reply.');
 
@@ -215,6 +216,8 @@ describe('BoloTutorial', () => {
 
     await fireEvent.press(view.getByTestId('tutorial-reply-fine'));
     expect(within(view.getByTestId('tutorial-reply-feedback')).getByText('That’s right.')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Practice again' })).toHaveTextContent('Practice again');
+    expect(view.queryByText('Try again')).toBeNull();
     expect(view.getByText(/“I am well” answers Asha’s question\./u)).toBeTruthy();
 
     // After the right reply the other one no longer responds.
@@ -309,7 +312,7 @@ describe('BoloTutorial', () => {
 
     const replay = await open();
     expect(replay.view.getByTestId('tutorial-step-title')).toHaveTextContent('Hear it first');
-    expect(replay.view.getByTestId('tutorial-audio-status')).toHaveTextContent('Try Translate to see the English meaning.');
+    expect(replay.view.getByTestId('tutorial-audio-status')).toHaveTextContent('Translate shows or hides English.');
     expect(replay.view.queryByTestId('scene-asha-translation')).toBeNull();
     await fireEvent.press(replay.view.getByTestId('tutorial-next'));
     expect(replay.view.queryByTestId('tutorial-reply-feedback')).toBeNull();

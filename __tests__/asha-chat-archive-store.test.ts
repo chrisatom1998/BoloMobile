@@ -32,6 +32,7 @@ type Store = typeof import('../src/lib/asha-chat-archive-store');
 const asyncStorage = jest.requireMock('@react-native-async-storage/async-storage').default as {
   __store: Map<string, string>;
   getAllKeys: jest.Mock;
+  multiRemove: jest.Mock;
   setItem: jest.Mock;
 };
 
@@ -135,6 +136,40 @@ describe('Asha chat history store', () => {
     expect(store.getAshaChats().map((record) => record.id)).toEqual([stored(2).id]);
     expect(asyncStorage.__store.has(ashaChatKey(stored(1).id))).toBe(false);
     unsubscribe();
+  });
+
+  it('keeps the chat in history if removal fails and lets the learner retry', async () => {
+    const store = loadStore();
+    await store.archiveAshaChat(chat(1));
+    asyncStorage.multiRemove.mockRejectedValueOnce(new Error('storage unavailable'));
+    await expect(store.removeAshaChat(stored(1).id)).rejects.toThrow('storage unavailable');
+    expect(store.getAshaChats()).toEqual([stored(1)]);
+    expect(asyncStorage.__store.has(ashaChatKey(stored(1).id))).toBe(true);
+    await store.removeAshaChat(stored(1).id);
+    expect(store.getAshaChats()).toEqual([]);
+    expect(asyncStorage.__store.has(ashaChatKey(stored(1).id))).toBe(false);
+  });
+
+  it('shows remaining chats on the next visit if Clear fails, then retries cleanly', async () => {
+    const store = loadStore();
+    await store.archiveAshaChat(chat(1));
+    asyncStorage.multiRemove.mockRejectedValueOnce(new Error('storage unavailable'));
+    await expect(store.deleteAllAshaChats('clearChat')).rejects.toThrow('storage unavailable');
+    await store.ensureAshaChatsLoaded();
+    expect(store.getAshaChats()).toEqual([stored(1)]);
+    await store.deleteAllAshaChats('clearChat');
+    await store.ensureAshaChatsLoaded();
+    expect(store.getAshaChats()).toEqual([]);
+    expect(asyncStorage.__store.has(ashaChatKey(stored(1).id))).toBe(false);
+  });
+
+  it('keeps old chats hidden after a failed device reset', async () => {
+    const store = loadStore();
+    await store.archiveAshaChat(chat(1));
+    asyncStorage.multiRemove.mockRejectedValueOnce(new Error('storage unavailable'));
+    await expect(store.deleteAllAshaChats()).rejects.toThrow('storage unavailable');
+    await store.ensureAshaChatsLoaded();
+    expect(store.getAshaChats()).toEqual([]);
   });
 
   it('deletes everything, including a save still waiting, and does not read old chats back', async () => {

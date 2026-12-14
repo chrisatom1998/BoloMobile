@@ -247,8 +247,13 @@ describe('Asha session log encryption migration', () => {
     expect(sessions.getAshaSessions()).toEqual([]);
     expect(chats.getAshaChats()).toEqual([]);
     await expect(sessions.clearAshaSessionContent()).rejects.toThrow('could not read every saved session');
+    await sessions.clearAshaSessionContentForRows(['you-123', 'asha-124']);
+    const confirmed = sessions.getAshaSessionReadIssue()?.removeUnavailable;
+    expect(confirmed).toBeDefined();
     expect(asyncStorage.__store).toEqual(sealed);
     asyncStorage.__store.set(HISTORY_SEAL_ACCOUNT, key);
+    // A phone unlocked after opening the confirmation has recoverable data.
+    await confirmed?.();
     await sessions.ensureAshaSessionLogLoaded();
     await chats.ensureAshaChatsLoaded();
     expect(sessions.getAshaSessions()).toEqual([record]);
@@ -269,6 +274,20 @@ describe('Asha session log encryption migration', () => {
     await sessions.ensureAshaSessionLogLoaded();
     expect(sessions.getAshaSessions()).toEqual([good]);
     expect(asyncStorage.__store.get(lockedKey)).toBe(encrypted);
+    await expect(sessions.clearAshaSessionContentForRows(['live-missing'])).rejects.toThrow('could not read');
+    await sessions.clearAshaSessionContentForRows(['live-missing', 'live-a-0'], 'readableOnly');
+    expect(sessions.getAshaSessions()[0]?.rows).toEqual([]);
+    expect(asyncStorage.__store.get(lockedKey)).toBe(encrypted);
+    const remove = sessions.getAshaSessionReadIssue()?.removeUnavailable;
+    expect(remove).toBeDefined();
+    const replacement = `${SENSITIVE_VALUE_PREFIX}BBBB`;
+    asyncStorage.__store.set(lockedKey, replacement);
+    await remove?.();
+    expect(asyncStorage.__store.get(lockedKey)).toBe(replacement);
+    await sessions.getAshaSessionReadIssue()?.removeUnavailable?.();
+    expect(sessions.getAshaSessionReadIssue()).toBeNull();
+    expect(asyncStorage.__store.has(lockedKey)).toBe(false);
+    expect(asyncStorage.__store.has(ashaSessionKey(good.id))).toBe(true);
     await sessions.deleteAllAshaSessions();
     expect(asyncStorage.__store.has(lockedKey)).toBe(false);
     expect(asyncStorage.__store.has(ashaSessionKey(good.id))).toBe(false);

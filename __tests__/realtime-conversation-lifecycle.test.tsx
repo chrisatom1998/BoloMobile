@@ -33,6 +33,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   autoStart = true;
   mockIsDevice = true;
+  jest.mocked(getRecordingPermissionsAsync).mockResolvedValue({ granted: true } as Awaited<ReturnType<typeof getRecordingPermissionsAsync>>);
   Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
   jest.mocked(requestRecordingPermissionsAsync).mockResolvedValue({ granted: true } as Awaited<ReturnType<typeof requestRecordingPermissionsAsync>>);
   jest.mocked(setAudioModeAsync).mockResolvedValue(undefined);
@@ -140,7 +141,20 @@ describe('GPT-Live conversation lifecycle', () => {
     await unmount();
   });
 
-  it('awaits the fresh-chat boundary before permissions, peer creation, and any queued captions', async () => {
+  it('keeps the open chat untouched when the first iPhone microphone request is declined', async () => {
+    jest.mocked(getRecordingPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: true } as Awaited<ReturnType<typeof getRecordingPermissionsAsync>>);
+    jest.mocked(requestRecordingPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: false } as Awaited<ReturnType<typeof requestRecordingPermissionsAsync>>);
+    const onConnectionStart = jest.fn();
+    const { result, unmount } = await mount({ onConnectionStart });
+    await act(async () => { await expect(result.current.startTurn()).rejects.toThrow('Microphone access'); });
+    expect(requestRecordingPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(onConnectionStart).not.toHaveBeenCalled();
+    expect(createPeerMock).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('disconnected');
+    await unmount();
+  });
+
+  it('awaits the fresh-chat boundary before peer creation and any queued captions', async () => {
     let finishReset!: () => void;
     const onConnectionStart = jest.fn(() => new Promise<void>((resolve) => { finishReset = resolve; }));
     const onTranscriptSnapshot = jest.fn();

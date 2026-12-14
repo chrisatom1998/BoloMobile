@@ -15,7 +15,11 @@ tags:
       microphone: deny
 - runFlow: ../subflows/enter-development-build.yaml
 - assertVisible: "Hear this"
+- tapOn:
+    id: "onboarding-reply-thanks"
+- assertVisible: "Try .Namaste. to say hello."
 - runFlow: ../subflows/quick-tour.yaml
+- assertVisible: "Try .Namaste. to say hello."
 - runFlow: ../subflows/complete-onboarding.yaml
 # Check both lesson actions on the first Today screen.
 - runFlow: ../subflows/today-screenshots.yaml

@@ -47,8 +47,8 @@ export default function LiveScreen() {
   const heroContentWidth = Math.max(288, Math.min(420, windowWidth - spacing.xxl));
   const compactVoiceLayout = windowHeight < 760;
   const largeTextLayout = useLargeTextLayout();
-  // A 393pt phone keeps one row at rest. Stack only for large text or a phone under headerStackBelow.
-  const reflowHeaderLayout = largeTextLayout || fontScale >= 1.2 || windowWidth < layout.headerStackBelow;
+  // At the standard text size a narrow header can wrap only the controls that need it.
+  const reflowHeaderLayout = largeTextLayout || fontScale >= 1.2;
   const wrapHeaderForMinimize = windowWidth < HEADER_MINIMIZE_WRAP_BELOW;
   const accessibilityCompact = fontScale >= layout.accessibilityFontScale;
   const { elapsedSeconds, reset: resetPracticeTimer, touch: touchPracticeTimer } = useForegroundTimer();
@@ -528,6 +528,7 @@ export default function LiveScreen() {
       composingAtLargeText={composingAtLargeText}
       confirmClearChat={chat.confirmClearChat}
       startNewChat={chat.startNewChat}
+      stopReplyAudio={chat.readingReply ? abortReplySpeech : undefined}
       conversationStarted={conversationStarted}
       discardReport={reporting.discardReport}
       endVoiceCall={voice.endVoiceCall}

@@ -39,6 +39,7 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
     paddingBottom: spacing.sm,
     paddingHorizontal: spacing.gutter,
   },
+  screenHeaderNarrow: { paddingHorizontal: spacing.md },
   headerSettings: {
     width: layout.touchTarget,
     height: layout.touchTarget,
@@ -56,7 +57,7 @@ export const createLiveStyles = (c: ReturnType<typeof useTheme>['colors']) => ({
   topbarCompact: { flexWrap: 'wrap', rowGap: spacing.sm },
   topbarLarge: { alignItems: 'stretch', flexDirection: 'column', gap: spacing.sm, minHeight: 0, paddingRight: 0 },
   headerIdentity: { minWidth: 0, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  headerIdentityLarge: { flex: 0 },
+  headerIdentityLarge: { flexShrink: 0 },
   headerCopy: { minWidth: 0, alignItems: 'flex-start', gap: spacing.xs, overflow: 'visible' },
   headerCopyStacked: { overflow: 'visible' },
   headerTitle: { ...type.title, color: c.ink, flexShrink: 0, textAlign: 'left' },

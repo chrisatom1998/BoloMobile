@@ -5,8 +5,9 @@ import { phrasePlaybackKey } from '@/components/chat-message-row';
 import { animatedFollowReleaseMs, CLEAR_CHAT_CONFIRMATION, tailFollowFrameMs, welcome } from '@/components/live/live-helpers';
 import type { RealtimeVoiceStatus } from '@/hooks/use-realtime-conversation';
 import { showAppAlert } from '@/lib/app-alert';
+import { isVoiceChatMessage } from '@/lib/asha-chat-archive';
 import { archiveAshaChat, deleteAllAshaChats, subscribeAshaChatSwitch } from '@/lib/asha-chat-archive-store';
-import { clearAshaSessionContent } from '@/lib/asha-session-log-store';
+import { clearAshaSessionContent, ensureAshaSessionLogLoaded, getAshaSessionReadIssue } from '@/lib/asha-session-log-store';
 import { onChatRequestCancellation } from '@/lib/chat-requests';
 import { hapticTap } from '@/lib/haptics';
 import { speakText, stopSpeaking } from '@/lib/speech';
@@ -83,6 +84,7 @@ export function useLiveChat({
   updateLearnerProfile,
 }: UseLiveChatOptions) {
   const [busy, setBusy] = useState(false);
+  const [readingReply, setReadingReply] = useState(false);
   const [clearingChat, setClearingChat] = useState(false);
   const [pendingUserMessage, setPendingUserMessage] = useState<ChatMessage | null>(null);
   const [playingPhrase, setPlayingPhrase] = useState<string | null>(null);
@@ -182,9 +184,46 @@ export function useLiveChat({
   }, []);
 
   const abortReplySpeech = useCallback(() => {
+    if (!replySpeechRef.current) return;
     replySpeechRef.current?.abort();
     replySpeechRef.current = null;
+    if (mountedRef.current) {
+      setReadingReply(false);
+      setPlayingPhrase(null);
+    }
   }, []);
+
+  useEffect(() => {
+    if (activeMode === 'voice') abortReplySpeech();
+  }, [abortReplySpeech, activeMode]);
+
+  // Once the reply is visible the learner can type again. Audio has its own
+  // lifetime, so stopping an old clip never cancels the next typed turn.
+  const readReply = useCallback(async (text: string, language?: AshaResponseLanguage, rate = 1, phraseKey?: string) => {
+    abortReplySpeech();
+    clearAudioError();
+    const controller = new AbortController();
+    replySpeechRef.current = controller;
+    setReadingReply(true);
+    setPlayingPhrase(phraseKey ?? null);
+    try {
+      if (phraseKey) await speak(text, controller.signal, rate, 'hi', 'playback');
+      else await speakText(text, controller.signal, rate, language === 'hi' ? 'hi' : undefined, 'playback', true);
+    } catch (cause) {
+      if (mountedRef.current && !controller.signal.aborted && isFocusedRef.current) {
+        const reason = cause instanceof Error ? cause.message : 'Bolo could not play the AI voice.';
+        setChatError(`Asha replied, but the voice audio could not play. ${reason}`);
+      }
+    } finally {
+      if (replySpeechRef.current === controller) {
+        replySpeechRef.current = null;
+        if (mountedRef.current) {
+          setReadingReply(false);
+          setPlayingPhrase(null);
+        }
+      }
+    }
+  }, [abortReplySpeech, clearAudioError, isFocusedRef, setChatError, speak]);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -264,10 +303,10 @@ export function useLiveChat({
   }, [activeMode, aiConsent, armAnimatedFollow, messageCount, pendingUserMessage, reducedMotion, releaseAnimatedFollow]);
 
   const cancelPendingReply = useCallback(() => {
+    abortReplySpeech();
     if (!requestRef.current) return;
     requestRef.current.abort();
     requestRef.current = null;
-    abortReplySpeech();
     forceFollowIdRef.current = null;
     setBusy(false);
     setPendingUserMessage(null);
@@ -319,35 +358,27 @@ export function useLiveChat({
   const playReply = useCallback((message: ChatMessage, playbackRate = 1) => {
     if (!aiConsent || replyPlaybackLocked) return;
     setError('');
-    if (message.language === 'hi') void speak(message.text, undefined, playbackRate, 'hi', 'playback', true);
-    else void speak(message.text, undefined, playbackRate, undefined, 'playback', true);
-  }, [aiConsent, replyPlaybackLocked, setError, speak]);
+    void readReply(message.text, message.language, playbackRate);
+  }, [aiConsent, readReply, replyPlaybackLocked, setError]);
 
   // A phrase card's Listen speaks that phrase's Devanagari alone, as Hindi, never the English framing around it.
-  const playPhrase = useCallback(async (message: ChatMessage, phrase: StructuredPhrase) => {
+  const playPhrase = useCallback((message: ChatMessage, phrase: StructuredPhrase) => {
     if (!aiConsent || replyPlaybackLocked) return;
     setError('');
-    const key = phrasePlaybackKey(message.id, phrase);
-    setPlayingPhrase(key);
-    try {
-      await speak(phrase.devanagari, undefined, 1, 'hi', 'playback');
-    } finally {
-      if (mountedRef.current) setPlayingPhrase((current) => current === key ? null : current);
-    }
-  }, [aiConsent, replyPlaybackLocked, setError, speak]);
+    void readReply(phrase.devanagari, 'hi', 1, phrasePlaybackKey(message.id, phrase));
+  }, [aiConsent, readReply, replyPlaybackLocked, setError]);
 
   const changeResponseLanguage = useCallback((nextLanguage: AshaResponseLanguage) => {
     if (languageControlLocked || nextLanguage === responseLanguage) return;
-    replySpeechRef.current?.abort();
-    replySpeechRef.current = null;
+    abortReplySpeech();
     void stopSpeaking();
     clearLiveCaptions();
     setError('');
     clearAudioError();
     updateLearnerProfile({ responseLanguage: nextLanguage });
-  }, [clearAudioError, clearLiveCaptions, languageControlLocked, responseLanguage, setError, updateLearnerProfile]);
+  }, [abortReplySpeech, clearAudioError, clearLiveCaptions, languageControlLocked, responseLanguage, setError, updateLearnerProfile]);
 
-  const resetChat = useCallback((keepPrevious = false): Promise<boolean> => {
+  const resetChat = useCallback((action: 'archive' | 'clearAll' | 'clearCurrent'): Promise<boolean> => {
     if (chatResetRef.current) return chatResetRef.current;
     // Invalidate a pending typed request before clearing, even if its network
     // response arrives after abort. No old turn may repopulate the new chat.
@@ -361,10 +392,18 @@ export function useLiveChat({
     // A new conversation must not remove the only copy of a chat. Keep the
     // reset locked during the save and leave newer messages alone.
     const messages = chatHistoryRef.current;
-    const clear = keepPrevious && messages.length > 0
-      ? archiveAshaChat(messages).then((saved) => saved && chatHistoryRef.current === messages && clearChatHistory())
-      : clearChatHistory();
-    const pending = clear.catch(() => false).finally(() => {
+    const clear = async () => {
+      if (action === 'archive' && messages.length > 0 && !await archiveAshaChat(messages)) return false;
+      if (action === 'clearAll') {
+        // Leave the current chat and its Clear button available for retry if
+        // a saved call or the archive can't be cleared on disk.
+        await clearAshaSessionContent();
+        if (chatHistoryRef.current !== messages) return false;
+        await deleteAllAshaChats('clearChat');
+      }
+      return chatHistoryRef.current === messages && clearChatHistory();
+    };
+    const pending = clear().catch(() => false).finally(() => {
       if (chatResetRef.current !== pending) return;
       chatResetRef.current = null;
       if (mountedRef.current) setClearingChat(false);
@@ -378,16 +417,34 @@ export function useLiveChat({
     // not the state captured when the alert was originally displayed.
     if (!mountedRef.current || requestRef.current || chatResetRef.current || realtimeStatusRef.current !== 'disconnected') return;
     const activity = ++chatActivityRef.current;
+    // Check that all parts can be opened before removing the typed half.
+    await ensureAshaSessionLogLoaded();
+    if (!mountedRef.current || chatActivityRef.current !== activity || requestRef.current || chatResetRef.current || realtimeStatusRef.current !== 'disconnected') return;
+    if (getAshaSessionReadIssue()) {
+      const recovery = 'Open History, then Last voice call details to check unavailable calls.';
+      const messages = chatHistoryRef.current;
+      if (!messages.length || messages.some(isVoiceChatMessage)) {
+        setChatError(recovery);
+        return;
+      }
+      showAppAlert('Some calls couldn’t open', `You can still delete just this typed chat. Past chats and calls will stay on this device. ${recovery}`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete this chat', style: 'destructive', onPress: () => {
+          if (!mountedRef.current || chatHistoryRef.current !== messages || chatActivityRef.current !== activity ||
+              requestRef.current || chatResetRef.current || realtimeStatusRef.current !== 'disconnected') return;
+          void resetChat('clearCurrent').then((cleared) => {
+            if (mountedRef.current && chatActivityRef.current === activity && !cleared) setChatError('This chat could not be deleted. Please try again.');
+          });
+        } },
+      ]);
+      return;
+    }
     // Learner-initiated only: the automatic reset before a new session never touches
     // saved sessions, and this explicit delete keeps queued reports and their retries.
     // Chat history goes too: the confirmation promises every saved transcript.
-    const cleared = await Promise.all([
-      resetChat(),
-      clearAshaSessionContent().then(() => true, () => false),
-      deleteAllAshaChats().then(() => true, () => false),
-    ]).then((results) => results.every(Boolean));
+    const cleared = await resetChat('clearAll');
     if (mountedRef.current && chatActivityRef.current === activity && !cleared) {
-      setChatError('The chat could not be cleared. Please try again.');
+      setChatError('Bolo couldn’t clear everything. Some messages may already be gone. Please try again.');
     }
   }, [realtimeStatusRef, resetChat, setChatError]);
 
@@ -418,7 +475,7 @@ export function useLiveChat({
     if (messages.length === 0) return;
     hapticTap();
     const activity = ++chatActivityRef.current;
-    const cleared = await resetChat(true);
+    const cleared = await resetChat('archive');
     if (mountedRef.current && chatActivityRef.current === activity && !cleared) {
       setChatError('A new chat could not be started. Please try again.');
     }
@@ -443,6 +500,7 @@ export function useLiveChat({
     const text = raw.trim().slice(0, 500);
     if (!aiConsent || !aiConsentRef.current || clientIdRef.current !== clientId || !text || busy || realtimeLocked || requestRef.current || chatResetRef.current || realtimeStatusRef.current !== 'disconnected') return false;
     hapticTap();
+    abortReplySpeech();
     chatActivityRef.current += 1;
     const userMessage: ChatMessage = { id: `you-${Date.now()}`, role: 'you', text };
     // Tie the follow to this row. A failure clears it before the next paint, so
@@ -462,24 +520,8 @@ export function useLiveChat({
       }
       clearPendingUserMessage(userMessage.id);
       recordTurn({ transcript: userMessage.text, reply: result.reply, language: result.language, structured: result.structured });
-      if (isFocusedRef.current && realtimeStatusRef.current === 'disconnected') {
-        const speechController = new AbortController();
-        replySpeechRef.current?.abort();
-        replySpeechRef.current = speechController;
-        const abortSpeech = () => speechController.abort();
-        controller.signal.addEventListener('abort', abortSpeech, { once: true });
-        try {
-          if (result.language === 'hi') await speakText(result.reply, speechController.signal, 1, 'hi', 'playback', true);
-          else await speakText(result.reply, speechController.signal, 1, undefined, 'playback', true);
-        } catch (cause) {
-          if (mountedRef.current && !controller.signal.aborted && !speechController.signal.aborted && isFocusedRef.current) {
-            const reason = cause instanceof Error ? cause.message : 'Bolo could not play the AI voice.';
-            setChatError(`Asha replied, but the voice audio could not play. ${reason}`);
-          }
-        } finally {
-          controller.signal.removeEventListener('abort', abortSpeech);
-          if (replySpeechRef.current === speechController) replySpeechRef.current = null;
-        }
+      if (isFocusedRef.current && activeModeRef.current === 'chat' && realtimeStatusRef.current === 'disconnected') {
+        void readReply(result.reply, result.language);
       }
       return true;
     } catch (cause) {
@@ -498,16 +540,17 @@ export function useLiveChat({
         if (mountedRef.current) setBusy(false);
       }
     }
-  }, [aiConsent, busy, chatHistory, clearPendingUserMessage, clientId, isFocusedRef, realtimeLocked, realtimeStatusRef, recordTurn, responseLanguage, setChatError, setError]);
+  }, [abortReplySpeech, aiConsent, busy, chatHistory, clearPendingUserMessage, clientId, isFocusedRef, readReply, realtimeLocked, realtimeStatusRef, recordTurn, responseLanguage, setChatError, setError]);
 
   const bumpChatActivity = useCallback(() => {
     chatActivityRef.current += 1;
   }, []);
 
-  const archiveAndResetChat = useCallback(() => resetChat(true), [resetChat]);
+  const archiveAndResetChat = useCallback(() => resetChat('archive'), [resetChat]);
 
   return {
     abortReplySpeech,
+    readingReply,
     animatedFollowRef,
     archiveAndResetChat,
     bumpChatActivity,

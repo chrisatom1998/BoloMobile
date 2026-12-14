@@ -73,6 +73,7 @@ jest.mock('lucide-react-native', () => ({
   History: () => null,
   Lock: () => null,
   SquarePen: () => null,
+  Square: () => null,
   MessageCircle: () => null,
   ChevronRight: () => null,
   Languages: () => null,
@@ -536,6 +537,7 @@ let mockRecoveryPending: Promise<void> | null = null;
 
 jest.mock('@/lib/asha-session-log-store', () => ({
   clearAshaSessionContent: jest.fn(async () => undefined),
+  getAshaSessionReadIssue: jest.fn(() => null),
   ensureAshaSessionLogLoaded: jest.fn(() => mockRecoveryPending ?? Promise.resolve()),
   findAshaSessionIdForRow: jest.fn(() => undefined),
   logAshaSessionEvent: jest.fn(),
@@ -545,6 +547,7 @@ jest.mock('@/lib/asha-session-log-store', () => ({
 
 const sessionLog = jest.requireMock('@/lib/asha-session-log-store') as {
   clearAshaSessionContent: jest.Mock;
+  getAshaSessionReadIssue: jest.Mock;
   ensureAshaSessionLogLoaded: jest.Mock;
   findAshaSessionIdForRow: jest.Mock;
   logAshaSessionEvent: jest.Mock;
@@ -1512,7 +1515,7 @@ describe('immersive live conversation design', () => {
       expect(view.queryByTestId(`chat-${control}-prompt`)).toBeNull();
     }
     await fireEvent.press(view.getByTestId('chat-slower-packing'));
-    expect(speech.speakText).toHaveBeenLastCalledWith('The way you say it is "paiking kaise chal rahee hai?"', undefined, 0.72, undefined, 'playback', true);
+    expect(speech.speakText).toHaveBeenLastCalledWith('The way you say it is "paiking kaise chal rahee hai?"', expect.any(AbortSignal), 0.72, undefined, 'playback', true);
     await view.unmount();
   });
 
@@ -1757,10 +1760,10 @@ describe('immersive live conversation design', () => {
     }
   });
 
-  it('keeps one header row on a 393pt phone at the default text size', async () => {
+  it.each([320, 393])('keeps a row layout on a %ipt phone at the default text size', async (width) => {
     const originalWindow = Dimensions.get('window');
     const originalScreen = Dimensions.get('screen');
-    const phone = { fontScale: 1, height: 852, scale: 3, width: 393 };
+    const phone = { fontScale: 1, height: 852, scale: 3, width };
     await act(async () => {
       Dimensions.set({ screen: phone, window: phone });
       await Promise.resolve();
@@ -1771,6 +1774,7 @@ describe('immersive live conversation design', () => {
       const titleStyle = StyleSheet.flatten(view.getByText('Asha').props.style);
 
       expect(topbarStyle.flexDirection).toBe('row');
+      expect(topbarStyle.flexWrap).toBe(width === 320 ? 'wrap' : undefined);
       expect(titleStyle.textAlign).toBe('left');
       expect(titleStyle.fontFamily).toBe(displayFont);
       expect(view.getByTestId('asha-mode-voice')).toBeTruthy();
@@ -2455,6 +2459,15 @@ describe('typed live coaching request control', () => {
     jest.clearAllMocks();
   });
 
+  it('keeps an unsent draft when switching conversations without an active send', async () => {
+    const view = await renderChat();
+    await fireEvent.changeText(view.getByLabelText('Message Asha'), 'How do I ask for water?');
+    await act(async () => { cancelPendingChatRequests(); });
+    expect(view.getByLabelText('Message Asha').props.value).toBe('How do I ask for water?');
+    expect(boloApi.sendMobileChat).not.toHaveBeenCalled();
+    await view.unmount();
+  });
+
   it.each(['withdraw consent', 'rotate identifier', 'clear chat'])('drops a delayed response after %s while away from Asha', async (action) => {
     const request = deferred<{ transcript: string; reply: string; language: 'en' }>();
     boloApi.sendMobileChat.mockReturnValueOnce(request.promise);
@@ -2587,6 +2600,58 @@ describe('typed live coaching request control', () => {
     await flushMicrotasks();
   });
 
+  it('lets the learner type during playback and stop it without losing the next draft', async () => {
+    const playback = deferred<void>();
+    boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: 'A longer reply.', language: 'en' });
+    speech.speakText.mockReturnValueOnce(playback.promise);
+    const view = await renderChat();
+    await fireEvent.changeText(view.getByLabelText('Message Asha'), 'What is chai?');
+    await fireEvent.press(view.getByLabelText('Send message'));
+    await flushMicrotasks();
+    const signal = speech.speakText.mock.calls.at(-1)?.[1] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    expect(view.getByLabelText('Message Asha').props.editable).toBe(true);
+    expect(view.getByLabelText('Message Asha').props.value).toBe('');
+    await fireEvent.changeText(view.getByLabelText('Message Asha'), 'How much?');
+    expect(view.getByLabelText('Send message').props.accessibilityState.disabled).toBe(false);
+    await fireEvent.press(view.getByTestId('chat-stop-audio'));
+    expect(signal.aborted).toBe(true);
+    expect(view.getByLabelText('Message Asha').props.value).toBe('How much?');
+    expect(view.queryByTestId('chat-stop-audio')).toBeNull();
+    playback.resolve();
+    await view.unmount();
+  });
+
+  it('stops a phrase card without losing the draft or letting an old clip stop a new one', async () => {
+    const first = deferred<void>();
+    const second = deferred<void>();
+    boloApi.sendMobileChat.mockResolvedValueOnce({
+      transcript: '', language: 'en', reply: 'You can say Namaste.',
+      structured: { version: 1, phrases: [{ devanagari: 'नमस्ते', romanized: 'Namaste', english: 'Hello' }] },
+    });
+    const view = await renderChat();
+    await fireEvent.changeText(view.getByLabelText('Message Asha'), 'How do I greet someone?');
+    await fireEvent.press(view.getByLabelText('Send message'));
+    await flushMicrotasks();
+    await fireEvent.changeText(view.getByLabelText('Message Asha'), 'A follow-up');
+    const reply = appState.__appendChatMessagesMock.mock.calls[0][0][1].id as string;
+    speech.speakText.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await fireEvent.press(view.getByTestId(`chat-phrase-${reply}-0-listen`));
+    const phraseSignal = speech.speakText.mock.calls.at(-1)?.[1] as AbortSignal;
+    expect(phraseSignal.aborted).toBe(false);
+    await fireEvent.press(view.getByTestId(`chat-repeat-${reply}`));
+    const replySignal = speech.speakText.mock.calls.at(-1)?.[1] as AbortSignal;
+    expect(phraseSignal.aborted).toBe(true);
+    first.resolve();
+    await flushMicrotasks();
+    expect(replySignal.aborted).toBe(false);
+    await fireEvent.press(view.getByTestId('chat-stop-audio'));
+    expect(replySignal.aborted).toBe(true);
+    expect(view.getByLabelText('Message Asha').props.value).toBe('A follow-up');
+    second.resolve();
+    await view.unmount();
+  });
+
   it('re-enables the next voice turn only after typed-reply playback settles', async () => {
     const playback = deferred<void>();
     boloApi.sendMobileChat.mockResolvedValueOnce({ transcript: '', reply: 'Wait until my reply finishes.', language: 'en' });
@@ -2658,9 +2723,9 @@ describe('typed live coaching request control', () => {
 
     speech.speakText.mockClear();
     await fireEvent.press(view.getByTestId(`chat-repeat-${ashaId}`));
-    expect(speech.speakText).toHaveBeenLastCalledWith('Nice try. With a waiter say daaliye.', undefined, 1, undefined, 'playback', true);
+    expect(speech.speakText).toHaveBeenLastCalledWith('Nice try. With a waiter say daaliye.', expect.any(AbortSignal), 1, undefined, 'playback', true);
     await fireEvent.press(view.getByTestId(`chat-slower-${ashaId}`));
-    expect(speech.speakText).toHaveBeenLastCalledWith('Nice try. With a waiter say daaliye.', undefined, 0.72, undefined, 'playback', true);
+    expect(speech.speakText).toHaveBeenLastCalledWith('Nice try. With a waiter say daaliye.', expect.any(AbortSignal), 0.72, undefined, 'playback', true);
     await view.unmount();
   });
 
@@ -3033,6 +3098,45 @@ describe('live coaching state', () => {
     await view.unmount();
   });
 
+  it('keeps the current chat available for retry if clearing an archived call fails', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
+    sessionLog.clearAshaSessionContent.mockRejectedValueOnce(new Error('disk full'));
+    await fireEvent.press(view.getByLabelText('Clear Asha chat history'));
+    const prompt = alert.mock.calls.findLast(([title]) => title === 'Clear Asha chat?');
+    await act(async () => { prompt?.[2]?.find((item) => item.text === 'Clear chat')?.onPress?.(); });
+    expect(view.getByText('Bolo couldn’t clear everything. Some messages may already be gone. Please try again.')).toBeTruthy();
+    expect(view.getByLabelText('You: Namaste')).toBeTruthy();
+    expect(view.getByLabelText('Clear Asha chat history')).toBeEnabled();
+    expect(chatArchive.deleteAllAshaChats).not.toHaveBeenCalled();
+    expect(appState.__clearChatHistoryMock).not.toHaveBeenCalled();
+    await view.unmount();
+    alert.mockRestore();
+  });
+
+  it('offers a separate, confirmed typed-chat deletion when an unrelated call is unavailable', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const view = await renderChat();
+    await fireEvent.changeText(view.getByLabelText('Message Asha'), 'A typed question');
+    await fireEvent.press(view.getByLabelText('Send message'));
+    await flushMicrotasks();
+    sessionLog.getAshaSessionReadIssue.mockReturnValueOnce({});
+    await fireEvent.press(view.getByLabelText('Clear Asha chat history'));
+    const prompt = alert.mock.calls.findLast(([title]) => title === 'Clear Asha chat?');
+    await act(async () => { prompt?.[2]?.find((item) => item.text === 'Clear chat')?.onPress?.(); });
+    expect(view.getByLabelText('You: A typed question')).toBeTruthy();
+    const confirmation = alert.mock.calls.findLast(([title]) => title === 'Some calls couldn’t open');
+    expect(confirmation?.[2]).toContainEqual(expect.objectContaining({ text: 'Cancel' }));
+    await act(async () => { confirmation?.[2]?.find((item) => item.text === 'Delete this chat')?.onPress?.(); });
+    expect(appState.__clearChatHistoryMock).toHaveBeenCalledTimes(1);
+    expect(sessionLog.clearAshaSessionContent).not.toHaveBeenCalled();
+    expect(chatArchive.deleteAllAshaChats).not.toHaveBeenCalled();
+    expect(view.queryByLabelText('You: A typed question')).toBeNull();
+    await view.unmount();
+    alert.mockRestore();
+  });
+
   it('clears saved coaching history only after destructive confirmation', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const view = await renderChat();
@@ -3160,7 +3264,7 @@ describe('live coaching state', () => {
     await pressReplyAction(view, /Read reply aloud/u);
     expect(speech.speakText).toHaveBeenCalledWith(
       'Hello there.',
-      undefined,
+      expect.any(AbortSignal),
       1,
       undefined,
       'playback',
@@ -3318,7 +3422,7 @@ describe('live audio control exclusion', () => {
     expect(listen.props.accessibilityRole).toBe('button');
     expect(listen.props.accessibilityState).toEqual({ disabled: false });
     expect(listenStyle.minHeight).toBeGreaterThanOrEqual(44);
-    expect(send.props.accessibilityState).toEqual({ disabled: true });
+    expect(send.props.accessibilityState).toEqual({ disabled: true, busy: false });
     expect(StyleSheet.flatten(send.props.style).height).toBeGreaterThanOrEqual(44);
 
     await view.unmount();

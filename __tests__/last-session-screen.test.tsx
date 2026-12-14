@@ -15,6 +15,8 @@ let mockFloatingStatus: 'disconnected' | 'connecting' | 'ready' = 'disconnected'
 let mockFloatingAvailable = true;
 const mockClearChatHistory = jest.fn(async () => true);
 const mockClearSessionContent = jest.fn(async () => undefined);
+const mockRetrySessions = jest.fn(async () => undefined);
+let mockReadIssue: { removeUnavailable?: () => Promise<void> } | null = null;
 const mockDeleteAllChats = jest.fn(async () => undefined);
 const mockAnnounceSwitch = jest.fn();
 const mockRetry = jest.fn(async (_id: string) => undefined);
@@ -37,6 +39,9 @@ jest.mock('@/lib/asha-chat-archive-store', () => ({
 }));
 jest.mock('@/lib/asha-session-log-store', () => ({
   clearAshaSessionContent: () => mockClearSessionContent(),
+  ensureAshaSessionLogLoaded: () => mockRetrySessions(),
+  getAshaSessionReadIssue: () => mockReadIssue,
+  useAshaSessionReadIssue: () => mockReadIssue,
   useAshaSessionLog: () => mockSessions,
 }));
 jest.mock('@/lib/sync-outbox', () => ({
@@ -99,11 +104,40 @@ describe('Last session screen', () => {
     jest.clearAllMocks();
     mockInsets = { top: 0, bottom: 0, left: 0, right: 0 };
     mockSessions = [];
+    mockReadIssue = null;
     mockOutboxEntries = [];
     mockFloatingStatus = 'disconnected';
     mockFloatingAvailable = true;
     mockClearChatHistory.mockResolvedValue(true);
     mockClearSessionContent.mockResolvedValue(undefined);
+  });
+
+  it('distinguishes unavailable calls from an empty history and asks before discarding anything', async () => {
+    const removeUnavailable = jest.fn(async () => { mockReadIssue = null; });
+    mockReadIssue = { removeUnavailable };
+    const view = await render(<LastSessionScreen />);
+    expect(view.queryByTestId('last-session-empty')).toBeNull();
+    await fireEvent.press(view.getByTestId('last-session-retry'));
+    expect(mockRetrySessions).toHaveBeenCalledTimes(1);
+    expect(view.getByRole('alert').props.children).toMatch(/still unavailable/u);
+    await fireEvent.press(view.getByTestId('last-session-remove-unavailable'));
+    expect(removeUnavailable).not.toHaveBeenCalled();
+    expect(alertAction('Remove unavailable call data?', 'Cancel')).toBeTruthy();
+    await act(async () => alertAction('Remove unavailable call data?', 'Remove')?.onPress?.());
+    expect(removeUnavailable).toHaveBeenCalledTimes(1);
+    expect(view.getByTestId('last-session-empty')).toBeTruthy();
+    expect(mockClearChatHistory).not.toHaveBeenCalled();
+    expect(mockDeleteAllChats).not.toHaveBeenCalled();
+  });
+
+  it('keeps readable details visible and only offers retry on a general read failure', async () => {
+    mockReadIssue = {};
+    mockSessions = [session];
+    const view = await render(<LastSessionScreen />);
+    expect(view.getByTestId('last-session-transcript')).toBeTruthy();
+    expect(view.getByTestId('last-session-retry')).toBeTruthy();
+    expect(view.queryByTestId('last-session-remove-unavailable')).toBeNull();
+    expect(view.getByLabelText('Clear Asha chat history').props.accessibilityState.disabled).toBe(true);
   });
 
   it('explains that nothing is saved yet and offers to start voice', async () => {
@@ -248,7 +282,7 @@ describe('Last session screen', () => {
       alertAction('Clear Asha chat?', 'Clear chat')?.onPress?.();
       await Promise.resolve();
     });
-    expect(view.getByRole('alert').props.children).toBe('The chat could not be cleared. Please try again.');
+    expect(view.getByRole('alert').props.children).toBe('Bolo couldn’t clear everything. Some messages may already be gone. Please try again.');
   });
 
   it('disables Clear during a live call and returns to the empty state after Delete Bolo data', async () => {

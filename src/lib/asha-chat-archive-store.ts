@@ -200,21 +200,36 @@ export function announceAshaChatSwitch(destination: ChatDestination = 'replaceme
 
 /** Removes one past chat: the learner deleted it, or reopened it as the current chat. */
 export async function removeAshaChat(id: string): Promise<void> {
+  const scheduled = generation;
   await ensureAshaChatsLoaded();
-  replaceChats(chats.filter((chat) => chat.id !== id));
-  await enqueueWrite(() => removeMany([ashaChatKey(id)]));
+  if (scheduled !== generation) return;
+  const target = chats.find((chat) => chat.id === id);
+  await enqueueWrite(async () => {
+    if (scheduled !== generation) return;
+    await removeMany([ashaChatKey(id)]);
+    // A failed deletion must stay visible for retry. A newer copy of the
+    // same chat may also have been queued while the old one was being removed.
+    if (target && chats.includes(target)) replaceChats(chats.filter((chat) => chat !== target));
+  });
 }
 
 /**
  * Clear chat and Delete Bolo data: forgets every past chat now, before any
  * await, and then removes every stored chat behind the pending writes.
  */
-export function deleteAllAshaChats(): Promise<void> {
-  generation += 1;
+export function deleteAllAshaChats(reason: 'clearChat' | 'reset' = 'reset'): Promise<void> {
+  const scheduled = ++generation;
   replaceChats(EMPTY);
   // Nothing on disk is worth reading after this; a later load must not bring chats back.
   hydration = Promise.resolve();
   return enqueueWrite(async () => {
-    await removeMany(await allChatKeys());
+    try {
+      await removeMany(await allChatKeys());
+    } catch (error) {
+      // After a failed Clear, let History reload what is still on disk.
+      // A full device reset must never reload a previous learner's chats.
+      if (reason === 'clearChat' && generation === scheduled) hydration = null;
+      throw error;
+    }
   });
 }

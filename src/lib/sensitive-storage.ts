@@ -269,7 +269,9 @@ export async function writeSensitiveItem(store: SensitiveStore, key: string, val
   await store.setItem(key, await sealSensitiveValue(store, value));
 }
 
-async function decodeItem(store: SensitiveStore, key: string, raw: string | null, onUnavailable?: (key: string) => void): Promise<string | null> {
+type UnavailableHandler = (key: string, sealedValue: string) => void;
+
+async function decodeItem(store: SensitiveStore, key: string, raw: string | null, onUnavailable?: UnavailableHandler): Promise<string | null> {
   if (raw == null) return null;
   if (!isSensitiveEnvelope(raw)) {
     try {
@@ -282,7 +284,7 @@ async function decodeItem(store: SensitiveStore, key: string, raw: string | null
   try {
     return await revealSensitiveValue(raw, store);
   } catch (error) {
-    onUnavailable?.(key);
+    onUnavailable?.(key, raw);
     console.warn('Bolo could not read encrypted history.', error);
     return null;
   }
@@ -292,7 +294,7 @@ export async function readSensitiveItem(store: SensitiveStore, key: string): Pro
   return decodeItem(store, key, await store.getItem(key));
 }
 
-async function readManySensitive(store: SensitiveStore, keys: readonly string[], onUnavailable?: (key: string) => void): Promise<[string, string | null][]> {
+async function readManySensitive(store: SensitiveStore, keys: readonly string[], onUnavailable?: UnavailableHandler): Promise<[string, string | null][]> {
   const pairs = store.multiGet
     ? await store.multiGet(keys)
     : await Promise.all(keys.map(async (key) => [key, await store.getItem(key)] as [string, string | null]));
@@ -304,7 +306,7 @@ async function readManySensitive(store: SensitiveStore, keys: readonly string[],
 }
 
 /** Retain the storage interface, but tell readers which nulls need a retry. */
-export function wrapSensitiveStorage<T extends SensitiveStore>(store: T, onUnavailable?: (key: string) => void): T {
+export function wrapSensitiveStorage<T extends SensitiveStore>(store: T, onUnavailable?: UnavailableHandler): T {
   return {
     ...store,
     async getItem(key: string) {

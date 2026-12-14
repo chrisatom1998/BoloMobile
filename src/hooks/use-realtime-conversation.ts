@@ -254,10 +254,12 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
       if (Platform.OS === 'ios' && !Device.isDevice) {
         throw new Error('Live voice requires a physical iPhone because iOS Simulator cannot safely initialize microphone audio.');
       }
-      if (Platform.OS === 'android') {
-        // Even requesting an already granted permission opens a separate
-        // Android activity. Its background event would cancel this call.
-        // Asha already asks before starting. Live Translate can be first.
+      // Resolve access before archiving the open chat. Asha checks on tap,
+      // but Translate may be the first place the learner uses the mic.
+      // iOS can briefly go inactive for the prompt. On Android a permission
+      // activity can background the app, so show Connecting after it closes.
+      if (Platform.OS === 'ios') updateStatus('connecting');
+      if (Platform.OS === 'android' || Platform.OS === 'ios') {
         const existing = await getRecordingPermissionsAsync();
         if (!current()) return;
         const permission = existing.granted || !existing.canAskAgain
@@ -266,9 +268,11 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
         if (!current()) return;
         updateLiveDiagnostics({ permission: permission.status });
         if (!permission.granted) throw new Error(LIVE_MIC_PERMISSION_MESSAGE);
-        if (AppState.currentState !== 'active') throw new Error('Return to Bolo and tap again to start the microphone.');
+        if (AppState.currentState === 'background' || (Platform.OS === 'android' && AppState.currentState !== 'active')) {
+          throw new Error('Return to Bolo and tap again to start the microphone.');
+        }
       }
-      updateStatus('connecting');
+      if (Platform.OS !== 'ios') updateStatus('connecting');
       await callbacksRef.current.onConnectionStart?.(controller.signal);
       if (!current()) return;
       // Only the completed chat reset can tell us whether this is a continuation.
@@ -282,12 +286,6 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
       updateLiveDiagnostics({ toolsDeclared: !executor ? 'none' : setup?.toolEnvironment?.showCorrection ? 'tools+corrections' : 'tools only' });
       reportStart(setup);
       if (!current()) return;
-      if (Platform.OS === 'ios') {
-        const permission = await requestRecordingPermissionsAsync();
-        if (!current()) return;
-        updateLiveDiagnostics({ permission: permission.status });
-        if (!permission.granted) throw new Error(LIVE_MIC_PERMISSION_MESSAGE);
-      }
       await stopSpeaking();
       if (!current()) return;
       await applyRealtimeAudioMode();

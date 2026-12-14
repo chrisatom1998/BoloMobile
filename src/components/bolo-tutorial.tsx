@@ -122,7 +122,7 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
   }
 
   const audioMessage = {
-    idle: 'Try Translate to see the English meaning.',
+    idle: 'Translate shows or hides English.',
     playing: 'Playing…',
     played: 'Tap 0.75× to hear it more slowly.',
     playedSlow: 'Tap Listen to hear it at normal speed.',
@@ -177,12 +177,12 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
           style={styles.scroll}
           testID="tutorial-scroll"
         >
-          <View style={styles.column}>
+          <View style={[styles.column, shortScreen && styles.shortColumn]}>
             <Text accessibilityRole="header" style={largeText ? styles.accessibleTitle : styles.title} testID="tutorial-step-title">{STEP_TITLES[step]}</Text>
 
             {step === 0 ? (
               <>
-                <Text style={styles.lead}>Tap Listen to hear Asha. Use 0.75× to slow her down.</Text>
+                <Text style={styles.lead}>Tap Listen. Try 0.75× to slow it down.</Text>
                 <AshaStage
                   audioDisabled={false}
                   compact={shortScreen || largeText}
@@ -254,7 +254,7 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
                         : 'That means “Goodbye.” Try the other reply.'}
                     </Text>
                     <Pressable
-                      accessibilityLabel={reply === 'fine' ? 'Try again' : 'Clear my answer and try again'}
+                      accessibilityLabel={reply === 'fine' ? 'Practice again' : 'Clear my answer and try again'}
                       accessibilityRole="button"
                       onPress={() => {
                         setReply(null);
@@ -264,7 +264,7 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
                       testID="tutorial-reply-retry"
                     >
                       <RotateCcw color={colors.brandText} size={16} strokeWidth={2.2} />
-                      <Text style={styles.retryText}>Try again</Text>
+                      <Text style={styles.retryText}>{reply === 'fine' ? 'Practice again' : 'Try again'}</Text>
                     </Pressable>
                   </View>
                 ) : (
@@ -278,7 +278,7 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
 
             {step === 2 ? (
               <>
-                <Text style={styles.lead}>Tap a tab to preview what you’ll find there.</Text>
+                <Text style={styles.lead}>Tap a tab to preview it.</Text>
                 <View accessibilityRole="tablist" style={styles.tabBar} testID="tutorial-tabs">
                   {TABS.map(({ id, label, Icon, tip }) => {
                     const selected = tab === id;
@@ -360,6 +360,7 @@ const useStyles = makeStyles((c) => {
   return {
     root: { flex: 1, backgroundColor: c.background },
     column: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', paddingHorizontal: spacing.gutter, gap: spacing.md },
+    shortColumn: { gap: spacing.sm },
     header: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
     stepLabel: { ...type.eyebrow, color: c.brandText, flexShrink: 1 },
     close: { minHeight: layout.touchTarget, minWidth: layout.touchTarget, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, borderRadius: radius.pill, backgroundColor: c.paperRaised, paddingHorizontal: spacing.md, ...lift(c) },

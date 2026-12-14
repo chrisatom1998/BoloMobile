@@ -121,6 +121,7 @@ export type LiveScreenViewProps = {
   speak: (text: string) => Promise<boolean>;
   speechCaption: { speaker: 'asha' | 'you'; text: string } | null;
   startNewChat: () => Promise<void>;
+  stopReplyAudio?: () => void;
   startNewConversation: (signal: AbortSignal) => Promise<void>;
   getContinuedChatHistory: () => { role: 'you' | 'asha'; text: string }[] | undefined;
   studioPhrase: SavedPhrase;

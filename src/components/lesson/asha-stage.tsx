@@ -1,6 +1,6 @@
 import { Languages, Volume2 } from 'lucide-react-native';
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { Text, useWindowDimensions, View } from 'react-native';
 
 import { AshaPoseImage } from '@/components/asha-pose-image';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
@@ -37,11 +37,13 @@ type Props = {
 export function AshaStage({ line, latin, translation, listenOnly = false, pose, compact = false, largeText = false, scriptPreference, audioDisabled, listenHint, onListen, onListenSlowly }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
+  // At 375pt the three controls need the full column, including the SE.
+  const narrow = useWindowDimensions().width < 390;
   const [translated, setTranslated] = useState(false);
 
   return (
     <View style={styles.stage} testID="scene-asha-card">
-      <View style={[styles.bubble, largeText && styles.bubbleLarge]} testID="scene-asha-bubble">
+      <View style={[styles.bubble, (largeText || narrow) && styles.bubbleLarge]} testID="scene-asha-bubble">
         {listenOnly ? (
           <Text style={styles.listenOnly} testID="scene-asha-listen-only">Listen closely…</Text>
         ) : (
@@ -60,7 +62,7 @@ export function AshaStage({ line, latin, translation, listenOnly = false, pose, 
             disabled={audioDisabled}
             hitSlop={4}
             onPress={onListen}
-            style={[styles.chip, styles.chipBrand, audioDisabled && styles.disabled]}
+            style={[styles.chip, narrow && styles.chipNarrow, styles.chipBrand, audioDisabled && styles.disabled]}
             testID="scene-listen"
           >
             <Volume2 color={colors.brandText} size={15} />
@@ -73,7 +75,7 @@ export function AshaStage({ line, latin, translation, listenOnly = false, pose, 
             disabled={audioDisabled}
             hitSlop={4}
             onPress={onListenSlowly}
-            style={[styles.chip, styles.chipQuiet, audioDisabled && styles.disabled]}
+            style={[styles.chip, narrow && styles.chipNarrow, styles.chipQuiet, audioDisabled && styles.disabled]}
             testID="scene-listen-slow"
           >
             <Text style={styles.chipQuietText}>0.75×</Text>
@@ -85,7 +87,7 @@ export function AshaStage({ line, latin, translation, listenOnly = false, pose, 
               accessibilityState={{ expanded: translated }}
               hitSlop={4}
               onPress={() => setTranslated((shown) => !shown)}
-              style={[styles.chip, translated ? styles.chipSelected : styles.chipQuiet]}
+              style={[styles.chip, narrow && styles.chipNarrow, translated ? styles.chipSelected : styles.chipQuiet]}
               testID="scene-translate"
             >
               <Languages color={translated ? colors.white : colors.ink} size={15} />
@@ -114,6 +116,7 @@ const useStyles = makeStyles((c) => ({
   translation: { ...type.body, color: c.ink },
   chips: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   chip: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, paddingHorizontal: spacing.md },
+  chipNarrow: { paddingHorizontal: spacing.sm },
   chipBrand: { backgroundColor: c.brandSoft },
   chipBrandText: { ...type.caption, color: c.brandText, fontWeight: '600' },
   chipQuiet: { backgroundColor: c.background, borderWidth: 1, borderColor: c.line },

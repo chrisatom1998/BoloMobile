@@ -89,6 +89,25 @@ describe('OnboardingScreen finish', () => {
     expect(mockCompleteOnboarding).not.toHaveBeenCalled();
   });
 
+  it('does not mark a wrong greeting as correct or hide the hint below the replies', async () => {
+    mockOnboardingMode = undefined;
+    mockAppState.learnerProfile = { completed: false };
+    const view = await render(<OnboardingScreen />);
+    for (const id of ['thanks', 'bye']) {
+      const choice = view.getByTestId(`onboarding-reply-${id}`);
+      await fireEvent.press(choice);
+      expect(within(choice).getByText('×')).toBeTruthy();
+      expect(view.queryByText('✓')).toBeNull();
+      expect(view.getByText('Try “Namaste” to say hello.')).toBeTruthy();
+      expect(view.getByTestId('onboarding-continue')).toBeDisabled();
+    }
+    await fireEvent.press(view.getByTestId('onboarding-reply-namaste'));
+    expect(view.queryByText('×')).toBeNull();
+    expect(view.getByText('✓')).toBeTruthy();
+    expect(view.getByText('Which reply fits?')).toBeTruthy();
+    expect(view.getByTestId('onboarding-continue')).toBeEnabled();
+  });
+
   it('stays on the screen and explains when the completed setup cannot be stored', async () => {
     mockCompleteOnboarding.mockRejectedValueOnce(new Error('disk full'));
     const view = await openLastStep();
@@ -175,6 +194,11 @@ describe('OnboardingScreen finish', () => {
       playOfflineSpeechMock.mockRejectedValueOnce(new Error('Autoplay blocked'));
       await fireEvent.press(view.getByTestId('onboarding-hear-again'));
       await waitFor(() => expect(playOfflineSpeechMock).toHaveBeenCalledTimes(1));
+      expect(await view.findByText(/Audio unavailable/)).toBeTruthy();
+      expect(view.getByText('Listen')).toBeTruthy();
+      await fireEvent.press(view.getByTestId('onboarding-hear-again'));
+      expect(await view.findByText('Hear it again')).toBeTruthy();
+      expect(view.queryByText(/Audio unavailable/)).toBeNull();
 
       await fireEvent.press(view.getByTestId('onboarding-reply-namaste'));
       await fireEvent.press(view.getByTestId('onboarding-continue'));
