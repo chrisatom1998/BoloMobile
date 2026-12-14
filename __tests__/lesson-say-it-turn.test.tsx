@@ -3,13 +3,14 @@ import { fireEvent, render } from '@testing-library/react-native';
 import { SayItTurn } from '../src/components/lesson/say-it-turn';
 import { buildLessonGap, splitAtWord } from '../src/lib/lesson-gap';
 import { beatPart, lessonMinutes, lessonParts } from '../src/lib/lesson-parts';
+import { scoreTranscript, type TranscriptScore } from '../src/lib/pronunciation-score';
 import type { Beat } from '../src/data/scenes';
 
 type HookState = {
-  attempt: { mode: 'auto'; score: number; transcript: string } | { mode: 'self' } | null;
+  attempt: ({ mode: 'auto' } & TranscriptScore) | { mode: 'self' } | null;
   microphoneBlock: 'blocked' | 'denied' | null;
   partial: string;
-  phase: 'idle' | 'requesting' | 'recording' | 'processing' | 'done';
+  phase: 'idle' | 'requesting' | 'recording' | 'processing' | 'result';
   recognizerReady: boolean;
 };
 
@@ -34,14 +35,16 @@ jest.mock('@/hooks/use-pronunciation-attempt', () => ({
 }));
 
 const target = { hi: 'नमस्ते।', latin: 'Namaste.', en: 'Hello.' };
+const like = { hi: 'मुझे यह पसंद है।', latin: 'Mujhe yah pasand hai.', en: 'I like this.' };
+const noCash = { hi: 'मेरे पास नकद नहीं है।', latin: 'Mere paas nakad nahin hai.', en: 'I do not have cash.' };
 
-function setup(state: Partial<HookState> = {}) {
+function setup(state: Partial<HookState> = {}, phrase = target) {
   mockHookState = { attempt: null, microphoneBlock: null, partial: '', phase: 'idle', recognizerReady: true, ...state };
   const onResolve = jest.fn();
   const onPlay = jest.fn();
   const onActivityChange = jest.fn();
   const element = () => (
-    <SayItTurn audioDisabled={false} disabled={false} onActivityChange={onActivityChange} onPlay={onPlay} onResolve={onResolve} scriptPreference="both" slowRate={0.72} target={target} />
+    <SayItTurn audioDisabled={false} disabled={false} onActivityChange={onActivityChange} onPlay={onPlay} onResolve={onResolve} scriptPreference="both" slowRate={0.72} target={phrase} />
   );
   return { element, onActivityChange, onPlay, onResolve };
 }
@@ -97,19 +100,25 @@ describe('SayItTurn', () => {
   });
 
   it.each([
-    { score: 82, result: 'correct' },
-    { score: 20, result: 'incorrect' },
-  ])('settles the turn once from a heard score of $score', async ({ score, result }) => {
-    const { element, onResolve } = setup({ attempt: { mode: 'auto', score, transcript: 'namaste' }, phase: 'done' });
+    { phrase: like, transcript: 'मुझे यह', score: 50, result: 'incorrect' },
+    { phrase: noCash, transcript: 'मेरे पास नकद है', score: 80, result: 'incorrect' },
+    { phrase: like, transcript: 'मुझे यह नहीं पसंद है', score: 100, result: 'incorrect' },
+    { phrase: target, transcript: 'nama', score: 50, result: 'incorrect' },
+    { phrase: noCash, transcript: 'Mere pa nakad nahin hay', score: 80, result: 'correct' },
+    { phrase: noCash, transcript: 'मेरे पास नकद नहीं है', score: 100, result: 'correct' },
+  ])('marks “$transcript” $result once at $score%', async ({ phrase, transcript, score, result }) => {
+    const scored = scoreTranscript({ hi: phrase.hi, ro: phrase.latin }, transcript)!;
+    expect(scored.score).toBe(score);
+    const { element, onResolve } = setup({ attempt: { mode: 'auto', ...scored }, phase: 'result' }, phrase);
     const view = await render(element());
     await view.rerender(element());
 
     expect(onResolve).toHaveBeenCalledTimes(1);
-    expect(onResolve).toHaveBeenCalledWith(result, { via: 'voice', heard: 'namaste' });
+    expect(onResolve).toHaveBeenCalledWith(result, { via: 'voice', heard: transcript });
   });
 
   it('offers "I said it" when nothing was heard or access is refused', async () => {
-    const { element, onResolve } = setup({ attempt: { mode: 'self' }, phase: 'done' });
+    const { element, onResolve } = setup({ attempt: { mode: 'self' }, phase: 'result' });
     const view = await render(element());
     expect(view.getByText(/I couldn’t hear that/u)).toBeTruthy();
 
