@@ -27,7 +27,7 @@ export const animatedFollowReleaseMs = 500;
 /** One frame. The send update already consumes a zero-delay frame, so the follow waits for the next one. */
 export const tailFollowFrameMs = 16;
 /** Shown instead of the generic network error when a live call cannot even start. */
-export const LIVE_OFFLINE_MESSAGE = 'Live voice needs an internet connection. Lessons and saved phrases work offline.';
+export const LIVE_OFFLINE_MESSAGE = 'Asha couldn’t connect just now. Check your connection and try again. Lessons and saved phrases work offline.';
 /** The learner's explicit Clear removes saved transcripts but keeps queued reports and their retries. */
 export const CLEAR_CHAT_CONFIRMATION = 'Clear all saved chat transcripts? Saved phrases and progress will remain. Pending reports will still be sent under your existing AI consent.';
 export type InterruptedReason = Extract<AshaSessionEndReason, 'connection_lost' | 'backgrounded'>;
