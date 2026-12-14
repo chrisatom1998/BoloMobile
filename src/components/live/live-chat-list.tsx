@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import { FlatList, View } from 'react-native';
 
 import { AshaTypingRow, ChatMessageRow } from '@/components/chat-message-row';
@@ -49,14 +49,6 @@ export function LiveChatList(props: LiveScreenViewProps) {
   useEffect(() => {
     collapseCorrections();
   }, [clearingChat, collapseCorrections, firstMessageId]);
-  // Repeat and Slower sit on Asha's most recent line only.
-  const latestAshaId = useMemo(() => {
-    for (let index = visibleMessages.length - 1; index >= 0; index -= 1) {
-      const message = visibleMessages[index]!;
-      if (message.role === 'asha') return message.id === welcome.id ? null : message.id;
-    }
-    return null;
-  }, [visibleMessages]);
 
   return (
     <FlatList
@@ -116,7 +108,6 @@ export function LiveChatList(props: LiveScreenViewProps) {
           expandedCorrections={inlineCorrections?.length ? corrections.expanded : undefined}
           inlineCorrections={inlineCorrections}
           onToggleCorrection={corrections.toggle}
-          replayControls={item.id === latestAshaId}
           showUnmatchedCorrections={Boolean(voiceCorrections)}
           isPending={item.id === pendingUserMessage?.id}
           hasSelectedText={hasSelectedChatText}

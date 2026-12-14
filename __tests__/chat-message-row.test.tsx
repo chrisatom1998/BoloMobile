@@ -444,15 +444,44 @@ describe('ChatMessageRow inline corrections', () => {
 });
 
 describe('ChatMessageRow Repeat and Slower', () => {
-  it('shows neither button unless this is Asha\u2019s latest line', async () => {
-    const { view } = await renderRow(legacyMessage, 'both');
+  it.each([
+    'You can try that, and I’ll listen.',
+    'Hi! Let’s practice Hindi at normal speed.',
+    'Say "How are you?"',
+    'The phone rang. Try the main line again.',
+    'Great job, Kris! Try that again.',
+  ])('skips English coaching even in Hindi mode: %s', async (text) => {
+    const { view } = await renderRow({ ...legacyMessage, language: 'hi', text }, 'both');
     expect(view.queryByTestId('chat-replay-asha-1')).toBeNull();
-    const you = await renderRow({ id: 'you-1', role: 'you', text: 'namaste' }, 'both', { replayControls: true });
-    expect(you.view.queryByTestId('chat-replay-you-1')).toBeNull();
+  });
+
+  it.each(['Darvaazaa band kar do.', 'Paanee milegaa?', 'Say “shukriya” to thank them.'])('recognizes romanized Hindi in English mode: %s', async (text) => {
+    const { view } = await renderRow({ ...legacyMessage, text }, 'latin');
+    expect(view.getByTestId('chat-replay-asha-1')).toBeTruthy();
+  });
+
+  it('skips learner messages, pending messages and the welcome bubble', async () => {
+    const you = await renderRow({ ...legacyMessage, role: 'you' }, 'both');
+    expect(you.view.queryByTestId('chat-replay-asha-1')).toBeNull();
+    for (const flag of ['isPending', 'isWelcome']) {
+      const { view } = await renderRow(legacyMessage, 'both', { [flag]: true });
+      expect(view.queryByTestId('chat-replay-asha-1')).toBeNull();
+    }
+  });
+
+  it('checks the visible Hindi in a structured bubble, including in Latin mode', async () => {
+    const message = { ...structuredMessage, text: 'Nice try!' };
+    const phrase = await renderRow(message, 'latin');
+    expect(phrase.view.getByTestId('chat-replay-asha-2')).toBeTruthy();
+    const correctionOnly = { ...message, structured: { ...message.structured!, phrases: undefined, intro: 'Nice try!' } };
+    const visible = await renderRow(correctionOnly, 'both');
+    expect(visible.view.getByTestId('chat-replay-asha-2')).toBeTruthy();
+    const hidden = await renderRow(correctionOnly, 'both', { correctedLearnerText: 'daalo' });
+    expect(hidden.view.queryByTestId('chat-replay-asha-2')).toBeNull();
   });
 
   it('replays the line at normal speed and at the slower rate', async () => {
-    const { onPlayReply, view } = await renderRow(legacyMessage, 'both', { replayControls: true });
+    const { onPlayReply, view } = await renderRow(legacyMessage, 'both');
     const repeat = view.getByTestId('chat-repeat-asha-1');
     const slower = view.getByTestId('chat-slower-asha-1');
     for (const button of [repeat, slower]) {
@@ -466,7 +495,7 @@ describe('ChatMessageRow Repeat and Slower', () => {
   });
 
   it('turns both buttons off while playback is locked', async () => {
-    const { onPlayReply, view } = await renderRow(legacyMessage, 'both', { playbackLocked: true, replayControls: true });
+    const { onPlayReply, view } = await renderRow(legacyMessage, 'both', { playbackLocked: true });
     const slower = view.getByTestId('chat-slower-asha-1');
     expect(slower.props.accessibilityState.disabled).toBe(true);
     await fireEvent.press(slower);
