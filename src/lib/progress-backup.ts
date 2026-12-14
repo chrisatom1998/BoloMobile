@@ -64,6 +64,13 @@ export type ProgressBackupParseResult =
 
 const INVALID_FILE = 'This file is not a Bolo progress backup, or it is damaged. Choose a file created with Export progress.';
 
+// A backup must never grant permission to send a restored name to Asha.
+function backupProfile(profile: PersistedState['learnerProfile']) {
+  const copy = { ...profile };
+  delete copy.ashaNamePlayback;
+  return copy;
+}
+
 /**
  * Build a backup containing only learning progress. The random app identifier,
  * AI consent record, chat history, and diagnostics are never copied, and the
@@ -79,7 +86,7 @@ export function createProgressBackup(source: ProgressBackupSource, now = new Dat
       goal: source.goal,
       practice: source.practice,
       streakDays: source.streakDays,
-      learnerProfile: source.learnerProfile,
+      learnerProfile: backupProfile(source.learnerProfile),
       sceneProgress: source.sceneProgress,
       phraseReviews: source.phraseReviews,
       practiceHistory: source.practiceHistory,
@@ -165,7 +172,7 @@ function sanitizeBackupData(raw: Record<string, unknown>): ProgressBackupData {
     goal: sanitizeGoal(String(raw.goal)),
     practice: sanitizePractice(encode(raw.practice)),
     streakDays: sanitizeStreakDays(encode(raw.streakDays)),
-    learnerProfile: sanitizeLearnerProfile(encode(raw.learnerProfile)),
+    learnerProfile: backupProfile(sanitizeLearnerProfile(encode(raw.learnerProfile))),
     sceneProgress: sanitizeSceneProgress(encode(raw.sceneProgress)),
     phraseReviews,
     practiceHistory: sanitizePracticeHistory(encode(raw.practiceHistory)),
