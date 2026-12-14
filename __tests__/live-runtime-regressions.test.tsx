@@ -269,6 +269,19 @@ jest.mock('@/components/realtime-voice-button', () => {
       mockReact.createElement(
         MockPressable,
         {
+          accessibilityLabel: 'Mock Hindi followed by English coaching',
+          onPress: () => onTranscriptSnapshot?.([
+            { id: 'first', speaker: 'asha', text: 'नमस्ते!', startMs: 0, endMs: 500, fragments: [] },
+            { id: 'learner', speaker: 'you', text: 'Namaste!', startMs: 600, endMs: 900, fragments: [] },
+            { id: 'packing', speaker: 'asha', text: 'The way you say it is "paiking kaise chal rahee hai?"', startMs: 1000, endMs: 3000, fragments: [] },
+            { id: 'prompt', speaker: 'asha', text: 'You can try that, and I’ll listen.', startMs: 4000, endMs: 5000, fragments: [] },
+          ]),
+        },
+        mockReact.createElement(MockText, null, 'Mock Hindi and coaching'),
+      ),
+      mockReact.createElement(
+        MockPressable,
+        {
           accessibilityLabel: 'Mock overlapping captions',
           onPress: () => {
             const you = { id: 'you-overlap', speaker: 'you' as const, startMs: 0, endMs: 400, fragments: [] as never[] };
@@ -1460,6 +1473,24 @@ describe('immersive live conversation design', () => {
 
     await view.unmount();
     await flushMicrotasks();
+  });
+
+  it('keeps both replay speeds on every Hindi Asha bubble after an English follow-up', async () => {
+    const view = await render(<LiveScreen />);
+    await fireEvent.press(view.getByLabelText('Mock realtime recording'));
+    await fireEvent.press(view.getByLabelText('Mock Hindi followed by English coaching'));
+    await fireEvent.press(view.getByLabelText('Mock realtime disconnected'));
+    await openChat(view);
+
+    for (const control of ['repeat', 'slower']) {
+      expect(view.getByTestId(`chat-${control}-first`)).toBeTruthy();
+      expect(view.getByTestId(`chat-${control}-packing`)).toBeTruthy();
+      expect(view.queryByTestId(`chat-${control}-learner`)).toBeNull();
+      expect(view.queryByTestId(`chat-${control}-prompt`)).toBeNull();
+    }
+    await fireEvent.press(view.getByTestId('chat-slower-packing'));
+    expect(speech.speakText).toHaveBeenLastCalledWith('The way you say it is "paiking kaise chal rahee hai?"', undefined, 0.72, undefined, 'playback', true);
+    await view.unmount();
   });
 
   it('shows each line once after a call ends: in the chat, not again as a caption', async () => {

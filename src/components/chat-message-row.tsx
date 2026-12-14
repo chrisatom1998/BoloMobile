@@ -9,6 +9,7 @@ import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { hindiSourcePhrase } from '@/lib/contextual-word-definition';
 import { inlineCorrectionKey, learnerLineCorrections } from '@/lib/inline-corrections';
+import { containsRomanizedHindi } from '@/lib/known-hindi-phrases';
 import { legacyTranscriptDisplay, type LegacyTranscriptDisplay } from '@/lib/learner-phrase-display';
 import { phraseCardLines } from '@/lib/phrase-card-lines';
 import { structuredHindiSource, structuredSaveCandidates } from '@/lib/structured-reply';
@@ -184,7 +185,6 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   onToggleCorrection,
   playbackLocked,
   playingPhrase = null,
-  replayControls = false,
   showUnmatchedCorrections = false,
   reducedMotion = false,
   queuedReport,
@@ -227,8 +227,6 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   /** A report for this reply waiting in the sync outbox, or one the outbox gave up on. */
   queuedReport?: Pick<OutboxEntry, 'id' | 'state' | 'lastError'>;
   reducedMotion?: boolean;
-  /** Shows Repeat and Slower under this reply. Set on Asha's most recent line only. */
-  replayControls?: boolean;
   reported: boolean;
   reporting: boolean;
   scriptPreference: ScriptPreference;
@@ -306,6 +304,13 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   const retryReport = useCallback(() => { if (queuedReport) onRetryReport?.(queuedReport.id); }, [onRetryReport, queuedReport]);
   const discardReport = useCallback(() => { if (queuedReport) onDiscardReport?.(queuedReport.id); }, [onDiscardReport, queuedReport]);
   const showActions = !isPending && !isWelcome;
+  const showReplay = useMemo(() => {
+    if (!showActions || isYou) return false;
+    if (!structured) return legacy.hasDevanagari || containsRomanizedHindi(message.text);
+    if (structured.phrases?.length || structured.corrections?.some((_, index) => !shownInLearnerLine.has(index))) return true;
+    const taught = saveCandidates.map((phrase) => phrase.romanized);
+    return [intro, outro].some((line) => line && (line.hasDevanagari || containsRomanizedHindi(line.displayText, taught)));
+  }, [intro, isYou, legacy.hasDevanagari, message.text, outro, saveCandidates, showActions, shownInLearnerLine, structured]);
   const hindiStyle = useMemo(() => [styles.messageHindi, isYou && styles.userText], [isYou, styles.messageHindi, styles.userText]);
 
   const actionItems = useMemo<ChatMessageMenuItem[]>(() => {
@@ -493,7 +498,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
             </Pressable>
           );
         })}
-        {replayControls && !isYou && !isPending && !isWelcome ? (
+        {showReplay ? (
           <View style={styles.replayRow} testID={`chat-replay-${message.id}`}>
             {([
               { key: 'repeat', label: 'Repeat', spoken: 'Repeat Asha’s line', hint: 'Plays this line again.', onPress: playReply },
