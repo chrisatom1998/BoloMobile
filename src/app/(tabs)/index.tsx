@@ -21,7 +21,7 @@ import { selectNextLesson } from '@/lib/lesson-path';
 import { useCalendarDay } from '@/hooks/use-calendar-day';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { useMotionPreference } from '@/hooks/use-motion-preference';
-import { dueSavedPhrases } from '@/lib/learning';
+import { dueReviewPhrases } from '@/lib/learning';
 import { DEFAULT_MOTION_PREFERENCE } from '@/lib/storage';
 import { buildTodayPlan, completedLessonIds, isFirstRun } from '@/lib/today-plan';
 import { useAppState } from '@/state/app-state';
@@ -90,12 +90,12 @@ export default function HomeScreen() {
   // Past the goal the caption shows "15+" rather than a lopsided "911 of 15 min".
   const goalExceeded = minutesToday > goal;
   const minutesLine = goalExceeded ? `${goal}+ min today` : `${minutesToday} of ${goal} min today`;
-  // Every due phrase counts here, not the 5-phrase review-session cap from duePhrases.
+  // Count the full review queue, including missed phrases without a bookmark.
   // `calendarDay` re-runs these after midnight: this tab stays mounted, and
   // phrases can fall due overnight without their references changing.
   const calendarDay = useCalendarDay();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay invalidates the clock-based due check.
-  const dueCount = useMemo(() => dueSavedPhrases(phrases, phraseReviews ?? {}, Infinity).length, [phraseReviews, phrases, calendarDay]);
+  const dueCount = useMemo(() => dueReviewPhrases(phrases, phraseReviews ?? {}, sceneProgress).length, [phraseReviews, phrases, sceneProgress, calendarDay]);
   const todayPlan = useMemo(
     () => buildTodayPlan({ dueCount, practice, practiceHistory, reviewStreakDays, sceneProgress }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay rolls the plan over at midnight.
@@ -129,8 +129,7 @@ export default function HomeScreen() {
   const completed = completedLessonIds(currentPlan.lessonIds, sceneProgress).length;
   const title = scene?.title ?? currentPlan.title;
   const checkpoint = lessonCheckpoint(scene, sceneProgress[lessonId]);
-  const savedTurn = checkpoint && (checkpoint.index > 0 || checkpoint.attempt.total > 0)
-    ? scene?.beats[checkpoint.index] : undefined;
+  const savedTurn = checkpoint?.started ? scene?.beats[checkpoint.index] : undefined;
   const action = savedTurn ? 'Continue' : mode === 'review' ? 'Review lesson' : 'Start lesson';
   const detail = savedTurn ? lessonPartLabels[beatPart(savedTurn)]
     : scene ? `${lessonMinutes(scene.beats)} min` : currentPlan.title;

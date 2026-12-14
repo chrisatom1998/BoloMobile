@@ -1,8 +1,10 @@
+import { pronunciationPhrases } from '@/data/pronunciation-phrases';
+import { readLessonReviews } from '@/lib/lesson-review';
+import { sanitizePronunciationRecords, type PronunciationProgress } from '@/lib/pronunciation-progress';
 import {
   sanitizeGoal,
   sanitizeLearnerProfile,
   sanitizeMotionPreference,
-  sanitizePhraseReviews,
   sanitizePhrases,
   sanitizePractice,
   sanitizePracticeHistory,
@@ -45,7 +47,10 @@ export const restorableProgressKeys: readonly RestorableProgressKey[] = [
 
 export type BackupReminder = Omit<ReminderSettings, 'notificationId'>;
 
-export type RestorableProgress = Pick<PersistedState, RestorableProgressKey>;
+export type RestorableProgress = Pick<PersistedState, RestorableProgressKey> & {
+  /** Absent from legacy v1 files. Missing leaves existing scores alone, {} replaces them. */
+  pronunciationProgress?: PronunciationProgress;
+};
 
 export type ProgressBackupData = RestorableProgress & { reminder: BackupReminder };
 
@@ -63,6 +68,7 @@ export type ProgressBackupParseResult =
   | { ok: false; error: string };
 
 const INVALID_FILE = 'This file is not a Bolo progress backup, or it is damaged. Choose a file created with Export progress.';
+const pronunciationIds = pronunciationPhrases.map((phrase) => phrase.id);
 
 // A backup must never grant permission to send a restored name to Asha.
 function backupProfile(profile: PersistedState['learnerProfile']) {
@@ -89,6 +95,9 @@ export function createProgressBackup(source: ProgressBackupSource, now = new Dat
       learnerProfile: backupProfile(source.learnerProfile),
       sceneProgress: source.sceneProgress,
       phraseReviews: source.phraseReviews,
+      ...(source.pronunciationProgress !== undefined ? {
+        pronunciationProgress: sanitizePronunciationRecords(source.pronunciationProgress, pronunciationIds),
+      } : {}),
       practiceHistory: source.practiceHistory,
       reviewStreakDays: source.reviewStreakDays,
       motionPreference: source.motionPreference,
@@ -161,10 +170,8 @@ function hasShape(value: unknown, shape: (typeof fieldShapes)[keyof typeof field
 function sanitizeBackupData(raw: Record<string, unknown>): ProgressBackupData {
   const encode = (value: unknown) => JSON.stringify(value);
   const phrases = sanitizePhrases(encode(raw.phrases));
-  const savedPhrases = new Set(phrases.map((phrase) => phrase.hi));
-  // A review without its saved phrase would be an orphan the app never shows.
-  const phraseReviews = Object.fromEntries(
-    Object.entries(sanitizePhraseReviews(encode(raw.phraseReviews))).filter(([hi]) => savedPhrases.has(hi)),
+  const { sceneProgress, phraseReviews, active } = readLessonReviews(
+    phrases, sanitizeSceneProgress(encode(raw.sceneProgress)), encode(raw.phraseReviews),
   );
   const reminder = sanitizeReminder(encode(raw.reminder));
   return {
@@ -173,8 +180,9 @@ function sanitizeBackupData(raw: Record<string, unknown>): ProgressBackupData {
     practice: sanitizePractice(encode(raw.practice)),
     streakDays: sanitizeStreakDays(encode(raw.streakDays)),
     learnerProfile: backupProfile(sanitizeLearnerProfile(encode(raw.learnerProfile))),
-    sceneProgress: sanitizeSceneProgress(encode(raw.sceneProgress)),
-    phraseReviews,
+    sceneProgress,
+    // A review must belong to a bookmark or a real missed lesson phrase.
+    phraseReviews: Object.fromEntries(Object.entries(phraseReviews).filter(([hi]) => active.has(hi))),
     practiceHistory: sanitizePracticeHistory(encode(raw.practiceHistory)),
     reviewStreakDays: sanitizeStreakDays(encode(raw.reviewStreakDays)),
     motionPreference: sanitizeMotionPreference(raw.motionPreference as string),
@@ -209,13 +217,23 @@ export function parseProgressBackup(text: string): ProgressBackupParseResult {
   for (const [key, shape] of Object.entries(fieldShapes)) {
     if (!hasShape(data[key], shape)) return { ok: false, error: INVALID_FILE };
   }
+  const restored = sanitizeBackupData(data);
+  if (data.pronunciationProgress !== undefined) {
+    const scores = data.pronunciationProgress;
+    if (!isPlainObject(scores)) return { ok: false, error: INVALID_FILE };
+    const clean = sanitizePronunciationRecords(scores, pronunciationIds);
+    // A malformed score section must not silently wipe the device's scores.
+    if (pronunciationIds.some((id) => Object.hasOwn(scores, id) && !Object.hasOwn(clean, id))) return { ok: false, error: INVALID_FILE };
+    // Scores from a different catalog must not erase the current catalog.
+    if (Object.keys(clean).length || !Object.keys(scores).length) restored.pronunciationProgress = clean;
+  }
   return {
     ok: true,
     backup: {
       format: PROGRESS_BACKUP_FORMAT,
       version: PROGRESS_BACKUP_VERSION,
       exportedAt: new Date(parsed.exportedAt).toISOString(),
-      data: sanitizeBackupData(data),
+      data: restored,
     },
   };
 }

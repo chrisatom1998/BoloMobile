@@ -25,7 +25,7 @@ type Props = {
   clientId: string;
   history?: Pick<ChatMessage, 'role' | 'text'>[];
   /** Startup-only mode, lesson context, and client tools for each new session. */
-  liveSession?: () => LiveSessionSetup | null;
+  liveSession?: (continuingChat: boolean) => LiveSessionSetup | null;
   /** Awaited once before a new connection; not called when muting or unmuting. */
   onConnectionStart?: (signal: AbortSignal) => void | Promise<void>;
   getHistory?: () => Pick<ChatMessage, 'role' | 'text'>[] | undefined;

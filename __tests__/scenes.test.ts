@@ -53,6 +53,27 @@ describe('Bolo scenario catalog', () => {
     }
   });
 
+  it('keeps every rotated blank playable in both scripts, including one-word replies', () => {
+    const turns = plannedScenes.flatMap((scene) => scene.beats.filter((beat) => beat.mode === 'chatGap'));
+    let varied = 0;
+    for (const beat of turns) {
+      const target = correctChoice(beat);
+      const first = buildLessonGap(beat.choices)!;
+      const second = buildLessonGap(beat.choices, 1)!;
+      if (first.word.hi !== second.word.hi) varied += 1;
+      for (let i = 0; i <= target.hi.split(/\s+/u).length; i++) {
+        const gap = buildLessonGap(beat.choices, i)!;
+        expect(splitAtWord(target.hi, gap.word.hi)).not.toBeNull();
+        expect(splitAtWord(target.latin, gap.word.latin)).not.toBeNull();
+        expect(gap.options[beat.choices.indexOf(target)]).toEqual(gap.word);
+        expect(new Set(gap.options.map((tile) => tile.hi)).size).toBe(3);
+        expect(new Set(gap.options.map((tile) => tile.latin.toLowerCase())).size).toBe(3);
+        expect(gap.word.hi).not.toMatch(/…|\.\.\./u);
+      }
+    }
+    expect(varied).toBeGreaterThan(turns.length * 0.8);
+  });
+
   it('gives all 100 planned lessons the hear it, say it, reply to Asha shape', () => {
     expect(plannedScenes).toHaveLength(100);
     for (const [sceneIndex, scene] of plannedScenes.entries()) {
