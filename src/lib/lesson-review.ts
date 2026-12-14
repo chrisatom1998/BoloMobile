@@ -75,7 +75,7 @@ export function readLessonReviews(phrases: SavedPhrase[], progress: Progress, ra
     if (latest) phraseReviews[introduction] = latest;
   }
   for (const hi of aliases) if (!active.has(hi)) delete phraseReviews[hi];
-  return { sceneProgress, phraseReviews, active };
+  return { sceneProgress, phraseReviews, active, migrated: aliases.size > 0 };
 }
 
 /** The learner's bookmarks stay separate. A repeated phrase has only one schedule. */

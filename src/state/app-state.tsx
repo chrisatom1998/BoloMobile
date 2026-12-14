@@ -269,7 +269,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         const readStored = (key: string) => stored[key] ?? null;
         const clientId = sanitizeClientId(readStored(storageKeys.clientId));
         const phrases = sanitizePhrases(readStored(storageKeys.phrases));
-        const { sceneProgress, phraseReviews } = readLessonReviews(
+        const { sceneProgress, phraseReviews, migrated } = readLessonReviews(
           phrases, sanitizeSceneProgress(readStored(storageKeys.sceneProgress)), readStored(storageKeys.phraseReviews),
         );
         const next: PersistedState = {
@@ -289,6 +289,15 @@ export function AppStateProvider({ children }: PropsWithChildren) {
           motionPreference: sanitizeMotionPreference(readStored(storageKeys.motionPreference)),
         };
         if (active) {
+          if (migrated) {
+            // A later checkpoint saves only scene progress. Persist the renamed
+            // schedule with its scene before that checkpoint can split the pair.
+            const entries = storageEntries(next, ['phraseReviews', 'sceneProgress']);
+            void enqueuePersistence(() => writeRestoredEntries(entries)).catch((error: unknown) => {
+              console.warn('Bolo could not save the updated lesson review schedule.', error);
+              observe('runtime_error');
+            });
+          }
           replaceState(next);
           setHydrated(true);
           if (clientId !== readStored(storageKeys.clientId)) {

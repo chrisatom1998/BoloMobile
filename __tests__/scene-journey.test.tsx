@@ -1099,11 +1099,15 @@ describe('SceneScreen primary journey', () => {
     expect(opener).not.toMatch(/Private text|एक चाय दीजिए/u);
   });
 
-  it('restores a missed introduction after the practice name changes away from the lesson', async () => {
+  it.each(['Alex', ''])('restores a missed introduction after the profile name changes to "%s"', async (displayName) => {
     mockSceneId = 'plan-essentials-02';
     mockAppState.sceneProgress = { [mockSceneId]: resumeAt(6, { weakPhrases: ['मेरा नाम Priya है।'], missedBeats: [0] }) };
-    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Alex', ashaNamePlayback: false };
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName, ashaNamePlayback: false };
     const view = await openLesson();
+    if (view.queryByTestId('scene-name-step')) {
+      await fireEvent.changeText(view.getByTestId('scene-practice-name'), 'Sam');
+      await fireEvent.press(view.getByTestId('scene-name-offline'));
+    }
     await fireEvent.press(view.getByTestId('scene-choice-0'));
     await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
     expect(mockMarkSceneComplete).toHaveBeenCalledWith(mockSceneId, expect.any(Number),

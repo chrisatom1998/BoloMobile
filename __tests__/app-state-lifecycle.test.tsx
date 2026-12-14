@@ -305,11 +305,20 @@ describe('unfinished lesson persistence', () => {
     expect(latestState.duePhrases.map((phrase) => phrase.hi)).toEqual([template]);
     expect(latestState.phraseReviews[template]).toMatchObject({ mastery: 1, totalReviews: 2 });
     expect(latestState.phraseReviews[name]).toBeUndefined();
+    // Saving an unrelated lesson writes scene progress without phrase reviews.
+    // Both sides of the migrated schedule must still agree on the next launch.
+    await act(async () => latestState.checkpointScene('chai', 1));
+    await waitFor(() => expect(JSON.parse(asyncStorage.__store.get(storageKeys.sceneProgress)!).chai.lastBeatIndex).toBe(1));
+    await view.unmount();
+    const resumed = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+    await waitFor(() => expect(resumed.getByTestId('status').props.children).toBe('Ready'));
+    expect(latestState.phraseReviews[template]).toMatchObject({ mastery: 1, totalReviews: 2 });
+    expect(latestState.phraseReviews[name]).toBeUndefined();
     await act(async () => latestState.reviewPhrase(template, true));
     expect(latestState.sceneProgress[id]?.weakPhrases).toEqual([]);
     expect(latestState.phraseReviews).toEqual({});
     await waitFor(() => expect(JSON.parse(asyncStorage.__store.get(storageKeys.sceneProgress)!)[id].weakPhrases).toEqual([]));
-    await view.unmount();
+    await resumed.unmount();
     const reopened = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
     await waitFor(() => expect(reopened.getByTestId('status').props.children).toBe('Ready'));
     expect(latestState.duePhrases).toEqual([]);
