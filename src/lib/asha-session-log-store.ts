@@ -455,8 +455,9 @@ export function logAshaSessionTool(outcome: { savedPhrase?: string; lessonId?: s
 export class UnavailableCallError extends Error {}
 
 /** Run inside the write queue. A call can finish while an earlier write is pending. */
-async function clearStoredSessions(ids: readonly string[], clearedAt: string) {
+async function clearStoredSessions(ids: readonly string[], clearedAt: string, stillSelected?: () => boolean) {
   for (const id of ids) {
+    if (stillSelected && !stillSelected()) throw new Error('The selected chat changed.');
     const current = sessions.find((session) => session.id === id);
     if (!current) continue; // Already removed by retention or a full reset.
     if (id === activeId) throw new Error('End the call before clearing its transcript.');
@@ -493,21 +494,30 @@ export async function clearAshaSessionContent(): Promise<void> {
  * in progress is never cleared this way. Rejects when a cleared record could
  * not be written.
  */
-export async function clearAshaSessionContentForRows(rowIds: readonly string[], scope: 'all' | 'readableOnly' = 'all'): Promise<void> {
+export async function clearAshaSessionContentForRows(
+  rowIds: readonly string[],
+  { readableOnly, stillSelected }: { readableOnly?: boolean; stillSelected?: () => boolean } = {},
+): Promise<void> {
   const voiceIds = rowIds.filter((id) => isVoiceChatMessage({ id }));
   if (!ashaSessionLogEnabled || voiceIds.length === 0) return;
   await ensureAshaSessionLogLoaded();
+  if (stillSelected && !stillSelected()) throw new Error('The selected chat changed.');
+  // A failed directory read tells us nothing about which calls are accessible.
+  // Even explicit partial deletion must wait until the store can list them.
+  if (incompleteRead && !incompleteRead.removeUnavailable) {
+    throw new Error('Bolo could not load the call history. Please try again.');
+  }
   // Row ids and session keys are generated independently. A missing row may
   // belong to an expired call or a locked one. Only a second, explicit choice
   // can leave the unreadable copy in place.
-  if (scope === 'all' && incompleteRead && voiceIds.some((id) => !findAshaSessionIdForRow(id))) {
+  if (!readableOnly && incompleteRead && voiceIds.some((id) => !findAshaSessionIdForRow(id))) {
     throw new UnavailableCallError('Bolo could not read every saved session. Try deleting the chat again.');
   }
   const ids = new Set(voiceIds);
   const clearedAt = new Date().toISOString();
   const matching = sessions.filter((session) => session.id !== activeId && session.rows.some((row) => ids.has(row.id)));
   if (!matching.length) return;
-  await enqueueWrite(() => clearStoredSessions(matching.map((session) => session.id), clearedAt));
+  await enqueueWrite(() => clearStoredSessions(matching.map((session) => session.id), clearedAt, stillSelected));
 }
 
 /**

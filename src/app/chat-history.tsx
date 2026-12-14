@@ -217,9 +217,9 @@ function SavedChat({ chatId }: { chatId?: string }) {
     // A voice call's lines are also kept for Last session; "removed from this device" covers that copy.
     try {
       const ids = chat.messages.map((message) => message.id);
-      if (readableOnly) await clearAshaSessionContentForRows(ids, 'readableOnly');
-      else await clearAshaSessionContentForRows(ids);
-      if (latestTarget.current !== target) throw new Error('The selected chat changed.');
+      const stillSelected = () => mountedRef.current && latestTarget.current === target;
+      await clearAshaSessionContentForRows(ids, { readableOnly, stillSelected });
+      if (!stillSelected()) throw new Error('The selected chat changed.');
       if (current) {
         if (!await clearChatHistory()) throw new Error('Current chat could not be removed.');
       } else {

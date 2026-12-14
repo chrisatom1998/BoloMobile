@@ -163,6 +163,18 @@ describe('Asha chat history store', () => {
     expect(asyncStorage.__store.has(ashaChatKey(stored(1).id))).toBe(false);
   });
 
+  it('does not report a single deletion as successful when a failed bulk clear interrupted it', async () => {
+    const store = loadStore();
+    await store.archiveAshaChat(chat(1));
+    asyncStorage.multiRemove.mockRejectedValueOnce(new Error('storage unavailable'));
+    const removal = store.removeAshaChat(stored(1).id);
+    const clear = store.deleteAllAshaChats('clearChat');
+    const outcomes = await Promise.allSettled([removal, clear]);
+    expect(outcomes.map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+    await store.ensureAshaChatsLoaded();
+    expect(store.getAshaChats()).toEqual([stored(1)]);
+  });
+
   it('keeps old chats hidden after a failed device reset', async () => {
     const store = loadStore();
     await store.archiveAshaChat(chat(1));

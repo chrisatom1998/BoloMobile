@@ -476,6 +476,34 @@ describe('Asha session log store', () => {
   });
 
   describe('deleting one past chat', () => {
+    it('stops a delete on a general storage outage even after choosing readable copies', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      seed(endedRecord);
+      const store = loadStore();
+      asyncStorage.getAllKeys.mockRejectedValueOnce(new Error('temporarily offline'));
+      await expect(store.clearAshaSessionContentForRows(['live-a-0'], { readableOnly: true })).rejects.toThrow('load the call history');
+      expect(storedRecord(endedRecord.id)?.rows).toEqual(endedRecord.rows);
+      await store.clearAshaSessionContentForRows([endedRecord.rows[0]!.id]);
+      expect(storedRecord(endedRecord.id)?.rows).toEqual([]);
+    });
+
+    it('rechecks the selected chat in the write queue before erasing any transcript', async () => {
+      const store = loadStore();
+      await store.ensureAshaSessionLogLoaded();
+      await runSession(store, 'session-1', '2026-10-31T10:00:00.000Z');
+      const slowSave = deferred<void>();
+      asyncStorage.setItem.mockImplementationOnce(() => slowSave.promise);
+      store.logAshaSessionEvent({ type: 'starting' }, 'en', { id: 'session-2', at: '2026-10-31T11:00:00.000Z' });
+      store.logAshaSessionSnapshot([row('live-session-2-0', 'you', 'Other chat')]);
+      let current = true;
+      const deletion = store.clearAshaSessionContentForRows(['live-session-1-0'], { stillSelected: () => current });
+      await flush();
+      current = false;
+      slowSave.resolve();
+      await expect(deletion).rejects.toThrow('selected chat changed');
+      expect(storedRecord('session-1')?.rows).toHaveLength(1);
+    });
+
     it('clears only the saved session that holds those transcript rows, and never the call in progress', async () => {
       const store = loadStore();
       await store.ensureAshaSessionLogLoaded();

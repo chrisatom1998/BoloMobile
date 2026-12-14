@@ -19,7 +19,7 @@ let mockFloatingStatus: 'disconnected' | 'ready' = 'disconnected';
 const mockClearChatHistory = jest.fn(async () => true);
 const mockAppendChatMessages = jest.fn(async (_messages: unknown) => true);
 const mockAnnounceSwitch = jest.fn();
-const mockClearSessionRows = jest.fn(async (_ids: readonly string[], _scope?: string) => undefined);
+const mockClearSessionRows = jest.fn(async (_ids: readonly string[], _options?: unknown) => undefined);
 const mockArchive = jest.fn(async (_messages: unknown) => true);
 const mockRemove = jest.fn(async (_id: string) => undefined);
 const mockShowAppAlert = jest.fn();
@@ -35,7 +35,7 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('@/lib/app-alert', () => ({ showAppAlert: (...args: unknown[]) => mockShowAppAlert(...args) }));
 jest.mock('@/lib/asha-session-log-store', () => ({
-  clearAshaSessionContentForRows: (...args: [readonly string[], string?]) => mockClearSessionRows(...args),
+  clearAshaSessionContentForRows: (...args: Parameters<typeof mockClearSessionRows>) => mockClearSessionRows(...args),
   UnavailableCallError: class UnavailableCallError extends Error {},
 }));
 jest.mock('@/lib/asha-chat-archive-store', () => ({
@@ -160,7 +160,7 @@ describe('Chat history screen', () => {
     expect(mockClearChatHistory).not.toHaveBeenCalled();
     await act(async () => { alertAction('Delete chat')?.onPress?.(); });
     expect(mockClearChatHistory).toHaveBeenCalledTimes(1);
-    expect(mockClearSessionRows).toHaveBeenCalledWith(typedChat.messages.map((row) => row.id));
+    expect(mockClearSessionRows).toHaveBeenCalledWith(typedChat.messages.map((row) => row.id), expect.objectContaining({ readableOnly: false }));
     expect(mockRemove).not.toHaveBeenCalled();
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
   });
@@ -337,7 +337,7 @@ describe('Chat history screen', () => {
       for (let index = 0; index < 10; index += 1) await Promise.resolve();
     });
     expect(mockRemove).toHaveBeenCalledWith(voiceChat.id);
-    expect(mockClearSessionRows).toHaveBeenCalledWith(voiceChat.messages.map((message) => message.id));
+    expect(mockClearSessionRows).toHaveBeenCalledWith(voiceChat.messages.map((message) => message.id), expect.objectContaining({ readableOnly: false }));
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
   });
 
@@ -362,7 +362,7 @@ describe('Chat history screen', () => {
     await act(async () => { alertAction('Delete chat')?.onPress?.(); });
     expect(mockRemove).not.toHaveBeenCalled();
     await act(async () => { alertAction('Delete readable copies')?.onPress?.(); });
-    expect(mockClearSessionRows).toHaveBeenLastCalledWith(voiceChat.messages.map((message) => message.id), 'readableOnly');
+    expect(mockClearSessionRows).toHaveBeenLastCalledWith(voiceChat.messages.map((message) => message.id), expect.objectContaining({ readableOnly: true }));
     expect(mockRemove).toHaveBeenCalledWith(voiceChat.id);
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
   });

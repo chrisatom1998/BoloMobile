@@ -201,11 +201,15 @@ export function announceAshaChatSwitch(destination: ChatDestination = 'replaceme
 /** Removes one past chat: the learner deleted it, or reopened it as the current chat. */
 export async function removeAshaChat(id: string): Promise<void> {
   const scheduled = generation;
+  // A bulk delete can fail. Superseded single deletes must not claim success.
+  const ensureCurrent = () => {
+    if (scheduled !== generation) throw new Error('A different chat deletion interrupted this one.');
+  };
   await ensureAshaChatsLoaded();
-  if (scheduled !== generation) return;
+  ensureCurrent();
   const target = chats.find((chat) => chat.id === id);
   await enqueueWrite(async () => {
-    if (scheduled !== generation) return;
+    ensureCurrent();
     await removeMany([ashaChatKey(id)]);
     // A failed deletion must stay visible for retry. A newer copy of the
     // same chat may also have been queued while the old one was being removed.

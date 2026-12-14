@@ -275,7 +275,7 @@ describe('Asha session log encryption migration', () => {
     expect(sessions.getAshaSessions()).toEqual([good]);
     expect(asyncStorage.__store.get(lockedKey)).toBe(encrypted);
     await expect(sessions.clearAshaSessionContentForRows(['live-missing'])).rejects.toThrow('could not read');
-    await sessions.clearAshaSessionContentForRows(['live-missing', 'live-a-0'], 'readableOnly');
+    await sessions.clearAshaSessionContentForRows(['live-missing', 'live-a-0'], { readableOnly: true });
     expect(sessions.getAshaSessions()[0]?.rows).toEqual([]);
     expect(asyncStorage.__store.get(lockedKey)).toBe(encrypted);
     const remove = sessions.getAshaSessionReadIssue()?.removeUnavailable;
