@@ -15,12 +15,14 @@ import {
   ashaChatKey,
   createAshaChatRecord,
   isAshaChatKey,
+  MAX_ASHA_CHATS,
   pruneAshaChats,
   sanitizeAshaChat,
   type AshaChatRecord,
 } from '@/lib/asha-chat-archive';
 import { observe } from '@/lib/observability';
 import { wrapSensitiveStorage } from '@/lib/sensitive-storage';
+import { sanitizeChatHistory, storageKeys } from '@/lib/storage';
 import type { ChatMessage } from '@/state/app-state-types';
 
 type LocalStorage = {
@@ -88,6 +90,7 @@ function enqueueWrite(step: () => Promise<void>): Promise<void> {
 async function hydrate() {
   const startedGeneration = generation;
   let incomplete = false;
+  let interruptedCopy: AshaChatRecord | undefined;
   const loaded: AshaChatRecord[] = [];
   const damaged: string[] = [];
   try {
@@ -101,6 +104,14 @@ async function hydrate() {
       if (record && record.id === ashaChatIdFromKey(key)) loaded.push(record);
       else damaged.push(key);
     }
+    // The app may have stopped after a switch saved its backup and before
+    // cleanup. Prefer dropping a verified copy of the open chat over evicting
+    // an unrelated older conversation from a full archive.
+    if (loaded.length > MAX_ASHA_CHATS) {
+      const open = sanitizeChatHistory(await reader.getItem(storageKeys.chatHistory));
+      interruptedCopy = loaded.find((entry) => entry.id === open[0]?.id
+        && JSON.stringify(entry.messages) === JSON.stringify(open.slice(0, entry.messages.length)));
+    }
   } catch (error) {
     reportFailure('Bolo could not read Asha chat history.', error);
     if (generation === startedGeneration) hydration = null;
@@ -111,7 +122,7 @@ async function hydrate() {
   // A retry may find a chat saved in the meantime. Prefer the newest
   // in-memory copy, including a conversation whose write is still queued.
   const inMemory = new Set(chats.map((chat) => chat.id));
-  const kept = pruneAshaChats([...chats, ...loaded.filter((chat) => !inMemory.has(chat.id))]);
+  const kept = pruneAshaChats([...chats, ...loaded.filter((chat) => chat !== interruptedCopy && !inMemory.has(chat.id))]);
   const keptIds = new Set(kept.map((chat) => chat.id));
   replaceChats(kept);
   if (incomplete) {
@@ -177,6 +188,47 @@ export async function archiveAshaChat(messages: readonly ChatMessage[]): Promise
     reportFailure('Bolo could not save this chat to Asha chat history.', error);
     return false;
   }
+}
+
+/**
+ * Keep the selected record in its slot until its replacement is durable.
+ * In a full archive the normal save would evict a chat before we know if
+ * the learner is still on History. Never publish a cancelled switch.
+ */
+export async function swapAshaChat(selected: AshaChatRecord, current: readonly ChatMessage[], switchCurrent: () => Promise<boolean>) {
+  const backup = createAshaChatRecord(current);
+  if ((current.length && !backup) || backup?.id === selected.id) return false;
+  const scheduled = generation;
+  const stillSelected = () => scheduled === generation && chats.includes(selected);
+  let switched = false;
+  try {
+    await ensureAshaChatsLoaded();
+    await enqueueWrite(async () => {
+      if (!stillSelected()) return;
+      const previous = backup && chats.find((row) => row.id === backup.id);
+      if (backup) await storage().setItem(ashaChatKey(backup.id), JSON.stringify(backup));
+      if (!stillSelected() || !await switchCurrent()) {
+        // Never remove an existing archive or a newer save of the same chat.
+        if (backup && scheduled === generation && chats.find((row) => row.id === backup.id) === previous) {
+          if (previous) await storage().setItem(ashaChatKey(backup.id), JSON.stringify(previous));
+          else await removeMany([ashaChatKey(backup.id)]);
+        }
+        return;
+      }
+      switched = true;
+      if (scheduled !== generation) return;
+      const others = chats.filter((row) => row !== selected && row !== previous);
+      if (backup && !others.some((row) => row.id === backup.id)) others.push(backup);
+      replaceChats(pruneAshaChats(others));
+      // A later save of this id can already be queued behind us.
+      if (!others.some((row) => row.id === selected.id)) await removeMany([ashaChatKey(selected.id)]);
+    });
+  } catch (error) {
+    // If cleanup failed, the current chat was still saved. A copy in history
+    // can be reconciled on the next open without losing the new messages.
+    reportFailure('Bolo could not finish switching chats.', error);
+  }
+  return switched && scheduled === generation;
 }
 
 type ChatDestination = 'current' | 'replacement' | 'voice';

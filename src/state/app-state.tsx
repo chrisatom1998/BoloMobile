@@ -93,6 +93,8 @@ type AppActions = {
   addPracticeSeconds: (seconds: number) => void;
   /** Resolves true only once the added messages are stored on this device. */
   appendChatMessages: (messages: ChatMessage[]) => Promise<boolean>;
+  /** Switches to a saved chat only if the open chat still matches the archived snapshot. */
+  reopenChat: (expected: ChatMessage[], messages: ChatMessage[]) => Promise<boolean>;
   replaceLiveChatSnapshot: (previousIds: string[], messages: ChatMessage[]) => void;
   /** Resolves true only once the cleared history is stored on this device. */
   clearChatHistory: () => Promise<boolean>;
@@ -616,6 +618,19 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     }, ['chatHistory']).then((stored) => stored && added);
   }, [commit]);
 
+  const reopenChat = useCallback((expected: ChatMessage[], messages: ChatMessage[]) => {
+    // A queued message can update stateRef before React renders it. Compare at
+    // the point of replacement, and never clear and append in separate writes.
+    if (stateRef.current.chatHistory !== expected || !stateRef.current.aiConsent
+      || clearingAllDataRef.current || chatClearRef.current) return Promise.resolve(false);
+    const chatHistory = appendChatHistory([], messages);
+    if (!chatHistory.length) return Promise.resolve(false);
+    cancelPendingChatRequests();
+    resetLiveCorrections();
+    return commit((current) => ({ ...current, chatHistory }), ['chatHistory'],
+      'Bolo could not open the saved chat. Check available storage and try again.');
+  }, [commit]);
+
   const replaceLiveChatSnapshot = useCallback((previousIds: string[], messages: ChatMessage[]) => {
     if (clearingAllDataRef.current) return;
     const current = stateRef.current;
@@ -830,6 +845,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     markLiveTurn,
     addPracticeSeconds,
     appendChatMessages,
+    reopenChat,
     replaceLiveChatSnapshot,
     clearChatHistory,
     setAiConsent,
@@ -837,7 +853,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     setMotionPreference,
     restoreProgress,
     clearAllData,
-  }), [retryLoad, removeUnreadableChat, setGoal, completeOnboarding, updateLearnerProfile, togglePhrase, removePhrase, checkpointScene, markSceneComplete, reviewPhrase, fixLessonPhrase, markLiveTurn, addPracticeSeconds, appendChatMessages, replaceLiveChatSnapshot, clearChatHistory, setAiConsent, setReminder, setMotionPreference, restoreProgress, clearAllData]);
+  }), [retryLoad, removeUnreadableChat, setGoal, completeOnboarding, updateLearnerProfile, togglePhrase, removePhrase, checkpointScene, markSceneComplete, reviewPhrase, fixLessonPhrase, markLiveTurn, addPracticeSeconds, appendChatMessages, reopenChat, replaceLiveChatSnapshot, clearChatHistory, setAiConsent, setReminder, setMotionPreference, restoreProgress, clearAllData]);
 
   const value = useMemo<AppStateSlices>(() => ({
     ...state,

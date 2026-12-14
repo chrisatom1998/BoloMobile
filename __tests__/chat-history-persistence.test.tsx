@@ -197,6 +197,62 @@ describe('chat history provider persistence', () => {
     await unmount();
   });
 
+  it('rejects a stale reopen before the latest message renders and swaps a current snapshot in one write', async () => {
+    const { result, unmount } = await renderHook(() => useAppState(), {
+      wrapper: ({ children }: { children: ReactNode }) => <AppStateProvider>{children}</AppStateProvider>,
+    });
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    const saved = [{ id: 'past', role: 'you' as const, text: 'A question from last week.' }];
+    const latest = [{ id: 'new', role: 'you' as const, text: 'What is chai?' }];
+    await act(async () => {
+      expect(await result.current.reopenChat(result.current.chatHistory, saved)).toBe(false);
+      expect(await result.current.setAiConsent(true)).toBe(true);
+    });
+    await act(async () => {
+      const before = result.current.chatHistory;
+      const append = result.current.appendChatMessages(latest);
+      expect(await result.current.reopenChat(before, saved)).toBe(false);
+      expect(await append).toBe(true);
+    });
+    expect(await storedChat()).toEqual(latest);
+    expect(result.current.chatHistory).toEqual(latest);
+    const open = result.current.chatHistory;
+    asyncStorage.multiSet.mockClear();
+    await act(async () => {
+      const pending = result.current.reopenChat(open, saved);
+      expect(await result.current.reopenChat(open, latest)).toBe(false);
+      expect(await pending).toBe(true);
+    });
+    expect(asyncStorage.multiSet.mock.calls.filter(([entries]) => entries.some(([key]: [string]) => key === storageKeys.chatHistory))).toHaveLength(1);
+    expect(await storedChat()).toEqual(saved);
+    expect(result.current.chatHistory).toEqual(saved);
+    await unmount();
+  });
+
+  it('restores the previous chat if the replacement write fails', async () => {
+    const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const before = [{ id: 'old', role: 'you', text: 'Keep this question.' }];
+    asyncStorage.__store.set(storageKeys.chatHistory, JSON.stringify(before));
+    const { result, unmount } = await renderHook(() => useAppState(), {
+      wrapper: ({ children }: { children: ReactNode }) => <AppStateProvider>{children}</AppStateProvider>,
+    });
+    try {
+      await waitFor(() => expect(result.current.hydrated).toBe(true));
+      await act(async () => { await result.current.setAiConsent(true); });
+      asyncStorage.multiSet.mockRejectedValueOnce(new Error('disk full'));
+      await act(async () => {
+        expect(await result.current.reopenChat(result.current.chatHistory, [
+          { id: 'past', role: 'you', text: 'Open this chat.' },
+        ])).toBe(false);
+      });
+      expect(result.current.chatHistory).toEqual(before);
+      expect(await storedChat()).toEqual(before);
+    } finally {
+      await unmount();
+      warning.mockRestore();
+    }
+  });
+
   it('reports a failed clear and restores the transcript instead of claiming a fresh persisted chat', async () => {
     const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const oldHistory = [{ id: 'old', role: 'asha', text: 'Keep this if clearing fails' }];

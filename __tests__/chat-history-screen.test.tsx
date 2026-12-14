@@ -16,8 +16,10 @@ let mockChatHistory: ChatMessage[] = [];
 let mockAiConsent = true;
 let mockScript: 'both' | 'devanagari' | 'latin' = 'latin';
 let mockFloatingStatus: 'disconnected' | 'ready' = 'disconnected';
+let mockFocused = true;
+let mockAudioSessionActive = false;
 const mockClearChatHistory = jest.fn(async () => true);
-const mockAppendChatMessages = jest.fn(async (_messages: unknown) => true);
+const mockReopen = jest.fn(async (_expected: unknown, _messages: unknown) => true);
 const mockAnnounceSwitch = jest.fn();
 const mockClearSessionRows = jest.fn(async (_ids: readonly string[], _options?: unknown) => undefined);
 const mockArchive = jest.fn(async (_messages: unknown) => true);
@@ -26,6 +28,10 @@ const mockShowAppAlert = jest.fn();
 
 jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
+  useFocusEffect: (effect: () => () => void) => {
+    const focused = mockFocused;
+    jest.requireActual('react').useEffect(() => focused ? effect() : undefined, [effect, focused]);
+  },
   useLocalSearchParams: () => mockParams,
   useRouter: () => mockRouter,
 }));
@@ -34,20 +40,26 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('@/lib/app-alert', () => ({ showAppAlert: (...args: unknown[]) => mockShowAppAlert(...args) }));
+jest.mock('@/lib/voice', () => ({ isRealtimeVoiceSessionActive: () => mockAudioSessionActive }));
 jest.mock('@/lib/asha-session-log-store', () => ({
   clearAshaSessionContentForRows: (...args: Parameters<typeof mockClearSessionRows>) => mockClearSessionRows(...args),
   UnavailableCallError: class UnavailableCallError extends Error {},
 }));
 jest.mock('@/lib/asha-chat-archive-store', () => ({
   announceAshaChatSwitch: (...args: unknown[]) => mockAnnounceSwitch(...args),
-  archiveAshaChat: (messages: unknown) => mockArchive(messages),
+  swapAshaChat: async (selected: AshaChatRecord, messages: ChatMessage[], switchCurrent: () => Promise<boolean>) => {
+    if (messages.length && !await mockArchive(messages)) return false;
+    if (!await switchCurrent()) return false;
+    await mockRemove(selected.id);
+    return true;
+  },
   removeAshaChat: (id: string) => mockRemove(id),
   useAshaChats: () => mockChats,
 }));
 jest.mock('@/state/app-state', () => ({
   useAppState: () => ({
     aiConsent: mockAiConsent,
-    appendChatMessages: (messages: unknown) => mockAppendChatMessages(messages),
+    reopenChat: mockReopen,
     chatHistory: mockChatHistory,
     clearChatHistory: mockClearChatHistory,
     learnerProfile: { scriptPreference: mockScript },
@@ -98,6 +110,8 @@ describe('Chat history screen', () => {
     mockChatHistory = [];
     mockAiConsent = true;
     mockFloatingStatus = 'disconnected';
+    mockFocused = true;
+    mockAudioSessionActive = false;
   });
 
   it('explains itself when nothing is saved yet', async () => {
@@ -208,17 +222,52 @@ describe('Chat history screen', () => {
       for (let index = 0; index < 10; index += 1) await Promise.resolve();
     });
     expect(mockArchive).toHaveBeenCalledWith(currentChat);
-    // A typed reply still in flight is dropped before the chats are swapped.
     expect(mockAnnounceSwitch).toHaveBeenCalledTimes(1);
-    expect(mockAnnounceSwitch.mock.invocationCallOrder[0]).toBeLessThan(mockClearChatHistory.mock.invocationCallOrder[0] ?? 0);
-    expect(mockAppendChatMessages.mock.invocationCallOrder[0]).toBeLessThan(mockRemove.mock.invocationCallOrder[0] ?? 0);
-    expect(mockClearChatHistory).toHaveBeenCalledTimes(1);
-    expect(mockAppendChatMessages).toHaveBeenCalledWith(typedChat.messages);
+    expect(mockArchive.mock.invocationCallOrder[0]).toBeLessThan(mockAnnounceSwitch.mock.invocationCallOrder[0] ?? 0);
+    expect(mockAnnounceSwitch.mock.invocationCallOrder[0]).toBeLessThan(mockReopen.mock.invocationCallOrder[0] ?? 0);
+    expect(mockReopen.mock.invocationCallOrder[0]).toBeLessThan(mockRemove.mock.invocationCallOrder[0] ?? 0);
+    expect(mockClearChatHistory).not.toHaveBeenCalled();
+    expect(mockReopen).toHaveBeenCalledWith(currentChat, typedChat.messages);
     expect(mockRemove).toHaveBeenCalledWith(typedChat.id);
-    expect(mockArchive.mock.invocationCallOrder[0]).toBeLessThan(mockClearChatHistory.mock.invocationCallOrder[0] ?? 0);
-    expect(mockClearChatHistory.mock.invocationCallOrder[0]).toBeLessThan(mockAppendChatMessages.mock.invocationCallOrder[0] ?? 0);
     expect(mockRouter.dismissTo).toHaveBeenCalledWith(chatRoute);
   });
+
+  it.each(['unmount', 'leave and return', 'new message', 'other selection', 'call starts', 'microphone starts', 'consent revoked'])(
+    'abandons an unfinished reopen after a change (%s)', async (change) => {
+      let finishArchive!: (ok: boolean) => void;
+      mockArchive.mockReturnValueOnce(new Promise<boolean>((resolve) => { finishArchive = resolve; }));
+      mockParams = { chatId: typedChat.id };
+      mockChatHistory = currentChat;
+      const view = await render(<ChatHistoryScreen />);
+      await fireEvent.press(view.getByTestId('chat-history-continue'));
+      expect(mockArchive).toHaveBeenCalledTimes(1);
+      if (change === 'unmount') {
+        await view.unmount();
+      } else {
+        if (change === 'leave and return') {
+          mockFocused = false;
+          await view.rerender(<ChatHistoryScreen />);
+          mockFocused = true;
+        }
+        if (change === 'new message') mockChatHistory = [...currentChat, ...voiceChat.messages];
+        if (change === 'other selection') mockParams = { chatId: voiceChat.id };
+        if (change === 'call starts') mockFloatingStatus = 'ready';
+        if (change === 'microphone starts') mockAudioSessionActive = true;
+        if (change === 'consent revoked') mockAiConsent = false;
+        await view.rerender(<ChatHistoryScreen />);
+      }
+      await act(async () => { finishArchive(true); });
+      expect(mockAnnounceSwitch).not.toHaveBeenCalled();
+      expect(mockClearChatHistory).not.toHaveBeenCalled();
+      expect(mockReopen).not.toHaveBeenCalled();
+      expect(mockRemove).not.toHaveBeenCalled();
+      expect(mockRouter.dismissTo).not.toHaveBeenCalled();
+      if (change === 'leave and return' || change === 'new message') {
+        await fireEvent.press(view.getByTestId('chat-history-continue'));
+        expect(mockRouter.dismissTo).toHaveBeenCalledWith(chatRoute);
+      }
+    },
+  );
 
   it('keeps both chats in place if the open chat cannot be saved', async () => {
     mockParams = { chatId: typedChat.id };
@@ -227,35 +276,35 @@ describe('Chat history screen', () => {
     const view = await render(<ChatHistoryScreen />);
     await fireEvent.press(view.getByTestId('chat-history-continue'));
     expect(mockClearChatHistory).not.toHaveBeenCalled();
-    expect(mockAppendChatMessages).not.toHaveBeenCalled();
+    expect(mockReopen).not.toHaveBeenCalled();
     expect(mockRemove).not.toHaveBeenCalled();
     expect(view.getByRole('alert').props.children).toBe('This chat could not be opened. Please try again.');
   });
 
-  it('keeps the past chat when the open chat cannot be cleared', async () => {
+  it('does not navigate back when a different screen opens during the write', async () => {
+    let finishWrite!: (ok: boolean) => void;
+    mockReopen.mockReturnValueOnce(new Promise<boolean>((resolve) => { finishWrite = resolve; }));
     mockParams = { chatId: typedChat.id };
     mockChatHistory = currentChat;
-    mockClearChatHistory.mockResolvedValueOnce(false);
     const view = await render(<ChatHistoryScreen />);
     await fireEvent.press(view.getByTestId('chat-history-continue'));
-    await act(async () => {
-      for (let index = 0; index < 10; index += 1) await Promise.resolve();
-    });
-    expect(mockAppendChatMessages).not.toHaveBeenCalled();
-    expect(mockRemove).not.toHaveBeenCalled();
+    expect(mockReopen).toHaveBeenCalledWith(currentChat, typedChat.messages);
+    mockFocused = false;
+    await view.rerender(<ChatHistoryScreen />);
+    await act(async () => { finishWrite(true); });
+    expect(mockRemove).toHaveBeenCalledWith(typedChat.id);
     expect(mockRouter.dismissTo).not.toHaveBeenCalled();
-    expect(view.getByRole('alert').props.children).toBe('This chat could not be opened. Please try again.');
   });
 
   it('keeps the past chat in history when the reopened chat cannot be stored', async () => {
     mockParams = { chatId: typedChat.id };
-    mockAppendChatMessages.mockResolvedValueOnce(false);
+    mockReopen.mockResolvedValueOnce(false);
     const view = await render(<ChatHistoryScreen />);
     await fireEvent.press(view.getByTestId('chat-history-continue'));
     await act(async () => {
       for (let index = 0; index < 10; index += 1) await Promise.resolve();
     });
-    expect(mockAppendChatMessages).toHaveBeenCalledWith(typedChat.messages);
+    expect(mockReopen).toHaveBeenCalledWith([], typedChat.messages);
     expect(mockRemove).not.toHaveBeenCalled();
     expect(mockRouter.dismissTo).not.toHaveBeenCalled();
     expect(view.getByRole('alert').props.children).toBe('This chat could not be opened. Please try again.');
@@ -272,14 +321,14 @@ describe('Chat history screen', () => {
     expect(mockAnnounceSwitch).toHaveBeenCalledTimes(1);
     expect(mockArchive).not.toHaveBeenCalled();
     expect(mockClearChatHistory).not.toHaveBeenCalled();
-    expect(mockAppendChatMessages).not.toHaveBeenCalled();
+    expect(mockReopen).not.toHaveBeenCalled();
     expect(mockRemove).toHaveBeenCalledWith(typedChat.id);
     expect(mockRouter.dismissTo).toHaveBeenCalledWith(chatRoute);
   });
 
   it('guards Continue this chat against rapid double-taps before state commits', async () => {
-    let finishClear!: (ok: boolean) => void;
-    mockClearChatHistory.mockReturnValueOnce(new Promise<boolean>((resolve) => { finishClear = resolve; }));
+    let finishWrite!: (ok: boolean) => void;
+    mockReopen.mockReturnValueOnce(new Promise<boolean>((resolve) => { finishWrite = resolve; }));
     mockParams = { chatId: typedChat.id };
     mockChatHistory = currentChat;
     const view = await render(<ChatHistoryScreen />);
@@ -289,9 +338,9 @@ describe('Chat history screen', () => {
       onPress();
       onPress();
     });
-    expect(mockClearChatHistory).toHaveBeenCalledTimes(1);
+    expect(mockReopen).toHaveBeenCalledTimes(1);
     await act(async () => {
-      finishClear(true);
+      finishWrite(true);
       for (let index = 0; index < 10; index += 1) await Promise.resolve();
     });
     expect(mockRouter.dismissTo).toHaveBeenCalledTimes(1);
