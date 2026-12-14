@@ -39,8 +39,6 @@ export function isRealtimeCommandCanceledError(cause: unknown): cause is Realtim
 /** Startup-only session setup, read once when a live session connects. */
 export type LiveSessionSetup = {
   mode?: LiveCallMode;
-  /** Continuing an existing chat takes precedence over starting an automatic lesson. */
-  continuationMode?: LiveCallMode;
   context?: LiveCallContext;
   /** When present, the session requests Bolo tools and this client executes them. */
   toolEnvironment?: LiveToolEnvironment;
@@ -52,7 +50,7 @@ type Options = {
   history?: { role: 'you' | 'asha'; text: string }[];
   /** Read once per connection, after `onConnectionStart`; wins over `history` when it returns rows. */
   getHistory?: () => { role: 'you' | 'asha'; text: string }[] | undefined;
-  liveSession?: () => LiveSessionSetup | null;
+  liveSession?: (continuingChat: boolean) => LiveSessionSetup | null;
   /** Live Translate shows the reply as text only, so the session's voice is never played. */
   muteAssistantAudio?: boolean;
   /** Runs once per new connection, before any transport or transcript can arrive. */
@@ -245,18 +243,26 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     updateStatus('connecting');
     resetLiveDiagnostics();
     transcriptsRef.current = createLiveTranscriptStore(`live-${Date.now()}-${lifecycle}`);
-    let setup: LiveSessionSetup | null = null;
-    try { setup = callbacksRef.current.liveSession?.() ?? null; } catch { setup = null; }
     toolExecutorRef.current?.dispose();
-    const executor = setup?.toolEnvironment ? createLiveToolExecutor(setup.toolEnvironment) : null;
-    toolExecutorRef.current = executor;
-    if (executor && setup?.toolEnvironment?.showCorrection) observe('live_tools_declared');
-    updateLiveDiagnostics({ toolsDeclared: !executor ? 'none' : setup?.toolEnvironment?.showCorrection ? 'tools+corrections' : 'tools only' });
+    toolExecutorRef.current = null;
     let serverSessionId: string | undefined;
-    sessionOpenRef.current = true;
-    callbacksRef.current.onSessionEvent?.({ type: 'starting', mode: setup?.mode === LIVE_TRANSLATE_MODE ? undefined : setup?.mode, lessonId: setup?.context?.lessonId });
+    const reportStart = (setup: LiveSessionSetup | null) => {
+      sessionOpenRef.current = true;
+      callbacksRef.current.onSessionEvent?.({ type: 'starting', mode: setup?.mode === LIVE_TRANSLATE_MODE ? undefined : setup?.mode, lessonId: setup?.context?.lessonId });
+    };
     const promise = (async () => {
       await callbacksRef.current.onConnectionStart?.(controller.signal);
+      if (!current()) return;
+      // Only the completed chat reset can tell us whether this is a continuation.
+      // Choose the mode, vocabulary and tools together so they agree throughout the call.
+      const history = callbacksRef.current.getHistory?.() ?? callbacksRef.current.history;
+      let setup: LiveSessionSetup | null = null;
+      try { setup = callbacksRef.current.liveSession?.(Boolean(history?.length)) ?? null; } catch { setup = null; }
+      const executor = setup?.toolEnvironment ? createLiveToolExecutor(setup.toolEnvironment) : null;
+      toolExecutorRef.current = executor;
+      if (executor && setup?.toolEnvironment?.showCorrection) observe('live_tools_declared');
+      updateLiveDiagnostics({ toolsDeclared: !executor ? 'none' : setup?.toolEnvironment?.showCorrection ? 'tools+corrections' : 'tools only' });
+      reportStart(setup);
       if (!current()) return;
       if (Platform.OS === 'ios' && !Device.isDevice) {
         throw new Error('Live voice requires a physical iPhone because iOS Simulator cannot safely initialize microphone audio.');
@@ -273,14 +279,12 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
       if (!current()) return;
       attemptPeer = await createRealtimePeerSession({
         exchangeSdp: async (offerSdp, signal) => {
-          const history = callbacksRef.current.getHistory?.() ?? callbacksRef.current.history;
-          const mode = history?.length && setup?.continuationMode ? setup.continuationMode : setup?.mode;
           const call = await createLiveCall({
             clientId,
             offerSdp,
             responseLanguage,
             history,
-            ...(mode ? { mode } : {}),
+            ...(setup?.mode ? { mode: setup.mode } : {}),
             ...(setup?.context ? { context: setup.context } : {}),
             ...(executor ? { clientTools: true, inlineCorrections: Boolean(setup?.toolEnvironment?.showCorrection) } : {}),
           }, signal);
@@ -355,6 +359,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     const tracked = promise.catch((cause: unknown) => {
       attemptPeer?.close();
       if (!current()) return;
+      if (!sessionOpenRef.current) reportStart(null);
       disconnect(live ? 'connection_lost' : 'start_failed');
       throw cause;
     }).finally(() => {

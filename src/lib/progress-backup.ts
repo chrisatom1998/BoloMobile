@@ -1,11 +1,10 @@
 import { pronunciationPhrases } from '@/data/pronunciation-phrases';
-import { activeReviewKeys } from '@/lib/lesson-review';
+import { readLessonReviews } from '@/lib/lesson-review';
 import { sanitizePronunciationRecords, type PronunciationProgress } from '@/lib/pronunciation-progress';
 import {
   sanitizeGoal,
   sanitizeLearnerProfile,
   sanitizeMotionPreference,
-  sanitizePhraseReviews,
   sanitizePhrases,
   sanitizePractice,
   sanitizePracticeHistory,
@@ -171,11 +170,8 @@ function hasShape(value: unknown, shape: (typeof fieldShapes)[keyof typeof field
 function sanitizeBackupData(raw: Record<string, unknown>): ProgressBackupData {
   const encode = (value: unknown) => JSON.stringify(value);
   const phrases = sanitizePhrases(encode(raw.phrases));
-  const sceneProgress = sanitizeSceneProgress(encode(raw.sceneProgress));
-  const active = activeReviewKeys(phrases, sceneProgress);
-  // A review must belong to a bookmark or a real missed lesson phrase.
-  const phraseReviews = Object.fromEntries(
-    Object.entries(sanitizePhraseReviews(encode(raw.phraseReviews), active)).filter(([hi]) => active.has(hi)),
+  const { sceneProgress, phraseReviews, active } = readLessonReviews(
+    phrases, sanitizeSceneProgress(encode(raw.sceneProgress)), encode(raw.phraseReviews),
   );
   const reminder = sanitizeReminder(encode(raw.reminder));
   return {
@@ -185,7 +181,8 @@ function sanitizeBackupData(raw: Record<string, unknown>): ProgressBackupData {
     streakDays: sanitizeStreakDays(encode(raw.streakDays)),
     learnerProfile: backupProfile(sanitizeLearnerProfile(encode(raw.learnerProfile))),
     sceneProgress,
-    phraseReviews,
+    // A review must belong to a bookmark or a real missed lesson phrase.
+    phraseReviews: Object.fromEntries(Object.entries(phraseReviews).filter(([hi]) => active.has(hi))),
     practiceHistory: sanitizePracticeHistory(encode(raw.practiceHistory)),
     reviewStreakDays: sanitizeStreakDays(encode(raw.reviewStreakDays)),
     motionPreference: sanitizeMotionPreference(raw.motionPreference as string),

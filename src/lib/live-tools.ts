@@ -531,7 +531,7 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
 }
 
 /** Builds the bounded mode and lesson context sent when a live session starts. */
-export function buildLiveSessionContext(snapshot: LiveToolSnapshot): { mode: LiveMode; context: LiveCallContext; continuationMode?: LiveMode } {
+export function buildLiveSessionContext(snapshot: LiveToolSnapshot): { mode: LiveMode; context: LiveCallContext } {
   const { scene, learningObjective, focus } = practiceFor(snapshot);
   const savedVocabulary = snapshot.phrases.slice(-4).reverse().map(phraseView);
   const lessonItems = scene ? lessonVocabulary(scene, 8, focus) : [];
@@ -539,7 +539,6 @@ export function buildLiveSessionContext(snapshot: LiveToolSnapshot): { mode: Liv
   const mode = snapshot.profile.level === 'intermediate' ? 'conversation' : 'beginner';
   return {
     mode: focus ? 'lesson' : mode,
-    ...(focus ? { continuationMode: mode } : {}),
     context: {
       learnerLevel: snapshot.profile.level,
       ...(scene ? { lessonId: scene.id, lessonTitle: scene.title, learningObjective } : {}),

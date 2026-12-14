@@ -294,6 +294,27 @@ describe('unfinished lesson persistence', () => {
     }
   });
 
+  it('migrates a personalized miss to the original introduction and retires its schedule after recall', async () => {
+    const id = 'plan-essentials-02';
+    const name = 'मेरा नाम Priya है।';
+    const template = 'मेरा नाम ... है।';
+    asyncStorage.__store.set(storageKeys.sceneProgress, JSON.stringify({ [id]: { completions: 1, weakPhrases: [name] } }));
+    asyncStorage.__store.set(storageKeys.phraseReviews, JSON.stringify({ [name]: { mastery: 1, dueAt: dateKey(), totalReviews: 2 } }));
+    const view = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+    await waitFor(() => expect(view.getByTestId('status').props.children).toBe('Ready'));
+    expect(latestState.duePhrases.map((phrase) => phrase.hi)).toEqual([template]);
+    expect(latestState.phraseReviews[template]).toMatchObject({ mastery: 1, totalReviews: 2 });
+    expect(latestState.phraseReviews[name]).toBeUndefined();
+    await act(async () => latestState.reviewPhrase(template, true));
+    expect(latestState.sceneProgress[id]?.weakPhrases).toEqual([]);
+    expect(latestState.phraseReviews).toEqual({});
+    await waitFor(() => expect(JSON.parse(asyncStorage.__store.get(storageKeys.sceneProgress)!)[id].weakPhrases).toEqual([]));
+    await view.unmount();
+    const reopened = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+    await waitFor(() => expect(reopened.getByTestId('status').props.children).toBe('Ready'));
+    expect(latestState.duePhrases).toEqual([]);
+  });
+
   it('preserves an optional skip on restart and stores accuracy from only the two graded turns', async () => {
     const id = 'plan-essentials-01';
     const attempt = { id: 'skip-one', score: 50, correct: 1, total: 1, seconds: 21, weakPhrases: [], skippedBeats: [1], answeredBeatIndex: null, turns: 3 };

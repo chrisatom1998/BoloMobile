@@ -49,7 +49,7 @@ export function dueSavedPhrases(phrases: SavedPhrase[], reviews: Record<string, 
 /** One ordered queue for Today, Phrases, the widget and the review session. */
 export function dueReviewPhrases(phrases: SavedPhrase[], reviews: Record<string, PhraseReview>, progress: Record<string, SceneProgress> = {}, today = dateKey()) {
   const targets = lessonTargets(progress);
-  const missed = dueLessonTargets(progress, reviews, today, targets).map(({ phrase }) => phrase);
+  const missed = dueLessonTargets(progress, reviews, today, targets, phrases).map(({ phrase }) => phrase);
   return [...missed, ...dueSavedPhrases(phrases, reviews, Infinity, today).filter((phrase) => !targets.has(lessonReviewKey(phrase.hi, targets)))];
 }
 

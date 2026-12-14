@@ -2,6 +2,7 @@ import { renderHook } from '@testing-library/react-native';
 
 import { confirmPhraseSave, createAshaToolEnvironment, liveToolSnapshot, useAshaLiveSession } from '../src/hooks/use-asha-live-session';
 import { showAppAlert } from '../src/lib/app-alert';
+import { readLessonReviews } from '../src/lib/lesson-review';
 import { dateKey, defaultLearnerProfile, defaultPhraseReview, defaultSceneProgress, emptyPractice, nextDate } from '../src/lib/storage';
 import { buildLiveSessionContext, createLiveToolExecutor } from '../src/lib/live-tools';
 import { prepareSavedPhraseFromText } from '../src/services/bolo-api';
@@ -64,10 +65,15 @@ describe('Asha live session setup', () => {
     };
     jest.mocked(useAppState).mockReturnValue(appState({ aiConsent: true, sceneProgress, phraseReviews: {} }));
     const { result } = await renderHook(() => useAshaLiveSession());
-    const calls = [result.current(), result.current(), result.current()];
+    const first = result.current();
+    const continuation = result.current(true);
+    expect(continuation.mode).toBe('conversation');
+    expect(continuation.context?.learningObjective).not.toMatch(/new situation/u);
+    expect(continuation.toolEnvironment?.getSnapshot().review).toBeUndefined();
+    const calls = [first, result.current(), result.current()];
     expect(calls.map((s) => s.context?.relevantVocabulary?.[0]?.devanagari)).toEqual([ch, hello, ch]);
     expect(calls.map((s) => s.toolEnvironment?.getSnapshot().review?.phrase.hi)).toEqual([ch, hello, ch]);
-    for (const call of calls) expect(call).toMatchObject({ mode: 'lesson', continuationMode: 'conversation' });
+    for (const call of calls) expect(call.mode).toBe('lesson');
   });
 
   it('does not send a bookmarked introduction without approval for that name', () => {
@@ -78,6 +84,16 @@ describe('Asha live session setup', () => {
     expect(liveToolSnapshot({ ...state, aiConsent: false }).phrases).toEqual([]);
     expect(liveToolSnapshot({ ...state, learnerProfile: { ...profile, ashaNamePlayback: false } }).phrases).toEqual([]);
     expect(liveToolSnapshot({ ...state, learnerProfile: { ...profile, displayName: 'Alex' } }).phrases).toEqual([]);
+  });
+
+  it('offers a restored introduction miss to Asha without sharing the earlier name', () => {
+    const name = 'मेरा नाम Priya है।';
+    const { sceneProgress, phraseReviews } = readLessonReviews([], {
+      'plan-essentials-02': { ...defaultSceneProgress(), completions: 1, weakPhrases: [name] },
+    }, null);
+    const snapshot = liveToolSnapshot(appState({ aiConsent: true, sceneProgress, phraseReviews }));
+    expect(snapshot.review?.phrase.hi).toBe('मेरा नाम ... है।');
+    expect(JSON.stringify(buildLiveSessionContext(snapshot))).not.toContain('Priya');
   });
 
   it('snapshots today’s learner state for tools', () => {

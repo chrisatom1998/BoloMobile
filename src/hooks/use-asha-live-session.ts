@@ -14,10 +14,10 @@ import type { SavedPhrase } from '@/state/app-state-types';
 
 type AppStateValue = ReturnType<typeof useAppState>;
 
-export function liveToolSnapshot(state: AppStateValue, round = 0): LiveToolSnapshot {
+export function liveToolSnapshot(state: AppStateValue, round: number | null = 0): LiveToolSnapshot {
   const today = state.practice.date === dateKey();
-  const due = state.aiConsent ? dueLessonTargets(state.sceneProgress, state.phraseReviews).slice(0, 3) : [];
-  const review = due.length ? due[round % due.length] : undefined;
+  const due = state.aiConsent && round !== null ? dueLessonTargets(state.sceneProgress, state.phraseReviews).slice(0, 3) : [];
+  const review = round !== null && due.length ? due[round % due.length] : undefined;
   return {
     ...(review ? { review } : {}),
     profile: state.learnerProfile,
@@ -62,7 +62,7 @@ export function confirmPhraseSave(phrase: SavedPhrase, signal: AbortSignal): Pro
 }
 
 /** Builds the tool environment against the latest app state held in `stateRef`. */
-export function createAshaToolEnvironment(stateRef: { readonly current: AppStateValue }, round = 0): LiveToolEnvironment {
+export function createAshaToolEnvironment(stateRef: { readonly current: AppStateValue }, round: number | null = 0): LiveToolEnvironment {
   return {
     getSnapshot: () => liveToolSnapshot(stateRef.current, round),
     // The same preparation path the transcript Save sheet uses: canonical
@@ -100,12 +100,14 @@ export function useAshaLiveSession() {
   const stateRef = useRef(state);
   const reviewRound = useRef(0);
   useEffect(() => { stateRef.current = state; });
-  return useCallback((): LiveSessionSetup => {
+  return useCallback((continuingChat = false): LiveSessionSetup => {
     // Each call starts with no corrections from the one before it.
     resetLiveCorrections();
     // Asha does not always report a correction she gives aloud, so each spoken turn is also checked for one.
     startLiveLineChecks({ clientId: stateRef.current.clientId });
-    const round = reviewRound.current;
+    // The chat microphone continues the current subject. Exclude the automatic
+    // review from both the initial context and later tool calls in this case.
+    const round = continuingChat ? null : reviewRound.current;
     const snapshot = liveToolSnapshot(stateRef.current, round);
     if (snapshot.review) reviewRound.current += 1;
     return {

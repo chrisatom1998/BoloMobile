@@ -11,7 +11,7 @@ import { cancelFinishedLiveLineChecks, stopLiveLineChecks } from '@/lib/live-lin
 import { deletePronunciationProgress, restorePronunciationProgress } from '@/lib/pronunciation-progress-store';
 import { isSensitiveEnvelope, revealSensitiveValue, sealSensitiveValue } from '@/lib/sensitive-storage';
 import { dueReviewPhrases } from '@/lib/learning';
-import { activeReviewKeys, lessonReviewKey, lessonTargets, practiceLessonTarget, retireLessonTarget, reviewSchedule, updateLessonTargets } from '@/lib/lesson-review';
+import { lessonReviewKey, lessonTargets, practiceLessonTarget, readLessonReviews, retireLessonTarget, reviewSchedule, updateLessonTargets } from '@/lib/lesson-review';
 import { clearSavedLiveDiagnostics } from '@/lib/live-diagnostics';
 import { clearObservability, observe } from '@/lib/observability';
 import { cancelPracticeReminder } from '@/lib/practice-reminder';
@@ -38,7 +38,6 @@ import {
   sanitizeGoal,
   sanitizeLearnerProfile,
   sanitizeMotionPreference,
-  sanitizePhraseReviews,
   sanitizePhrases,
   sanitizePractice,
   sanitizePracticeHistory,
@@ -52,6 +51,7 @@ import {
 import type { ChatMessage, LearnerProfile, MotionPreference, ReminderSettings, SavedPhrase, SceneAttempt } from '@/state/app-state-types';
 
 type PersistedKey = keyof typeof storageKeys;
+const learningKeys = new Set<PersistedKey>(restorableProgressKeys);
 
 type SceneCompletion = {
   attemptId?: string;
@@ -245,6 +245,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const stateRef = useRef<PersistedState>(initialState);
   const persistenceTailRef = useRef<Promise<void>>(Promise.resolve());
   const clearingAllDataRef = useRef(false);
+  const restoreInFlightRef = useRef<Promise<boolean> | null>(null);
   const liveSnapshotWriteQueuedRef = useRef(false);
   const chatClearRef = useRef<Promise<boolean> | null>(null);
 
@@ -268,7 +269,9 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         const readStored = (key: string) => stored[key] ?? null;
         const clientId = sanitizeClientId(readStored(storageKeys.clientId));
         const phrases = sanitizePhrases(readStored(storageKeys.phrases));
-        const sceneProgress = sanitizeSceneProgress(readStored(storageKeys.sceneProgress));
+        const { sceneProgress, phraseReviews } = readLessonReviews(
+          phrases, sanitizeSceneProgress(readStored(storageKeys.sceneProgress)), readStored(storageKeys.phraseReviews),
+        );
         const next: PersistedState = {
           phrases,
           goal: sanitizeGoal(readStored(storageKeys.goal)),
@@ -279,7 +282,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
           chatHistory: sanitizeChatHistory(await readStoredChat(readStored(storageKeys.chatHistory))),
           learnerProfile: sanitizeLearnerProfile(readStored(storageKeys.learnerProfile)),
           sceneProgress,
-          phraseReviews: sanitizePhraseReviews(readStored(storageKeys.phraseReviews), activeReviewKeys(phrases, sceneProgress)),
+          phraseReviews,
           practiceHistory: sanitizePracticeHistory(readStored(storageKeys.practiceHistory)),
           reviewStreakDays: sanitizeStreakDays(readStored(storageKeys.reviewStreakDays)),
           reminder: sanitizeReminder(readStored(storageKeys.reminder)),
@@ -316,6 +319,10 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     let midnightTimer: ReturnType<typeof setTimeout> | null = null;
     const refreshDay = () => {
       if (clearingAllDataRef.current) return;
+      if (restoreInFlightRef.current) {
+        void restoreInFlightRef.current.then(refreshDay);
+        return;
+      }
       const current = stateRef.current;
       const practice = currentPractice(current);
       if (practice.date === current.practice.date) return;
@@ -387,8 +394,13 @@ export function AppStateProvider({ children }: PropsWithChildren) {
 
   // Resolves true once the change is saved, or false after a failed write was
   // reported and rolled back. Most callers fire and forget.
-  const commit = useCallback((updater: (current: PersistedState) => PersistedState, keys: PersistedKey[], failureMessage?: string) => {
-    if (clearingAllDataRef.current) return Promise.resolve(false);
+  const commit = useCallback(async (updater: (current: PersistedState) => PersistedState, keys: PersistedKey[], failureMessage?: string) => {
+    // Compute edits on the restored state (or the original state on failure).
+    // Queueing only the write would persist a snapshot made before the restore.
+    if (keys.some((key) => learningKeys.has(key))) {
+      while (restoreInFlightRef.current) await restoreInFlightRef.current;
+    }
+    if (clearingAllDataRef.current) return false;
     const current = stateRef.current;
     const previous = { ...current, practice: currentPractice(current) };
     const next = updater(previous);
@@ -413,6 +425,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, [commit]);
 
   const togglePhrase = useCallback(async (phrase: SavedPhrase): Promise<TogglePhraseResult> => {
+    while (restoreInFlightRef.current) await restoreInFlightRef.current;
     const exists = stateRef.current.phrases.some((saved) => saved.hi === phrase.hi);
     // At the cap a new phrase is refused outright. Evicting the oldest phrase
     // would silently delete it along with its review history.
@@ -646,29 +659,28 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   // Replaces learning progress from a validated backup. The random client id,
   // AI consent, chat history, and reminder (which needs OS scheduling) are left
   // untouched; callers restore the reminder separately through setReminder.
-  const restoreProgress = useCallback(async (progress: RestorableProgress) => {
-    if (clearingAllDataRef.current) return false;
-    const before = stateRef.current;
-    const restored = { ...before, ...progress, practice: progress.practice.date === dateKey() ? progress.practice : emptyPractice() };
-    const entries = storageEntries(restored, [...restorableProgressKeys]);
-    try {
-      return await enqueuePersistence(async () => {
-        if (clearingAllDataRef.current) return false;
-        if (progress.pronunciationProgress === undefined) await writeRestoredEntries(entries);
-        else await restorePronunciationProgress(progress.pronunciationProgress, (scores) => writeRestoredEntries([...entries, scores]));
-        if (clearingAllDataRef.current) return false;
-        // Publish only after successful storage. Preserve later edits queued behind the restore.
-        const current = stateRef.current;
-        const unchanged = restorableProgressKeys.filter((key) => current[key] === before[key]);
-        replaceState({ ...current, ...Object.fromEntries(unchanged.map((key) => [key, restored[key]])) });
-        return true;
-      });
-    } catch (error) {
+  const restoreProgress = useCallback((progress: RestorableProgress) => {
+    if (clearingAllDataRef.current || restoreInFlightRef.current) return Promise.resolve(false);
+    const restore = enqueuePersistence(async () => {
+      if (clearingAllDataRef.current) return false;
+      const practice = progress.practice.date === dateKey() ? progress.practice : emptyPractice();
+      const restored = { ...Object.fromEntries(restorableProgressKeys.map((key) => [key, progress[key]])), practice };
+      const entries = storageEntries({ ...stateRef.current, ...restored }, [...restorableProgressKeys]);
+      if (progress.pronunciationProgress === undefined) await writeRestoredEntries(entries);
+      else await restorePronunciationProgress(progress.pronunciationProgress, (scores) => writeRestoredEntries([...entries, scores]));
+      if (clearingAllDataRef.current) return false;
+      // Only learning fields are replaced. Keep independent changes to consent,
+      // chat or reminder settings that arrived during the write.
+      replaceState({ ...stateRef.current, ...restored });
+      return true;
+    }).catch((error: unknown) => {
       if (!clearingAllDataRef.current) reportPersistenceFailure(error, error instanceof RestoreRollbackError
         ? 'Bolo could not finish restoring your progress or undo every change. Check available storage and restore the backup again.'
         : 'Bolo could not save the restored progress, so your previous progress was kept. Check available storage and try again.');
       return false;
-    }
+    }).finally(() => { restoreInFlightRef.current = null; });
+    restoreInFlightRef.current = restore;
+    return restore;
   }, [enqueuePersistence, replaceState]);
 
   const clearAllData = useCallback(async () => {

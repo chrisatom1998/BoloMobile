@@ -131,6 +131,17 @@ describe('pronunciation progress store', () => {
     store.resetPronunciationProgressStoreForTests();
   });
 
+  it('can save and export a new score when the stored phrases have left the catalog', async () => {
+    const prior = { best: 62, kind: 'auto' as const, attempts: 1, last: 1, lastScore: 62 };
+    asyncStorage.__store.set(PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress({ retired: prior }));
+    await expect(store.pronunciationForBackup()).resolves.toEqual({});
+    store.recordPronunciationScore('g1', 80, 'auto', null, 2);
+    await settle();
+    const saved = await store.pronunciationForBackup();
+    expect(saved.g1?.best).toBe(80);
+    expect(asyncStorage.__store.get(PRONUNCIATION_PROGRESS_KEY)).toBe(serializePronunciationProgress(saved));
+  });
+
   it('loads stored progress and saves new scores', async () => {
     asyncStorage.__store.set(PRONUNCIATION_PROGRESS_KEY, JSON.stringify({ v: 1, phrases: { g1: { best: 40, kind: 'auto', attempts: 1, last: 9, lastScore: 40 } } }));
     const { result } = await renderHook(() => store.usePronunciationProgress());

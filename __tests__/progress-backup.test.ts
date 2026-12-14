@@ -82,6 +82,20 @@ describe('progress backup', () => {
     expect(future.ok && future.backup.data.pronunciationProgress).toBeUndefined();
   });
 
+  it('migrates old introduction misses on import while preserving bookmarked names', () => {
+    const state = fullState();
+    const name = 'मेरा नाम Priya है।';
+    const template = 'मेरा नाम ... है।';
+    state.phrases.push({ hi: name, latin: 'Mera naam Priya hai.', en: 'My name is Priya.' });
+    state.sceneProgress['plan-essentials-02'] = { ...state.sceneProgress.chai!, weakPhrases: [name, template] };
+    state.phraseReviews[name] = state.phraseReviews['नमस्ते']!;
+    const result = parseProgressBackup(serializeProgressBackup(state));
+    if (!result.ok) throw new Error(result.error);
+    expect(result.backup.data.sceneProgress['plan-essentials-02']?.weakPhrases).toEqual([template]);
+    expect(result.backup.data.phraseReviews[template]).toEqual(state.phraseReviews[name]);
+    expect(result.backup.data.phraseReviews[name]).toEqual(state.phraseReviews[name]);
+  });
+
   it('never exports or restores permission to speak a name', () => {
     const state = fullState();
     state.learnerProfile.ashaNamePlayback = true;

@@ -64,8 +64,12 @@ export function parsePronunciationProgress(raw: string | null, knownIds: readonl
     return null;
   }
   if (!isRecord(parsed) || !isRecord(parsed.phrases)) return null;
-  const records = sanitizePronunciationRecords(parsed.phrases, knownIds);
-  return Object.keys(parsed.phrases).length && !Object.keys(records).length ? null : records;
+  const { phrases } = parsed;
+  const records = sanitizePronunciationRecords(phrases, knownIds);
+  // A previous catalog may contain only retired ids. That is still a readable
+  // store, so it must not permanently block new marks or progress exports.
+  const hasKnownPhrase = knownIds.some((id) => Object.hasOwn(phrases, id));
+  return hasKnownPhrase && !Object.keys(records).length ? null : records;
 }
 
 /** Allow only the score fields for phrases this build knows how to practice. */

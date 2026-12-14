@@ -1099,6 +1099,18 @@ describe('SceneScreen primary journey', () => {
     expect(opener).not.toMatch(/Private text|एक चाय दीजिए/u);
   });
 
+  it('restores a missed introduction after the practice name changes away from the lesson', async () => {
+    mockSceneId = 'plan-essentials-02';
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(6, { weakPhrases: ['मेरा नाम Priya है।'], missedBeats: [0] }) };
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Alex', ashaNamePlayback: false };
+    const view = await openLesson();
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+    expect(mockMarkSceneComplete).toHaveBeenCalledWith(mockSceneId, expect.any(Number),
+      expect.objectContaining({ weakPhrases: ['मेरा नाम ... है।'] }));
+    expect(view.getByRole('button', { name: 'Fix my 1 mistake' })).toBeTruthy();
+  });
+
   it('does not include the personalized answer in an introduction challenge', async () => {
     mockSceneId = 'plan-essentials-02';
     const entry = { ...resumeAt(6), completions: 1, weakPhrases: ['मेरा नाम ... है।'] };

@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
@@ -91,6 +91,8 @@ function Harness({ progress }: { progress: RestorableProgress }) {
     motionPreference: state.motionPreference,
     phraseReviews: state.phraseReviews,
     phrases: state.phrases,
+    practice: state.practice,
+    practiceHistory: state.practiceHistory,
     reminder: state.reminder,
     sceneProgress: state.sceneProgress,
   };
@@ -99,6 +101,9 @@ function Harness({ progress }: { progress: RestorableProgress }) {
       <Text testID="snapshot">{JSON.stringify(snapshot)}</Text>
       <Text testID="result">{result}</Text>
       <Pressable accessibilityLabel="Restore" onPress={() => void state.restoreProgress(progress).then((saved) => setResult(saved ? 'saved' : 'failed'))} />
+      <Pressable accessibilityLabel="Practice" onPress={() => state.addPracticeSeconds(15)} />
+      <Pressable accessibilityLabel="Ten minutes" onPress={() => state.setGoal(10)} />
+      <Pressable accessibilityLabel="Fifteen minutes" onPress={() => state.setGoal(15)} />
     </View>
   );
 }
@@ -192,6 +197,77 @@ describe('AppStateProvider restoreProgress', () => {
     for (const excluded of [storageKeys.clientId, storageKeys.aiConsent, storageKeys.chatHistory, storageKeys.reminder]) {
       expect(writtenKeys).not.toContain(excluded);
     }
+    await view.unmount();
+  });
+
+  it('keeps the restored history when a midnight refresh and new practice overlap the write', async () => {
+    jest.useFakeTimers({ now: new Date('2026-10-20T23:59:58') });
+    try {
+      seedDevice();
+      const progress = backupProgress();
+      const view = await render(<AppStateProvider><Harness progress={progress} /></AppStateProvider>);
+      await waitFor(() => expect(readSnapshot(view).clientId).toBe('client-device-12345'));
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => { release = resolve; });
+      asyncStorage.multiSet.mockImplementationOnce(async (entries: [string, string][]) => {
+        await pending;
+        for (const [key, value] of entries) asyncStorage.__store.set(key, value);
+      });
+      await fireEvent.press(view.getByLabelText('Restore'));
+      await waitFor(() => expect(asyncStorage.multiSet).toHaveBeenCalledTimes(1));
+      await act(async () => { jest.advanceTimersByTime(4000); });
+      await fireEvent.press(view.getByLabelText('Practice'));
+      await act(async () => { release(); });
+      await waitFor(() => expect(view.getByTestId('result').props.children).toBe('saved'));
+      const expected = [...progress.practiceHistory, { date: '2026-10-21', seconds: 15, answers: 0, correct: 0, reviews: 0 }];
+      expect(readSnapshot(view).practiceHistory).toEqual(expected);
+      expect(readSnapshot(view).practice).toMatchObject({ date: '2026-10-21', seconds: 15 });
+      await waitFor(() => expect(JSON.parse(asyncStorage.__store.get(storageKeys.practiceHistory)!)).toEqual(expected));
+      await view.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('publishes the backup goal after a preceding goal save fails and rolls back', async () => {
+    seedDevice();
+    const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const view = await render(<AppStateProvider><Harness progress={backupProgress()} /></AppStateProvider>);
+    try {
+      await waitFor(() => expect(readSnapshot(view).goal).toBe(15));
+      let reject!: (error: Error) => void;
+      asyncStorage.multiSet.mockImplementationOnce(() => new Promise<void>((_, fail) => { reject = fail; }));
+      await fireEvent.press(view.getByLabelText('Ten minutes'));
+      expect(readSnapshot(view).goal).toBe(10);
+      await fireEvent.press(view.getByLabelText('Restore'));
+      await act(async () => { reject(new Error('save interrupted')); });
+      await waitFor(() => expect(view.getByTestId('result').props.children).toBe('saved'));
+      expect(readSnapshot(view).goal).toBe(5);
+      expect(asyncStorage.__store.get(storageKeys.goal)).toBe('5');
+    } finally {
+      warning.mockRestore();
+      await view.unmount();
+    }
+  });
+
+  it('applies edits in order even when the goal returns to the previous value during restore', async () => {
+    seedDevice();
+    const view = await render(<AppStateProvider><Harness progress={backupProgress()} /></AppStateProvider>);
+    await waitFor(() => expect(readSnapshot(view).goal).toBe(15));
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    asyncStorage.multiSet.mockImplementationOnce(async (entries: [string, string][]) => {
+      await pending;
+      for (const [key, value] of entries) asyncStorage.__store.set(key, value);
+    });
+    await fireEvent.press(view.getByLabelText('Restore'));
+    await waitFor(() => expect(asyncStorage.multiSet).toHaveBeenCalledTimes(1));
+    await fireEvent.press(view.getByLabelText('Ten minutes'));
+    await fireEvent.press(view.getByLabelText('Fifteen minutes'));
+    await act(async () => { release(); });
+    await waitFor(() => expect(asyncStorage.multiSet).toHaveBeenCalledTimes(3));
+    expect(readSnapshot(view).goal).toBe(15);
+    expect(asyncStorage.__store.get(storageKeys.goal)).toBe('15');
     await view.unmount();
   });
 

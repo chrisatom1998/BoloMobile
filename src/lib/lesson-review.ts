@@ -1,5 +1,5 @@
 import { getScene, type Scene } from '@/data/scenes';
-import { dateKey, defaultPhraseReview, type PersistedState } from '@/lib/storage';
+import { dateKey, defaultPhraseReview, sanitizePhraseReviews, type PersistedState } from '@/lib/storage';
 import type { PhraseReview, SavedPhrase, SceneProgress } from '@/state/app-state-types';
 
 type Progress = Record<string, SceneProgress>;
@@ -8,7 +8,7 @@ type ReviewState = Pick<PersistedState, 'sceneProgress' | 'phraseReviews' | 'phr
 type LessonTarget = { scene: Scene; phrase: SavedPhrase };
 
 const intervals = [0, 1, 3, 7, 14, 30];
-const introduction = 'मेरा नाम ... है।';
+export const introduction = 'मेरा नाम ... है।';
 
 export function introductionName(hi: string) {
   const line = hi.trim().replace(/[।.!?…]+$/u, '').trimEnd();
@@ -49,16 +49,41 @@ export function lessonTargets(progress: Progress) {
   return targets;
 }
 
-/** Retain all active schedules, including when a long course has over 200 missed phrases. */
-export function activeReviewKeys(phrases: SavedPhrase[], progress: Progress) {
-  return new Set([...phrases.map((phrase) => phrase.hi), ...lessonTargets(progress).keys()]);
+/** Older versions stored the name used in a completed introduction lesson.
+ * Migrate that miss and its schedule together, keeping explicit bookmarks intact. */
+export function readLessonReviews(phrases: SavedPhrase[], progress: Progress, rawReviews: string | null) {
+  const sceneProgress = { ...progress };
+  const aliases = new Set<string>();
+  for (const [id, record] of Object.entries(progress)) {
+    if (!record.completions || !record.weakPhrases.some(introductionName)) continue;
+    const scene = getScene(id);
+    if (!scene?.beats.some((beat) => beat.choices.some((answer) => answer.correct && answer.hi === introduction))) continue;
+    const normalized = record.weakPhrases.map((hi) => {
+      if (!introductionName(hi)) return hi;
+      aliases.add(hi);
+      return introduction;
+    });
+    sceneProgress[id] = { ...record, weakPhrases: [...new Set(normalized)] };
+  }
+  const active = new Set([...phrases.map((phrase) => phrase.hi), ...lessonTargets(sceneProgress).keys()]);
+  const phraseReviews = sanitizePhraseReviews(rawReviews, new Set([...active, ...aliases]));
+  // An existing template schedule is authoritative. Otherwise keep the most
+  // recently reviewed introduction if the learner used several names.
+  if (!phraseReviews[introduction]) {
+    const schedules = [...aliases].flatMap((hi) => phraseReviews[hi] ?? []);
+    const latest = schedules.sort((a, b) => (b.lastReviewedAt ?? '').localeCompare(a.lastReviewedAt ?? ''))[0];
+    if (latest) phraseReviews[introduction] = latest;
+  }
+  for (const hi of aliases) if (!active.has(hi)) delete phraseReviews[hi];
+  return { sceneProgress, phraseReviews, active };
 }
 
 /** The learner's bookmarks stay separate. A repeated phrase has only one schedule. */
-export function dueLessonTargets(progress: Progress, reviews: Reviews = {}, today = dateKey(), targets = lessonTargets(progress)) {
+export function dueLessonTargets(progress: Progress, reviews: Reviews = {}, today = dateKey(), targets = lessonTargets(progress), bookmarks: SavedPhrase[] = []) {
   // Older releases pooled skips with misses and kept them indefinitely. Bring
   // those unscheduled cards back a few at a time, after genuine scheduled work.
   let legacy = 0;
+  const saved = new Set(bookmarks.map(({ hi }) => lessonReviewKey(hi, targets)));
   return [...targets.values()]
     .filter(({ phrase }) => (reviews[phrase.hi]?.dueAt ?? today) <= today)
     .sort((a, b) => {
@@ -69,7 +94,7 @@ export function dueLessonTargets(progress: Progress, reviews: Reviews = {}, toda
         || (first?.dueAt ?? today).localeCompare(second?.dueAt ?? today)
         || (progress[b.scene.id]?.lastPracticedAt ?? '').localeCompare(progress[a.scene.id]?.lastPracticedAt ?? '');
     })
-    .filter(({ phrase }) => reviews[phrase.hi] || ++legacy <= 3);
+    .filter(({ phrase }) => reviews[phrase.hi] || saved.has(phrase.hi) || ++legacy <= 3);
 }
 
 /** Clear a recovered phrase in every lesson that used it, retaining any bookmark. */

@@ -33,6 +33,10 @@ describe('lesson review queue', () => {
     const due = dueReviewPhrases([], { [hi]: defaultPhraseReview(today) }, older, today);
     expect(due).toHaveLength(4);
     expect(due[0]?.hi).toBe(hi);
+    const saved = { hi, latin: 'Saved', en: 'Saved' };
+    const unscheduled = dueReviewPhrases([saved], {}, older, today);
+    expect(unscheduled).toHaveLength(4);
+    expect(unscheduled.filter((item) => item.hi === hi)).toHaveLength(1);
   });
 
   it('uses one neutral introduction for a personalized bookmark and a lesson miss', () => {

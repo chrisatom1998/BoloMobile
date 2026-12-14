@@ -7,7 +7,7 @@ Users choose whether Asha replies in English or Hindi from the visible language 
 ## How lesson practice adapts
 
 - A missed phrase comes due before regular bookmarks. Missing it again restarts its review interval and preserves the number of previous reviews. Two successful recalls on separate days retire the extra practice. Bookmarked phrases stay saved.
-- Skipping a speaking turn leaves accuracy unchanged. The learner can still practice the skipped phrase after the lesson. Older progress combined skips and misses, so each review queue includes at most three older phrases without schedules.
+- Skipping a speaking turn leaves accuracy unchanged. The learner can still practice the skipped phrase after the lesson. Older progress combined skips and misses, so each review queue adds at most three older phrases without schedules in addition to the learner’s bookmarks.
 - Repeating a lesson rotates the missing word where the reply has multiple eligible words. Retrying a turn keeps the same word.
 - With AI consent, a new Asha call or a lesson chat can revisit a due phrase in a different situation. Bolo uses the original lesson wording. Only graded practice changes the review schedule.
 

@@ -25,7 +25,7 @@ import { buildAlternateFeedback } from '@/data/lesson-feedback';
 import { lessonPlans } from '@/data/lesson-plans';
 import { getScene, type BeatMode } from '@/data/scenes';
 import { lessonChatOpener, setPendingLessonChat } from '@/lib/lesson-chat-handoff';
-import { dueLessonTargets } from '@/lib/lesson-review';
+import { dueLessonTargets, introduction, introductionName } from '@/lib/lesson-review';
 import { buildLessonGap } from '@/lib/lesson-gap';
 import { beatPart, lessonMinutes, lessonPartLabels, lessonParts } from '@/lib/lesson-parts';
 import { lessonArt } from '@/lib/lesson-art';
@@ -355,19 +355,17 @@ function SceneScreen() {
     else void speak(text, undefined, playbackRate);
   }
 
+  // The profile name may have changed since a checkpoint. Match both versions
+  // to the same curriculum phrase without storing the old name as a new miss.
+  const lessonPhrase = (hi: string) => usesName && introductionName(hi) ? introduction : hi;
+  const missed = new Set(weakPhrases.map(lessonPhrase));
   // A skipped speaking turn is available for optional practice, never a mistake.
-  const practiceAgain = new Set(weakPhrases);
+  const practiceAgain = new Set(missed);
   for (const index of skippedBeats) {
     const phrase = activeScene.beats[index]?.choices.find((choice) => choice.correct);
-    if (phrase) practiceAgain.add(phrase.hi);
+    if (phrase) practiceAgain.add(lessonPhrase(phrase.hi));
   }
-  const stillMissed = (hi: string) => practiceAgain.has(hi) && !fixedPhrases.includes(hi);
-  // Save only curriculum text for future review, even when this attempt used a name.
-  const lessonPhrase = (hi: string) => {
-    if (!usesName) return hi;
-    const index = activeScene.beats.findIndex((turn) => turn.choices.some((choice) => choice.correct && choice.hi === hi));
-    return sourceScene?.beats[index]?.choices.find((choice) => choice.correct)?.hi ?? hi;
-  };
+  const stillMissed = (hi: string) => practiceAgain.has(lessonPhrase(hi)) && !fixedPhrases.includes(lessonPhrase(hi));
 
   /** One turn per phrase still to fix: the turn it was missed on, else the first turn that practices it. */
   function buildReviewQueue() {
@@ -391,8 +389,9 @@ function SceneScreen() {
     if (review) {
       touchTimer();
       if (isCorrect && !alreadyResolvedIncorrect) {
-        setFixedPhrases((fixed) => (fixed.includes(target.hi) ? fixed : [...fixed, target.hi]));
-        if (weakPhrases.includes(target.hi)) fixLessonPhrase?.(lessonPhrase(target.hi));
+        const hi = lessonPhrase(target.hi);
+        setFixedPhrases((fixed) => (fixed.includes(hi) ? fixed : [...fixed, hi]));
+        if (missed.has(hi)) fixLessonPhrase?.(hi);
       }
       return;
     }
@@ -684,7 +683,7 @@ function SceneScreen() {
           onPrimary={leaveCompletedScene}
           onReplay={replay}
           practiceAgain={practicedPhrases.filter((phrase) => stillMissed(phrase.hi))}
-          includesSkips={practicedPhrases.some(({ hi }) => stillMissed(hi) && !weakPhrases.includes(hi))}
+          includesSkips={practicedPhrases.some(({ hi }) => stillMissed(hi) && !missed.has(lessonPhrase(hi)))}
           primaryLabel={completionAction}
           reminderOffer={reminderOffer === 'open' ? (
             <LessonReminderOffer
