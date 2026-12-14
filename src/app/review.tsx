@@ -30,11 +30,11 @@ export default function ReviewScreen() {
   // A hint clip that actually finished on this card. A later failure must not
   // erase that. grade() clears it before the next card is shown.
   const hintHeardRef = useRef(false);
-  // Grading a phrase re-derives duePhrases, and a live list would shift under the
-  // advancing index. Lock the displayed session at the first grade instead of at
-  // mount so a screen rendered before hydration still picks up the due list.
+  // Freeze the first non-empty queue. Hydration can populate an empty list,
+  // but midnight or grading must never swap a revealed answer under the learner.
   const [lockedSession, setLockedSession] = useState<typeof duePhrases | null>(null);
   const session = lockedSession ?? (duePhrases.length ? duePhrases : [...phrases].sort((a, b) => (phraseReviews[a.hi]?.mastery ?? 0) - (phraseReviews[b.hi]?.mastery ?? 0)).slice(0, 5));
+  if (!lockedSession && session.length) setLockedSession(session);
   const [index, setIndex] = useState(0);
   // Mirrors supportedRecallRef for the screen, so sighted learners see why Got it counts as Again.
   const [hintUsed, setHintUsed] = useState(false);
@@ -71,7 +71,6 @@ export default function ReviewScreen() {
     // The recorder clears its abort handle once feedback playback starts, so
     // unmounting it does not stop coaching that is already speaking.
     void stopSpeaking();
-    if (!lockedSession) setLockedSession(session);
     clearAudioError();
     // Hearing the answer before a speak-first reveal is supported recall.
     // Reuse Again's scheduling so it cannot raise mastery or the recall score.

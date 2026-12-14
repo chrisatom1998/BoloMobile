@@ -113,6 +113,16 @@ describe('ReviewScreen session stability', () => {
     checkPronunciationMock.mockResolvedValue({ outcome: 'speech', transcript: 'namaste', feedback: 'Keep the first vowel short.' });
   });
 
+  it('grades the revealed phrase even when another card comes due at midnight', async () => {
+    const view = await render(<ReviewScreen />);
+    await fireEvent.press(view.getByRole('button', { name: 'Reveal answer' }));
+    mockAppState.duePhrases = [phraseC, phraseA];
+    await view.rerender(<ReviewScreen />);
+    await fireEvent.press(view.getByRole('button', { name: 'Got it' }));
+    expect(mockAppState.reviewPhrase).toHaveBeenCalledWith(phraseA.hi, true);
+    expect(view.getByText('Thank you')).toBeTruthy();
+  });
+
   it('reviews every due phrase exactly once even as grading shrinks the due list', async () => {
     const view = await render(<ReviewScreen />);
     expect(view.getByText('Phrase 1 of 3')).toBeTruthy();

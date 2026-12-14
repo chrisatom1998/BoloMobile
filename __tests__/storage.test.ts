@@ -85,6 +85,16 @@ describe('local progress storage', () => {
     expect(result['phrase-249']).toEqual(review);
   });
 
+  it('keeps all active lesson and saved schedules outside the limit on older review history', () => {
+    const stored = Object.fromEntries(Array.from({ length: 500 }, (_, index) => [`phrase-${index}`, { mastery: 1 }]));
+    const current = new Set(Object.keys(stored).slice(0, 245));
+    const result = sanitizePhraseReviews(JSON.stringify(stored), current);
+    expect(Object.keys(result)).toHaveLength(445);
+    expect(result['phrase-0']?.mastery).toBe(1);
+    expect(result['phrase-245']).toBeUndefined();
+    expect(result['phrase-499']?.mastery).toBe(1);
+  });
+
   it('deduplicates phrases and only keeps valid records', () => {
     const value = JSON.stringify([
       { hi: 'नमस्ते', latin: 'Namaste', en: 'Hello' },

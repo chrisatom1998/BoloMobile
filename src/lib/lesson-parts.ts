@@ -6,10 +6,14 @@ export function lessonCheckpoint(scene: Scene | undefined, progress: SceneProgre
   if (!scene || !progress?.attempt) return undefined;
   const { attempt, lastBeatIndex: index } = progress;
   if (!Number.isInteger(index) || index < 0 || index >= scene.beats.length) return undefined;
-  if (!Number.isInteger(attempt.total) || attempt.total < index || attempt.total > index + 1) return undefined;
+  // Skipping a speaking turn advances the lesson without adding a graded answer.
+  const skipped = attempt.skippedBeats ?? [];
+  const visited = attempt.total + skipped.length;
+  if (!Number.isInteger(attempt.total) || attempt.total < 0 || visited < index || visited > index + 1) return undefined;
+  if (skipped.some((turn) => turn >= visited || scene.beats[turn]?.mode !== 'sayAloud')) return undefined;
   // Planned lessons saved before the rebuild have no turn count and their positions no longer match.
   if (attempt.turns === undefined ? scene.id.startsWith('plan-') : attempt.turns !== scene.beats.length) return undefined;
-  return { attempt, index };
+  return { attempt, index, started: visited > 0 };
 }
 
 export type LessonPartSummary = { part: LessonPart; label: string; turns: number; minutes: number };

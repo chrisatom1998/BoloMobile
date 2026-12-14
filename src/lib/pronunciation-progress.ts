@@ -45,23 +45,39 @@ function sanitizePhraseProgress(value: unknown): PhraseProgress | null {
   if (attempts === 0) return null;
   const best = sanitizeScore(value.best);
   const kind = value.kind === 'auto' || value.kind === 'self' ? value.kind : null;
-  const last = typeof value.last === 'number' && Number.isFinite(value.last) && value.last > 0 ? Math.floor(value.last) : 0;
+  const last = typeof value.last === 'number' && value.last > 0 && value.last <= 8.64e15 ? Math.floor(value.last) : 0;
   return { best, kind: best === null ? null : kind, attempts, last, lastScore: sanitizeScore(value.lastScore) };
 }
 
 /** Parses stored progress, keeping only well-formed records for known phrase ids. */
 export function sanitizePronunciationProgress(raw: string | null, knownIds: readonly string[]): PronunciationProgress {
-  if (!raw) return {};
+  return parsePronunciationProgress(raw, knownIds) ?? {};
+}
+
+/** Distinguish a genuinely empty store from damaged data before replacing or backing it up. */
+export function parsePronunciationProgress(raw: string | null, knownIds: readonly string[]): PronunciationProgress | null {
+  if (raw === null) return {};
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return {};
+    return null;
   }
-  if (!isRecord(parsed) || !isRecord(parsed.phrases)) return {};
+  if (!isRecord(parsed) || !isRecord(parsed.phrases)) return null;
+  const { phrases } = parsed;
+  const records = sanitizePronunciationRecords(phrases, knownIds);
+  // A previous catalog may contain only retired ids. That is still a readable
+  // store, so it must not permanently block new marks or progress exports.
+  const hasKnownPhrase = knownIds.some((id) => Object.hasOwn(phrases, id));
+  return hasKnownPhrase && !Object.keys(records).length ? null : records;
+}
+
+/** Allow only the score fields for phrases this build knows how to practice. */
+export function sanitizePronunciationRecords(phrases: unknown, knownIds: readonly string[]): PronunciationProgress {
+  if (!isRecord(phrases)) return {};
   const progress: PronunciationProgress = {};
   for (const id of knownIds) {
-    const record = sanitizePhraseProgress(parsed.phrases[id]);
+    const record = sanitizePhraseProgress(phrases[id]);
     if (record) progress[id] = record;
   }
   return progress;

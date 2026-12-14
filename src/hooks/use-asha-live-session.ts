@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { LiveSessionSetup } from '@/hooks/use-realtime-conversation';
 import { showAppAlert } from '@/lib/app-alert';
 import { logAshaSessionTool } from '@/lib/asha-session-log-store';
+import { dueLessonTargets, introductionName } from '@/lib/lesson-review';
 import { addLiveCorrection, resetLiveCorrections } from '@/lib/live-corrections';
 import { startLiveLineChecks } from '@/lib/live-line-checks';
 import { buildLiveSessionContext, type LiveToolEnvironment, type LiveToolSnapshot } from '@/lib/live-tools';
@@ -13,11 +14,17 @@ import type { SavedPhrase } from '@/state/app-state-types';
 
 type AppStateValue = ReturnType<typeof useAppState>;
 
-export function liveToolSnapshot(state: AppStateValue): LiveToolSnapshot {
+export function liveToolSnapshot(state: AppStateValue, round: number | null = 0): LiveToolSnapshot {
   const today = state.practice.date === dateKey();
+  const due = state.aiConsent && round !== null ? dueLessonTargets(state.sceneProgress, state.phraseReviews).slice(0, 3) : [];
+  const review = round !== null && due.length ? due[round % due.length] : undefined;
   return {
+    ...(review ? { review } : {}),
     profile: state.learnerProfile,
-    phrases: state.phrases,
+    phrases: state.phrases.filter(({ hi }) => {
+      const name = introductionName(hi);
+      return !name || (state.aiConsent && state.learnerProfile.ashaNamePlayback && name === state.learnerProfile.displayName);
+    }),
     sceneProgress: state.sceneProgress,
     streak: state.streak,
     practiceSecondsToday: today ? state.practice.seconds : 0,
@@ -55,9 +62,9 @@ export function confirmPhraseSave(phrase: SavedPhrase, signal: AbortSignal): Pro
 }
 
 /** Builds the tool environment against the latest app state held in `stateRef`. */
-export function createAshaToolEnvironment(stateRef: { readonly current: AppStateValue }): LiveToolEnvironment {
+export function createAshaToolEnvironment(stateRef: { readonly current: AppStateValue }, round: number | null = 0): LiveToolEnvironment {
   return {
-    getSnapshot: () => liveToolSnapshot(stateRef.current),
+    getSnapshot: () => liveToolSnapshot(stateRef.current, round),
     // The same preparation path the transcript Save sheet uses: canonical
     // Devanagari is kept as-is, known lesson phrases resolve locally, and
     // anything else is prepared by the Bolo service.
@@ -91,15 +98,21 @@ export function createAshaToolEnvironment(stateRef: { readonly current: AppState
 export function useAshaLiveSession() {
   const state = useAppState();
   const stateRef = useRef(state);
+  const reviewRound = useRef(0);
   useEffect(() => { stateRef.current = state; });
-  return useCallback((): LiveSessionSetup => {
+  return useCallback((continuingChat = false): LiveSessionSetup => {
     // Each call starts with no corrections from the one before it.
     resetLiveCorrections();
     // Asha does not always report a correction she gives aloud, so each spoken turn is also checked for one.
     startLiveLineChecks({ clientId: stateRef.current.clientId });
+    // The chat microphone continues the current subject. Exclude the automatic
+    // review from both the initial context and later tool calls in this case.
+    const round = continuingChat ? null : reviewRound.current;
+    const snapshot = liveToolSnapshot(stateRef.current, round);
+    if (snapshot.review) reviewRound.current += 1;
     return {
-      ...buildLiveSessionContext(liveToolSnapshot(stateRef.current)),
-      toolEnvironment: createAshaToolEnvironment(stateRef),
+      ...buildLiveSessionContext(snapshot),
+      toolEnvironment: createAshaToolEnvironment(stateRef, round),
     };
   }, []);
 }

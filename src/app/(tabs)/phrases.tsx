@@ -15,7 +15,7 @@ import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { useSpeakText } from '@/hooks/use-speak-text';
 import { showAppAlert } from '@/lib/app-alert';
 import { phraseCardLines } from '@/lib/phrase-card-lines';
-import { dueSavedPhrases } from '@/lib/learning';
+import { dueReviewPhrases } from '@/lib/learning';
 import { hasOfflineSpeech, stopSpeaking } from '@/lib/speech';
 import { defaultLearnerProfile } from '@/lib/storage';
 import { useAppState } from '@/state/app-state';
@@ -64,9 +64,8 @@ export default function PhrasesScreen() {
   // `calendarDay` re-runs the due check after midnight: this tab stays mounted,
   // and what is due depends on today's date, not only on the saved reviews.
   const calendarDay = useCalendarDay();
-  // List all due phrases here, not the 5-phrase review-session cap from duePhrases.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay invalidates the clock-based due check.
-  const due = useMemo(() => dueSavedPhrases(phrases, phraseReviews ?? {}, Infinity), [phraseReviews, phrases, calendarDay]);
+  const due = useMemo(() => dueReviewPhrases(phrases, phraseReviews ?? {}, savedSceneProgress), [phraseReviews, phrases, savedSceneProgress, calendarDay]);
   const reviews = phraseReviews ?? {};
   const profile = learnerProfile ?? { ...defaultLearnerProfile(), completed: true };
   const sceneProgress = useMemo(() => savedSceneProgress ?? {}, [savedSceneProgress]);
@@ -147,8 +146,7 @@ export default function PhrasesScreen() {
         </View>
         <ChevronRight color={colors.mutedSoft} size={layout.chevronIconSize} />
       </Pressable>
-      {phrases.length > 0 ? (
-        <>
+      {phrases.length > 0 || due.length > 0 ? (
           <PressableFeedback accessibilityLabel={due.length ? `Review ${due.length} phrase${due.length === 1 ? '' : 's'} due today` : 'All phrases reviewed for today. Practice them again'} accessibilityRole="button" onPress={() => router.push('/review' as Href)} style={[styles.dueCard, largeTextLayout && styles.dueCardLarge]} testID="phrases-due-card">
             <Text style={styles.dueCount}>{due.length}</Text>
             <View style={[styles.dueCopy, largeTextLayout && styles.dueCopyLarge]} testID="phrases-due-copy">
@@ -157,6 +155,9 @@ export default function PhrasesScreen() {
             </View>
             <View style={styles.dueAction}><Text style={styles.dueActionText}>{due.length ? 'Review' : 'Practice'}</Text></View>
           </PressableFeedback>
+      ) : null}
+      {phrases.length > 0 ? (
+        <>
           <SearchField onChange={setQuery} style={styles.searchField} value={query}>
             <SearchField.Group style={styles.searchRow}>
               <SearchField.SearchIcon iconProps={{ color: colors.muted, size: 18 }} />
