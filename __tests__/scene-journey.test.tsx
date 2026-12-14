@@ -8,6 +8,7 @@ import { romanizeDevanagari } from '../src/lib/devanagari-romanization';
 import { lift, lightColors } from '../src/theme';
 
 let mockSceneId = 'chai';
+let mockEntry: string | undefined;
 const mockRouterReplace = jest.fn();
 const mockRouterDismissTo = jest.fn();
 const mockRouterPush = jest.fn();
@@ -63,7 +64,7 @@ jest.mock('expo-crypto', () => ({ randomUUID: jest.fn(() => 'new-attempt') }));
 
 jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
-  useLocalSearchParams: () => ({ id: mockSceneId }),
+  useLocalSearchParams: () => ({ id: mockSceneId, entry: mockEntry }),
   useRouter: () => ({ back: mockRouterBack, canGoBack: mockRouterCanGoBack, dismissTo: mockRouterDismissTo, push: mockRouterPush, replace: mockRouterReplace }),
 }));
 
@@ -194,6 +195,7 @@ describe('SceneScreen primary journey', () => {
     jest.clearAllMocks();
     mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
     mockSceneId = 'chai';
+    mockEntry = undefined;
     mockAppState.aiConsent = true;
     mockAppState.learnerProfile = { scriptPreference: 'both', displayName: '' };
     mockAppState.motionPreference = 'gentle';
@@ -595,6 +597,33 @@ describe('SceneScreen primary journey', () => {
     mockAppState.sceneProgress = { [mockSceneId]: resumeAt(6, { turns: 10 }) };
     const changed = await openLesson();
     expect(changed.getByLabelText('Turn 1 of 7')).toBeTruthy();
+  });
+
+  it('starts directly from Today without bypassing the name step', async () => {
+    mockEntry = 'start';
+    mockSceneId = 'plan-essentials-01';
+    const view = await render(<SceneScreen />);
+    expect(view.queryByTestId('lesson-intro')).toBeNull();
+    expect(view.getByLabelText('Turn 1 of 3')).toBeTruthy();
+    await view.unmount();
+    mockSceneId = 'plan-essentials-02';
+    const next = await render(<SceneScreen />);
+    expect(next.getByTestId('scene-name-step')).toBeTruthy();
+  });
+
+  it('previews a saved lesson without changing the checkpoint, then continues with earlier practice time intact', async () => {
+    mockEntry = 'preview';
+    mockSceneId = 'plan-essentials-01';
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(1, { correct: 1, seconds: 31 }) };
+    const preview = await render(<SceneScreen />);
+    expect(preview.getByTestId('lesson-intro')).toBeTruthy();
+    await preview.unmount();
+    expect(mockCheckpointScene).not.toHaveBeenCalled();
+    const view = await render(<SceneScreen />);
+    await fireEvent.press(view.getByText('Continue'));
+    expect(view.getByLabelText('Turn 2 of 3')).toBeTruthy();
+    await view.unmount();
+    expect(mockCheckpointScene).toHaveBeenCalledWith(mockSceneId, 1, expect.objectContaining({ id: 'resume-attempt', correct: 1, seconds: 73 }));
   });
 
   it('saves nothing while the Before you start page is up', async () => {

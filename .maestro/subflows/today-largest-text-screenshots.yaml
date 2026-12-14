@@ -20,7 +20,7 @@ appId: com.bolo.hindi
     path: today/largest-text-top
 - scrollUntilVisible:
     element:
-      id: "today-next-row"
+      id: "today-next-step"
     direction: DOWN
     speed: 40
     visibilityPercentage: 100
