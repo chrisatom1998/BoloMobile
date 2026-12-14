@@ -38,11 +38,12 @@ export function AshaStage({ line, latin, translation, listenOnly = false, pose, 
   const { colors } = useTheme();
   const styles = useStyles();
   // At 375pt the three controls need the full column, including the SE.
-  const narrow = useWindowDimensions().width < 390;
+  const { fontScale, width } = useWindowDimensions();
+  const narrow = width < 390;
   const [translated, setTranslated] = useState(false);
 
   return (
-    <View style={styles.stage} testID="scene-asha-card">
+    <View key={fontScale} style={styles.stage} testID="scene-asha-card">
       <View style={[styles.bubble, (largeText || narrow) && styles.bubbleLarge]} testID="scene-asha-bubble">
         {listenOnly ? (
           <Text style={styles.listenOnly} testID="scene-asha-listen-only">Listen closely…</Text>

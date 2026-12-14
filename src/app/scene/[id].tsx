@@ -46,7 +46,7 @@ import { shuffleChoices } from '@/lib/shuffle-choices';
 import { trimTerminalPunctuation } from '@/lib/text';
 import { DEFAULT_MOTION_PREFERENCE, defaultReminderSettings, SAVED_PHRASES_FULL_MESSAGE, SAVED_PHRASES_FULL_TITLE } from '@/lib/storage';
 import { useAppState } from '@/state/app-state';
-import { buttons, hindiType, lift, makeStyles, radius, spacing, type, useSharedStyles, useTheme } from '@/theme';
+import { buttons, hindiType, layout, lift, makeStyles, radius, spacing, type, useSharedStyles, useTheme } from '@/theme';
 
 export { RouteErrorBoundary as ErrorBoundary } from '@/components/app-error-boundary';
 
@@ -68,7 +68,7 @@ function SceneScreen() {
   const sharedStyles = useSharedStyles();
   const largeTextLayout = useLargeTextLayout();
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, fontScale } = useWindowDimensions();
   const sceneId = Array.isArray(id) ? id[0] : id;
   const { addPracticeSeconds, aiConsent, checkpointScene, clientId, fixLessonPhrase, learnerProfile, updateLearnerProfile, markSceneComplete, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews, phrases, reminder: storedReminder, sceneProgress, setReminder, togglePhrase } = useAppState();
   const reminder = storedReminder ?? defaultReminderSettings();
@@ -780,10 +780,34 @@ function SceneScreen() {
       }
       closeLesson();
     };
+    // Leave enough room to see the typed name above the connected playback choices.
+    // If the buttons could fill the keyboard-height viewport, scroll them with their notice.
+    const compactName = windowHeight < 820 || fontScale > 1.15;
+    const scrollActions = windowHeight < 640 || fontScale > 1.15;
+    const nameActions = (
+      <View key={`actions-${fontScale}`} style={[styles.nameStepFooter, !scrollActions && styles.nameFixedFooter, { paddingBottom: insets.bottom + spacing.md }]}>
+        <Text style={styles.nameStepNote}>{aiConsent
+          ? 'Asha can say your name in lessons and saved phrases. Bolo sends the sentence with your name to OpenAI.'
+          : 'Offline, say your name in the pause.'}</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !draft }}
+          disabled={!draft}
+          onPress={() => saveName(aiConsent)}
+          style={[sharedStyles.primaryButton, !draft && styles.disabled]}
+          testID="scene-name-continue"
+        >
+          <Text style={[sharedStyles.primaryButtonText, styles.nameActionText]}>{aiConsent ? 'Hear my name with Asha' : 'Continue'}</Text>
+          <ChevronRight color={colors.white} size={18} />
+        </Pressable>
+        {aiConsent ? (
+          <Pressable accessibilityRole="button" disabled={!draft} onPress={() => saveName(false)} style={styles.nameOffline} testID="scene-name-offline">
+            <Text style={styles.nameRowLink}>Practice with a pause instead</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
     return (
-      // Pad the step above the keyboard on both iOS and Android (under Android edge-to-edge,
-      // softwareKeyboardLayoutMode alone does not resize the window). Continue stays in a footer,
-      // not in the scrolling content, so larger text scrolls inside the step without sliding the button under the keyboard.
       <KeyboardAvoidingView
         key="scene-name-step"
         behavior={Platform.OS === 'web' ? undefined : 'padding'}
@@ -791,26 +815,29 @@ function SceneScreen() {
         testID="scene-name-step-keyboard"
       >
         <Stack.Screen options={{ headerShown: false, title: activeScene.title }} />
+        <View style={[styles.nameHeader, { paddingTop: insets.top + spacing.sm }]}>
+          <Pressable accessibilityLabel={editingName ? 'Close name change' : 'Close lesson'} accessibilityRole="button" onPress={closeNameStep} style={styles.closeButton} testID="scene-close">
+            <X color={colors.ink} size={18} strokeWidth={2.2} />
+          </Pressable>
+          <AshaPoseImage style={styles.nameStepAsha} testID="scene-name-asha-portrait" />
+        </View>
         <ScrollView
           contentInsetAdjustmentBehavior="never"
-          contentContainerStyle={[styles.content, styles.nameStep, { paddingTop: insets.top + spacing.sm, paddingBottom: spacing.lg }]}
+          contentContainerStyle={[styles.content, styles.nameStep]}
+          keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           style={styles.nameStepScroll}
           testID="scene-name-step"
         >
-          <Pressable accessibilityLabel={editingName ? 'Close name change' : 'Close lesson'} accessibilityRole="button" onPress={closeNameStep} style={styles.closeButton} testID="scene-close">
-            <X color={colors.ink} size={18} strokeWidth={2.2} />
-          </Pressable>
-          <View style={styles.nameStepBody}>
-            <AshaPoseImage style={styles.nameStepAsha} testID="scene-name-asha-portrait" />
-            <Text accessibilityRole="header" style={styles.nameStepTitle}>What’s your name?</Text>
-            <Text style={styles.nameStepBody2}>You’ll learn to say it in Hindi.</Text>
+          <View style={[styles.nameStepBody, compactName && styles.nameBodyCompact]}>
+            <Text key={`title-${fontScale}`} accessibilityRole="header" style={[styles.nameStepTitle, compactName && styles.nameTitleCompact]}>What’s your name?</Text>
+            <Text key={`detail-${fontScale}`} style={styles.nameStepBody2}>You’ll learn to say it in Hindi.</Text>
             <TextInput
               accessibilityLabel="Your name for Hindi practice"
               autoCapitalize="words"
               autoComplete="given-name"
               autoCorrect={false}
-              autoFocus
+              autoFocus={!scrollActions}
               maxLength={40}
               onChangeText={setNameDraft}
               onSubmitEditing={aiConsent ? undefined : () => saveName(false)}
@@ -824,28 +851,9 @@ function SceneScreen() {
             />
             {!aiConsent ? <AiConsentGate compact={{ body: 'To hear Asha say your name, turn on connected coaching.' }} /> : null}
           </View>
+          {scrollActions ? nameActions : null}
         </ScrollView>
-        <View style={[styles.nameStepFooter, { paddingBottom: insets.bottom + spacing.md }]}>
-          <Text style={styles.nameStepNote}>{aiConsent
-            ? 'Asha can say your name in lessons and saved phrases. Bolo sends the sentence with your name to OpenAI.'
-            : 'Offline, say your name in the pause.'}</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !draft }}
-            disabled={!draft}
-            onPress={() => saveName(aiConsent)}
-            style={[sharedStyles.primaryButton, !draft && styles.disabled]}
-            testID="scene-name-continue"
-          >
-            <Text style={sharedStyles.primaryButtonText}>{aiConsent ? 'Hear my name with Asha' : 'Continue'}</Text>
-            <ChevronRight color={colors.white} size={18} />
-          </Pressable>
-          {aiConsent ? (
-            <Pressable accessibilityRole="button" disabled={!draft} onPress={() => saveName(false)} style={styles.nameOffline} testID="scene-name-offline">
-              <Text style={styles.nameRowLink}>Practice with a pause instead</Text>
-            </Pressable>
-          ) : null}
-        </View>
+        {!scrollActions ? nameActions : null}
         <StatusBarScrim />
       </KeyboardAvoidingView>
     );
@@ -879,15 +887,15 @@ function SceneScreen() {
   const sayTurn = effectiveMode === 'sayAloud';
   // A listening turn keeps the line off screen until it is answered, so the ear does the work.
   const listenOnly = hearFirst && effectiveMode === 'choice' && !answerVisible;
-  // Answers sit at the bottom edge, where the thumb is. At accessibility text sizes they scroll with the page instead.
-  const dockAnswers = resolution === null && !largeTextLayout && (stageTurn || chatTurn);
+  // A fixed answer tray can leave the question hidden on shorter phones.
+  const dockAnswers = resolution === null && !largeTextLayout && windowHeight >= COMPACT_STAGE_BELOW && (stageTurn || chatTurn);
   // A guided turn carries its own note; a hand-written scene's tip is already a usage note.
   const goodToKnow = beat.note ?? (isGuided ? undefined : beat.tip);
   const partLabel = beat.part ? lessonPartLabels[beatPart(beat)] : null;
   const resultTone = correct ? 'correct' : skipped ? 'skipped' : 'wrong';
 
   const choicesBlock = stageTurn ? (
-    <View key={choicePresentation.key} style={styles.choices} testID="scene-choices">
+    <View key={`${choicePresentation.key}-${fontScale}`} style={styles.choices} testID="scene-choices">
       {choicePresentation.choices.map(({ item: choice, sourceIndex }) => {
         const selected = picked === sourceIndex;
         const revealed = picked !== null && choice.correct && answerVisible;
@@ -941,7 +949,7 @@ function SceneScreen() {
   const trayBlock = chatTurn && gap ? (
     <GapTray
       disabled={picked !== null || pronunciationBusy || needsName}
-      key={choicePresentation.key}
+      key={`${choicePresentation.key}-${fontScale}`}
       onPick={choose}
       picked={picked}
       scriptPreference={scriptPreference}
@@ -961,6 +969,7 @@ function SceneScreen() {
   const feedbackSheet = resolution !== null ? (
     <View
       style={[styles.feedbackSheet, { paddingBottom: Math.max(spacing.md, insets.bottom) }]}
+      key={`feedback-${fontScale}`}
       testID="scene-feedback-sheet"
     >
       {/* Feedback can outgrow the screen at large text sizes; scroll it so the actions stay reachable. */}
@@ -1123,7 +1132,7 @@ function SceneScreen() {
 
   /** Asha's line shrunk to one row: after a staged turn is answered, and above the older turn types. */
   const ashaRecap = (
-    <View style={styles.ashaRecap} testID={resolution === null ? 'scene-asha-card' : 'scene-asha-recap'}>
+    <View key={`recap-${fontScale}`} style={styles.ashaRecap} testID={resolution === null ? 'scene-asha-card' : 'scene-asha-recap'}>
       <AshaPoseImage style={styles.ashaSmall} testID="scene-asha-recap-portrait" />
       <View style={styles.ashaRecapCopy}>
         {listenOnly ? (
@@ -1177,7 +1186,9 @@ function SceneScreen() {
     >
       {/* The lesson draws its own minimal progress bar instead of a navigation bar. */}
       <Stack.Screen options={{ headerShown: false, title: activeScene.title }} />
-      <View style={[styles.progressHeader, largeTextLayout && styles.progressHeaderLarge]} testID="scene-progress-header">
+      {/* Refresh text measurements when Dynamic Type changes. Keep the active turn
+          and its draft mounted so resizing the text cannot erase an answer. */}
+      <View key={`progress-${fontScale}`} style={[styles.progressHeader, largeTextLayout && styles.progressHeaderLarge]} testID="scene-progress-header">
         <Pressable
           accessibilityHint={review ? 'Leaves this round. Your lesson is already saved.' : 'Leaves this lesson. Your progress is saved at the current turn.'}
           accessibilityLabel="Close lesson"
@@ -1213,7 +1224,7 @@ function SceneScreen() {
       {initialBeatIndex > 0 && beatIndex === initialBeatIndex && resolution === null && !review ? <FadingNotice style={styles.resumeNoticeQuiet}>Picking up where you left off.</FadingNotice> : null}
       {audioError ? <Text accessibilityRole="alert" style={styles.audioError}>{audioError}</Text> : null}
 
-      {partLabel ? <Text style={styles.partLabel} testID="scene-part">{partLabel}</Text> : null}
+      {partLabel ? <Text key={`part-${fontScale}`} style={styles.partLabel} testID="scene-part">{partLabel}</Text> : null}
 
       {stageTurn ? (
         resolution === null ? (
@@ -1235,6 +1246,7 @@ function SceneScreen() {
         ) : ashaRecap
       ) : chatTurn && gap ? (
         <ChatThread
+          key={`chat-${fontScale}`}
           gap={gap}
           history={chatHistory}
           illustration={lessonArt(activeScene.id, beat)}
@@ -1255,8 +1267,8 @@ function SceneScreen() {
 
       <View style={[styles.practiceStage, sayTurn && styles.practiceStageFill]} testID="scene-sheet">
         {currentUsesName && resolution === null && practiceName.trim() ? (
-          <View style={styles.nameRow}>
-            <Text numberOfLines={1} style={styles.nameRowText}>Practicing as {practiceName.trim()}</Text>
+          <View key={`name-${fontScale}`} style={[styles.nameRow, largeTextLayout && styles.nameRowLarge]}>
+            <Text numberOfLines={largeTextLayout ? undefined : 1} style={styles.nameRowText}>Practicing as {practiceName.trim()}</Text>
             <Pressable accessibilityLabel="Change your practice name" accessibilityRole="button" style={styles.inlineLink} onPress={() => { void stopSpeaking(); setNameDraft(practiceName); setNameStepOpen(true); }} testID="scene-change-name">
               <Text style={styles.nameRowLink}>Change</Text>
             </Pressable>
@@ -1264,7 +1276,7 @@ function SceneScreen() {
         ) : null}
 
         {resolution === null ? (
-          <View style={[styles.answerHeader, largeTextLayout && styles.answerHeaderLarge]}>
+          <View key={`prompt-${fontScale}`} style={[styles.answerHeader, largeTextLayout && styles.answerHeaderLarge]}>
             <View style={styles.answerHeaderCopy}>
               <Text accessibilityRole="header" style={styles.answerTitle}>{effectivePrompt}</Text>
               {beat.setting ? <Text style={styles.setting} testID="scene-setting">{beat.setting}</Text> : null}
@@ -1281,7 +1293,7 @@ function SceneScreen() {
             </Pressable>
           </View>
         ) : null}
-        {resolution === null && showHint ? <Text style={styles.hintBody}>{effectiveTip}</Text> : null}
+        {resolution === null && showHint ? <Text key={`hint-${fontScale}`} style={styles.hintBody}>{effectiveTip}</Text> : null}
 
         {stageTurn ? (dockAnswers ? null : choicesBlock) : chatTurn ? (dockAnswers || resolution !== null ? null : trayBlock) : effectiveMode === 'wordOrder' ? (
           <WordOrderPractice
@@ -1488,17 +1500,23 @@ const useStyles = makeStyles((c) => ({
   tryAgainText: { ...type.label, color: c.brandText },
   nextButton: { ...buttons.primary, width: '100%', alignSelf: 'stretch' },
   nextText: buttons.primaryText,
-  nameStep: { flexGrow: 1 },
+  nameHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.gutter, paddingBottom: spacing.sm },
+  nameStep: { flexGrow: 1, paddingTop: 0, paddingBottom: spacing.sm },
   nameStepScroll: { flex: 1 },
-  nameStepFooter: { gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
-  nameStepBody: { flex: 1, justifyContent: 'center', gap: spacing.md, paddingVertical: spacing.xl },
-  nameStepAsha: { width: 64, height: 64, borderRadius: radius.pill, borderColor: c.gold, borderWidth: 2, backgroundColor: c.brandSoft },
+  nameStepFooter: { gap: spacing.sm, paddingTop: spacing.md },
+  nameFixedFooter: { paddingHorizontal: spacing.lg },
+  nameActionText: { flexShrink: 1 },
+  nameStepBody: { flexGrow: 1, justifyContent: 'center', gap: spacing.md, paddingVertical: spacing.xl },
+  nameBodyCompact: { gap: spacing.sm, paddingVertical: spacing.xs },
+  nameTitleCompact: { ...type.title },
+  nameStepAsha: { width: layout.touchTarget, height: layout.touchTarget, borderRadius: radius.pill, borderColor: c.gold, borderWidth: 2, backgroundColor: c.brandSoft },
   nameStepTitle: { ...type.display, color: c.ink },
   nameStepBody2: { ...type.body, color: c.muted },
   nameOffline: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   nameStepNote: { ...type.caption, color: c.muted },
   inlineLink: { minHeight: 44, minWidth: 44, justifyContent: 'center' },
   nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+  nameRowLarge: { flexDirection: 'column', alignItems: 'flex-start', gap: spacing.xs },
   nameRowText: { ...type.caption, flexShrink: 1, color: c.muted, fontWeight: '600' },
   nameRowLink: { ...type.caption, color: c.brandText, fontWeight: '700' },
   nameInput: { ...type.headline, minHeight: 52, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderWidth: 1, borderColor: c.inputBorder, paddingHorizontal: spacing.md, color: c.ink },

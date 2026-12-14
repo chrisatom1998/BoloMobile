@@ -5,6 +5,7 @@ import { Linking, Platform, Text, TextInput, useWindowDimensions, View } from 'r
 import { AshaPoseImage } from '@/components/asha-pose-image';
 import { Waveform } from '@/components/pronunciation/waveform';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
+import { LARGE_TEXT_FONT_SCALE } from '@/hooks/use-large-text-layout';
 import { usePronunciationAttempt } from '@/hooks/use-pronunciation-attempt';
 import { hapticSelect } from '@/lib/haptics';
 import { scoreTranscript, type Alignment } from '@/lib/pronunciation-score';
@@ -52,7 +53,8 @@ type Props = {
 export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, slowRate, onPlay, onActivityChange, onResolve }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
-  const { height, width } = useWindowDimensions();
+  const { fontScale, height, width } = useWindowDimensions();
+  const stackInput = fontScale >= LARGE_TEXT_FONT_SCALE;
   const shortScreen = height <= 720;
   const [englishHidden, setEnglishHidden] = useState(false);
   const [typing, setTyping] = useState(false);
@@ -140,7 +142,7 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
   const micLabel = recording ? 'Stop and check' : working ? 'Working' : recognizerReady ? 'Start speaking' : 'I said it';
 
   return (
-    <View style={[styles.container, shortScreen && styles.compactGap]} testID="scene-say-it">
+    <View key={fontScale} style={[styles.container, shortScreen && styles.compactGap]} testID="scene-say-it">
       <View style={[styles.top, shortScreen && styles.compactGap]}>
         <View style={[styles.card, shortScreen && styles.compactCard]}>
           {shortScreen ? null : <AshaPoseImage style={styles.face} />}
@@ -163,7 +165,7 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
         </View>
 
         {typing ? (
-          <View style={styles.typeRow}>
+          <View style={[styles.typeRow, stackInput && styles.typeStack]}>
             <TextInput
               accessibilityLabel="Type the phrase"
               autoCapitalize="none"
@@ -175,7 +177,7 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
               placeholder="Type it in Hindi or English letters"
               placeholderTextColor={colors.muted}
               returnKeyType="done"
-              style={styles.input}
+              style={[styles.input, stackInput && styles.inputStacked]}
               testID="scene-say-it-input"
               value={typed}
             />
@@ -207,7 +209,7 @@ export function SayItTurn({ target, scriptPreference, audioDisabled, disabled, s
       <View style={[styles.bottom, shortScreen && styles.compactGap]}>
         <View style={[styles.controls, width < 360 && styles.compactGap]}>
           <Pressable accessibilityHint="Moves on without saying it. The phrase comes back in Practice again." accessibilityLabel="Skip speaking" accessibilityRole="button" accessibilityState={{ disabled: locked || micActive }} disabled={locked || micActive} onPress={skip} style={[styles.side, (locked || micActive) && styles.disabled]} testID="scene-say-it-skip">
-            <Text style={styles.sideText}>Skip</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.sideText}>Skip</Text>
           </Pressable>
           <Pressable
             accessibilityHint={recognizerReady ? 'Your phone turns what you say into text so Bolo can check it. Bolo does not keep the audio.' : 'Confirms you said the phrase out loud. Nothing is recorded.'}
@@ -262,13 +264,15 @@ const useStyles = makeStyles((c) => ({
   chipBrandText: { ...type.caption, color: c.brandText, fontWeight: '600' },
   chipQuiet: { backgroundColor: c.background, borderWidth: 1, borderColor: c.line },
   chipQuietText: { ...type.caption, color: c.muted, fontWeight: '600', fontVariant: ['lining-nums', 'tabular-nums'] },
-  chipInkText: { ...type.caption, color: c.ink, fontWeight: '600' },
+  chipInkText: { ...type.caption, flexShrink: 1, textAlign: 'center', color: c.ink, fontWeight: '600' },
   listening: { alignItems: 'center', gap: spacing.sm },
   wave: { width: '60%' },
   status: { ...type.body, color: c.muted, textAlign: 'center' },
   quiet: buttons.quiet,
   quietText: buttons.quietText,
   typeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  typeStack: { flexDirection: 'column', alignItems: 'stretch' },
+  inputStacked: { flex: 0 },
   input: { ...type.bodyLarge, flex: 1, minHeight: 52, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderWidth: 1, borderColor: c.inputBorder, paddingHorizontal: spacing.md, color: c.ink },
   check: { ...buttons.primary },
   checkText: buttons.primaryText,
