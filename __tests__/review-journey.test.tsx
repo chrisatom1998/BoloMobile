@@ -57,7 +57,7 @@ jest.mock('@/lib/speech', () => ({
 
 import ReviewScreen from '../src/app/review';
 import { hapticSuccess, hapticWarning } from '../src/lib/haptics';
-import { dateKey, defaultPhraseReview, storageKeys } from '../src/lib/storage';
+import { createAiConsentRecord, dateKey, defaultPhraseReview, storageKeys } from '../src/lib/storage';
 import type { PhraseReview } from '../src/state/app-state-types';
 import { AppStateProvider, useAppStateValue } from '../src/state/app-state';
 import { speakText } from '../src/lib/speech';
@@ -519,11 +519,38 @@ it('keeps unknown saved spelling on review and speaks its canonical Hindi', asyn
   expect(speakTextMock).toHaveBeenLastCalledWith(phrase.hi, undefined, 1);
 });
 
+it('uses the approved name in connected Quick Review hints and answer playback', async () => {
+  jest.clearAllMocks();
+  asyncStorage.__store.clear();
+  const speech = jest.requireMock('../src/lib/speech') as { hasOfflineSpeech: jest.Mock };
+  const phrase = { hi: 'मेरा नाम Priya Sharma है।', latin: 'Mera naam Priya Sharma hai.', en: 'My name is Priya Sharma' };
+  speech.hasOfflineSpeech.mockImplementation((text: string) => text === phrase.hi);
+  asyncStorage.__store.set(storageKeys.aiConsent, JSON.stringify(createAiConsentRecord()));
+  asyncStorage.__store.set(storageKeys.learnerProfile, JSON.stringify({ displayName: 'Priya Sharma', ashaNamePlayback: true }));
+  asyncStorage.__store.set(storageKeys.phrases, JSON.stringify([phrase]));
+  const view = await render(<AppStateProvider><ReviewScreen /></AppStateProvider>);
+  await waitFor(() => expect(view.getByText(phrase.en)).toBeTruthy());
+  await fireEvent.press(view.getByLabelText('Hear a hint'));
+  expect(speakTextMock).toHaveBeenCalledWith({ lessonName: 'Priya Sharma' }, undefined, 1);
+  speakTextMock.mockClear();
+  await fireEvent.press(view.getByText('Reveal answer'));
+  const listen = view.getByLabelText(`Hear ${phrase.hi}`);
+  const slow = view.getByLabelText(`Hear ${phrase.hi} slowly`);
+  expect(listen.props.accessibilityState).toEqual({ disabled: false });
+  expect(slow.props.accessibilityState).toEqual({ disabled: false });
+
+  await fireEvent.press(listen);
+  expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Priya Sharma' }, undefined, 1);
+  await fireEvent.press(slow);
+  expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Priya Sharma' }, undefined, 0.72);
+  speech.hasOfflineSpeech.mockReturnValue(true);
+});
+
 it('keeps personalized name phrases playable offline in Quick Review via the bundled template clip', async () => {
   jest.clearAllMocks();
   asyncStorage.__store.clear();
   const speech = jest.requireMock('../src/lib/speech') as { hasOfflineSpeech: jest.Mock };
-  speech.hasOfflineSpeech.mockImplementation((text: string) => text === 'मेरा नाम ... है।');
+  speech.hasOfflineSpeech.mockImplementation((text: string) => text === 'मेरा नाम Priya Sharma है।');
   const phrase = { hi: 'मेरा नाम Priya Sharma है।', latin: 'Mera naam Priya Sharma hai.', en: 'My name is Priya Sharma' };
   asyncStorage.__store.set(storageKeys.phrases, JSON.stringify([phrase]));
   const view = await render(<AppStateProvider><ReviewScreen /></AppStateProvider>);

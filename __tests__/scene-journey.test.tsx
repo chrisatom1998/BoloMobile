@@ -31,7 +31,7 @@ const mockAppState = {
   aiConsent: true,
   checkpointScene: mockCheckpointScene,
   clientId: 'client-12345678',
-  learnerProfile: { scriptPreference: 'both' as ScriptPreference, displayName: '' },
+  learnerProfile: { scriptPreference: 'both' as ScriptPreference, displayName: '' } as { scriptPreference: ScriptPreference; displayName: string; ashaNamePlayback?: boolean },
   updateLearnerProfile: jest.fn(),
   markSceneComplete: mockMarkSceneComplete,
   motionPreference: 'gentle' as 'gentle' | 'lively' | 'reduced',
@@ -631,7 +631,7 @@ describe('SceneScreen primary journey', () => {
 
   it('walks a seven-turn lesson through a meaning turn and a missed chat reply', async () => {
     mockSceneId = 'plan-essentials-02';
-    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Chris' };
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, ashaNamePlayback: true, displayName: 'Chris' };
     const scene = getScene(mockSceneId)!;
     const view = await openLesson();
     expect(view.getByLabelText('Turn 1 of 7')).toBeTruthy();
@@ -640,6 +640,7 @@ describe('SceneScreen primary journey', () => {
 
     // What does Asha mean? The line is on screen, the answers are in English, and Translate is held back.
     expect(view.getByText(scene.beats[1]!.prompt)).toBeTruthy();
+    expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Chris' });
     expect(view.getByTestId('scene-asha-line')).toBeTruthy();
     expect(view.queryByTestId('scene-translate')).toBeNull();
     await fireEvent.press(view.getByTestId('scene-choice-1'));
@@ -671,6 +672,8 @@ describe('SceneScreen primary journey', () => {
     await fireEvent.press(view.getByTestId('scene-choice-0'));
     await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
     expect(mockMarkSceneComplete).toHaveBeenCalledWith(mockSceneId, 42, expect.objectContaining({ correct: 5, total: 7 }));
+    await fireEvent.press(view.getByLabelText('Hear Mera naam Chris hai.'));
+    expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Chris' });
     expect(view.getByRole('button', { name: 'Fix my 2 mistakes' })).toBeTruthy();
     expect(view.getByRole('button', { name: /^Next: / })).toBeTruthy();
   });
@@ -1292,9 +1295,11 @@ describe('lesson audit regressions', () => {
     const view = await openLesson();
     expect(view.queryByTestId('scene-word-order')).toBeNull();
     expect(view.getByTestId('scene-name-continue').props.accessibilityState.disabled).toBe(true);
+    expect(speakTextMock).not.toHaveBeenCalled();
     await fireEvent.changeText(view.getByTestId('scene-practice-name'), ' Chris ');
     await fireEvent.press(view.getByTestId('scene-name-continue'));
-    expect(mockAppState.updateLearnerProfile).toHaveBeenCalledWith({ displayName: 'Chris' });
+    expect(mockAppState.updateLearnerProfile).toHaveBeenCalledWith({ displayName: 'Chris', ashaNamePlayback: true });
+    expect(speakTextMock).toHaveBeenCalledWith({ lessonName: 'Chris' });
     expect(view.queryByTestId('scene-name-step')).toBeNull();
     expect(view.getByText('Practicing as Chris')).toBeTruthy();
     await fireEvent.press(view.getByTestId('scene-choice-0'));
@@ -1306,15 +1311,17 @@ describe('lesson audit regressions', () => {
 
   it('skips the name step when a name is saved and lets the learner change it', async () => {
     mockSceneId = 'plan-essentials-02';
-    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Asha' };
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, ashaNamePlayback: true, displayName: 'Asha' };
     const view = await openLesson();
     expect(view.queryByTestId('scene-name-step')).toBeNull();
     expect(view.getByTestId('scene-choice-0').props.accessibilityState.disabled).toBe(false);
     await fireEvent.press(view.getByTestId('scene-change-name'));
+    expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Asha' });
     expect(view.getByTestId('scene-practice-name').props.value).toBe('Asha');
     await fireEvent.changeText(view.getByTestId('scene-practice-name'), 'Chris');
     await fireEvent.press(view.getByTestId('scene-name-continue'));
     expect(view.getByText('Practicing as Chris')).toBeTruthy();
+    expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Chris' });
   });
 
   it('keeps Continue reachable above the keyboard on the name step', async () => {
@@ -1342,7 +1349,7 @@ describe('lesson audit regressions', () => {
 
   it('gives the Change name link a 44pt tap target without growing the text', async () => {
     mockSceneId = 'plan-essentials-02';
-    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Asha' };
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, ashaNamePlayback: true, displayName: 'Asha' };
     const view = await openLesson();
     const change = view.getByTestId('scene-change-name');
     expect(tapTargetHeight(change, view.getByText('Change'))).toBeGreaterThanOrEqual(44);
@@ -1385,15 +1392,57 @@ describe('lesson audit regressions', () => {
     }
   });
 
-  it('keeps offline Listen and Slow enabled for personalized names and plays the bundled template clip', async () => {
-    const speech = jest.requireMock('../src/lib/speech') as { hasOfflineSpeech: jest.Mock };
-    speech.hasOfflineSpeech.mockImplementation((text: string) => text === 'मेरा नाम ... है।');
-    mockAppState.aiConsent = false;
+  it('asks before sending a previously local name and honors the offline choice', async () => {
     mockSceneId = 'plan-essentials-02';
-    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Priya Sharma' };
-
+    mockAppState.learnerProfile.displayName = 'Priya Sharma';
     const view = await openLesson();
+    expect(view.getByTestId('scene-practice-name').props.value).toBe('Priya Sharma');
+    expect(speakTextMock).not.toHaveBeenCalled();
+    await fireEvent.press(view.getByTestId('scene-name-offline'));
+    expect(speakTextMock).toHaveBeenCalledWith('मेरा नाम ... है।');
+    await fireEvent.press(view.getByTestId('scene-listen-slow'));
+    expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।', undefined, 0.72);
+    await fireEvent.press(view.getByTestId('scene-change-name'));
+    await fireEvent.press(view.getByTestId('scene-name-continue'));
+    expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Priya Sharma' });
+  });
+
+  it('keeps offline Listen and Slow when connected coaching is off even for an approved name', async () => {
+    mockSceneId = 'plan-essentials-02';
+    mockAppState.aiConsent = false;
+    mockAppState.learnerProfile = { scriptPreference: 'both', displayName: 'Priya Sharma', ashaNamePlayback: true };
+    const view = await openLesson();
+    expect(speakTextMock).toHaveBeenCalledWith('मेरा नाम ... है।');
     await fireEvent.press(view.getByTestId('scene-choice-0'));
+    await fireEvent.press(view.getByLabelText('Hear the answer'));
+    expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।');
+    await fireEvent.press(view.getByLabelText('Hear the answer slowly'));
+    expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।', undefined, 0.72);
+  });
+
+  it('uses an approved name for Asha playback before and after answering', async () => {
+    const speech = jest.requireMock('../src/lib/speech') as { hasOfflineSpeech: jest.Mock };
+    const phrase = 'मेरा नाम Priya Sharma है।';
+    speech.hasOfflineSpeech.mockImplementation((text: string) => text === phrase);
+    mockAppState.aiConsent = true;
+    mockSceneId = 'plan-essentials-02';
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, ashaNamePlayback: true, displayName: 'Priya Sharma' };
+
+    const view = await render(<SceneScreen />);
+    await fireEvent.press(view.getByTestId('lesson-intro-play-0'));
+    expect(speakTextMock).toHaveBeenCalledWith({ lessonName: 'Priya Sharma' });
+    speakTextMock.mockClear();
+    await fireEvent.press(view.getByTestId('lesson-intro-start'));
+    expect(speakTextMock).toHaveBeenCalledWith({ lessonName: 'Priya Sharma' });
+    await fireEvent.press(view.getByTestId('scene-listen-slow'));
+    expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Priya Sharma' }, undefined, 0.72);
+    await fireEvent.press(view.getByTestId('scene-listen'));
+    expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Priya Sharma' });
+
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    speakTextMock.mockClear();
+    await fireEvent.press(view.getByTestId('scene-recap-listen'));
+    expect(speakTextMock).toHaveBeenCalledWith({ lessonName: 'Priya Sharma' });
 
     const answerAudio = view.getByTestId('scene-tool-strip');
     const listen = within(answerAudio).getByRole('button', { name: 'Hear the answer' });
@@ -1401,11 +1450,23 @@ describe('lesson audit regressions', () => {
     expect(listen.props.accessibilityState).toEqual({ disabled: false });
     expect(slow.props.accessibilityState).toEqual({ disabled: false });
 
-    await fireEvent.press(listen);
-    expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।');
     await fireEvent.press(slow);
-    expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।', undefined, 0.72);
+    expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Priya Sharma' }, undefined, 0.72);
+    await fireEvent.press(listen);
+    expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'Priya Sharma' });
     speech.hasOfflineSpeech.mockReturnValue(true);
+  });
+
+  it('speaks the saved name on resuming the Say it turn and replaying it slowly', async () => {
+    mockSceneId = 'plan-essentials-02';
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, ashaNamePlayback: true, displayName: 'प्रिया' };
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(3) };
+    const view = await openLesson();
+    expect(speakTextMock).toHaveBeenCalledWith({ lessonName: 'प्रिया' });
+    await fireEvent.press(view.getByTestId('scene-say-it-slow'));
+    expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'प्रिया' }, undefined, 0.72);
+    await fireEvent.press(view.getByTestId('scene-say-it-listen'));
+    expect(speakTextMock).toHaveBeenLastCalledWith({ lessonName: 'प्रिया' });
   });
 
   it('omits accessible={false} and uses aria-hidden on decorative portraits on web', async () => {
@@ -1430,7 +1491,7 @@ describe('lesson audit regressions', () => {
 
   it('closes only the mid-lesson Change-name step when tapping X, and updates weakPhrases when the name changes', async () => {
     mockSceneId = 'plan-essentials-02';
-    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName: 'Asha' };
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, ashaNamePlayback: true, displayName: 'Asha' };
     const view = await openLesson();
 
     // Tapping X during mid-lesson Change returns to the turn instead of exiting the lesson.

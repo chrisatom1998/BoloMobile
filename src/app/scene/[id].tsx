@@ -53,19 +53,6 @@ export { RouteErrorBoundary as ErrorBoundary } from '@/components/app-error-boun
 const ASHA_PRAISE = { hi: 'बहुत अच्छा।', latin: 'Bahut achchha.', en: 'Very good.' } as const;
 /** Below this window height Asha's portrait shrinks so the answers stay in view. */
 const COMPACT_STAGE_BELOW = 760;
-const BUNDLED_NAME_TEMPLATE = 'मेरा नाम ... है।';
-const EXACT_NAME_CLIPS = new Set(['मेरा नाम क्रिस है।', 'मेरा नाम एक कमरा है।', BUNDLED_NAME_TEMPLATE]);
-
-/** Maps personalized "मेरा नाम <Name> है।" phrases back to the bundled template clip for offline playback. */
-function lessonAudioText(text: string) {
-  const trimmed = text.trim();
-  if (EXACT_NAME_CLIPS.has(trimmed)) return text;
-  const match = /^मेरा नाम (.+) है[।.]?$/u.exec(trimmed);
-  const slot = match?.[1]?.trim();
-  if (!slot || slot === '...' || slot === '…' || slot.length > 40) return text;
-  if (/(?:^|\s)(?:है|हैं|हूँ|और|लेकिन|क्योंकि|क्या)(?:\s|$)/u.test(slot)) return text;
-  return BUNDLED_NAME_TEMPLATE;
-}
 
 export default function SceneRoute() {
   const { id } = useLocalSearchParams<{ id: string | string[] }>();
@@ -86,6 +73,10 @@ function SceneScreen() {
   const reminder = storedReminder ?? defaultReminderSettings();
   const scriptPreference = learnerProfile?.scriptPreference ?? 'both';
   const [practiceName, setPracticeName] = useState(learnerProfile?.displayName ?? '');
+  // Earlier versions promised that a saved name would stay on the device.
+  // Show the prefilled name step once before using it for connected speech.
+  const [namePlayback, setNamePlayback] = useState(learnerProfile?.ashaNamePlayback);
+  const approvedName = aiConsent && namePlayback ? practiceName.trim() : null;
   const sourceScene = useMemo(() => getScene(sceneId ?? ''), [sceneId]);
   const usesName = sourceScene?.beats.some((beat) => beat.choices.some((choice) => choice.correct && /मेरा नाम (?:\.\.\.|…)/u.test(choice.hi))) ?? false;
   // A turn that practices "My name is …" asks for the name on its own step first, so the lesson screen stays about Hindi.
@@ -94,8 +85,11 @@ function SceneScreen() {
   const scene = useMemo(() => {
     if (!sourceScene || !usesName || !practiceName.trim()) return sourceScene;
     // Proper names are kept exactly as entered, never guessed by transliteration.
-    const personalize = (text: string) => text.replace(/\.\.\.|…/gu, practiceName.trim());
+    const personalize = (text: string) => text.replace(/\.\.\.|…/gu, () => practiceName.trim());
     return { ...sourceScene, beats: sourceScene.beats.map((beat) => ({ ...beat,
+      // In Hear and Say turns Asha models the answer. Leave the chat setup alone.
+      ...(/^मेरा नाम (?:\.\.\.|…)/u.test(beat.npc)
+        ? { npc: personalize(beat.npc), translation: personalize(beat.translation) } : {}),
       prompt: personalize(beat.prompt), tip: personalize(beat.tip),
       choices: beat.choices.map((choice) => /मेरा नाम (?:\.\.\.|…)/u.test(choice.hi)
         ? { ...choice, hi: personalize(choice.hi), latin: personalize(choice.latin), en: personalize(choice.en) } : choice),
@@ -119,7 +113,7 @@ function SceneScreen() {
   }, [scene]);
   const { mode: motionMode, reducedMotion } = useMotionPreference(motionPreference);
   const { elapsedSeconds, reset: resetTimer, touch: touchTimer } = useForegroundTimer();
-  const { audioError, clearAudioError, speak } = useSpeakText();
+  const { audioError, clearAudioError, speak } = useSpeakText(approvedName);
   const savedProgress = scene ? sceneProgress?.[scene.id] : undefined;
   const [legacyCheckpoint, setLegacyCheckpoint] = useState(() => !savedProgress?.attempt && (savedProgress?.lastBeatIndex ?? 0) > 0);
   const savedPosition = savedProgress?.lastBeatIndex ?? 0;
@@ -136,7 +130,7 @@ function SceneScreen() {
   // A fresh lesson opens on its "before you start" page. Picking a saved lesson back up goes straight to its turn.
   const [introOpen, setIntroOpen] = useState(() => !(initialAttempt && (initialBeatIndex > 0 || initialAttempt.total > 0)));
   const currentUsesName = sourceScene?.beats[beatIndex]?.choices.some((choice) => choice.correct && /मेरा नाम (?:\.\.\.|…)/u.test(choice.hi)) ?? false;
-  const needsName = currentUsesName && !practiceName.trim();
+  const needsName = currentUsesName && (!practiceName.trim() || namePlayback === undefined);
   const [attemptId] = useState(() => randomUUID());
   const attemptRef = useRef<SceneAttempt>(initialAttempt ?? { id: attemptId, score: 0, correct: 0, total: 0, weakPhrases: [], seconds: 0, answeredBeatIndex: null, turns: scene?.beats.length });
   const elapsedBeforeResumeRef = useRef(initialAttempt?.seconds ?? 0);
@@ -209,7 +203,7 @@ function SceneScreen() {
       ? `${currentBeat.npc}\n${currentBeat.translation}`
       : currentBeat.npc
     : undefined;
-  const autoPlayKey = scene && npcLine !== undefined ? `${scene.id}:${beatIndex}${review ? `:review-${review.position}` : ''}` : null;
+  const autoPlayKey = scene && npcLine !== undefined ? `${scene.id}:${beatIndex}:${npcLine}${review ? `:review-${review.position}` : ''}` : null;
   // The missing word of a chat reply is worked out from the lesson's own text, before a name is filled in,
   // so the word tiles stay the same whatever the learner is called.
   const sourceBeat = sourceScene?.beats[beatIndex];
@@ -233,7 +227,7 @@ function SceneScreen() {
   // Guided Starter and Beginner lessons set the scene in long Hindi narration, well above the level they teach.
   const englishFirstSetup = Boolean(guidedLesson) && (scene?.level === 'Starter' || scene?.level === 'Beginner');
 
-  // Auto-play is ambient audio, so failures stay silent: the learner can retry with the Hear Asha button.
+  // Show playback errors for the name the learner asked to hear. Other autoplay is ambient.
   // English-first lessons skip it: their above-level Hindi narration plays only when the learner taps Listen.
   // A hear-first turn is the exception: Asha's line there is the short phrase being taught.
   useEffect(() => {
@@ -248,8 +242,9 @@ function SceneScreen() {
     // Marked only once playback actually starts, so a beat skipped for missing
     // consent or pronunciation activity still speaks when the effect re-runs.
     autoPlayedBeatRef.current = autoPlayKey;
-    void speakText(situationPromptSpeech).catch(() => {});
-  }, [aiConsent, autoPlayKey, done, englishFirstSetup, hearFirst, introOpen, nameStepOpen, needsName, npcLine, pronunciationBusy, resolution, situationPromptSpeech]);
+    if (currentUsesName && hearFirst) void speak(situationPromptSpeech);
+    else void speakText(situationPromptSpeech).catch(() => {});
+  }, [aiConsent, autoPlayKey, currentUsesName, done, englishFirstSetup, hearFirst, introOpen, nameStepOpen, needsName, npcLine, pronunciationBusy, resolution, situationPromptSpeech, speak]);
 
   // Stable so the speaking turn's effect does not re-run on every render of the lesson.
   const reportMicrophone = useCallback((active: boolean) => setPronunciationBusy(active), []);
@@ -348,10 +343,9 @@ function SceneScreen() {
     : '';
 
   function play(text: string, playbackRate = 1) {
-    const audioText = lessonAudioText(text);
-    if ((!aiConsent && !hasOfflineSpeech(audioText)) || pronunciationBusy) return;
-    if (playbackRate === 1) void speak(audioText);
-    else void speak(audioText, undefined, playbackRate);
+    if ((!aiConsent && !hasOfflineSpeech(text)) || pronunciationBusy) return;
+    if (playbackRate === 1) void speak(text);
+    else void speak(text, undefined, playbackRate);
   }
 
   /** One turn per phrase still to fix: the turn it was missed on, else the first turn that practices it. */
@@ -380,7 +374,6 @@ function SceneScreen() {
     if (attemptRef.current.answeredBeatIndex === beatIndex) return;
     touchTimer();
     setStreak((count) => (isCorrect ? count + 1 : 0));
-    if (currentUsesName) updateLearnerProfile?.({ displayName: practiceName.trim() });
     const previous = attemptRef.current;
     const attempt = { ...previous, score: previous.score + (isCorrect ? 50 : 0), correct: previous.correct + Number(isCorrect), total: previous.total + 1,
       weakPhrases: isCorrect ? previous.weakPhrases : [...new Set([...previous.weakPhrases, target.hi])],
@@ -630,7 +623,7 @@ function SceneScreen() {
   const practicedPhrases = activeScene.beats
     .flatMap((practiced) => practiced.choices.filter((choice) => choice.correct))
     .filter((phrase, index, all) => all.findIndex((other) => other.hi === phrase.hi) === index);
-  const canPlayPhrase = (hi: string) => (aiConsent || hasOfflineSpeech(lessonAudioText(hi))) && !pronunciationBusy;
+  const canPlayPhrase = (hi: string) => (aiConsent || hasOfflineSpeech(hi)) && !pronunciationBusy;
 
   if (done) {
     const stillMissed = (hi: string) => weakPhrases.includes(hi) && !fixedPhrases.includes(hi);
@@ -721,12 +714,12 @@ function SceneScreen() {
   if (nameStepOpen || needsName) {
     const editingName = nameStepOpen && !needsName;
     const draft = nameDraft.trim();
-    const saveName = () => {
+    const saveName = (withAsha: boolean) => {
       if (!draft) return;
       hapticSelect();
       const previousName = practiceName.trim();
       if (previousName && previousName !== draft && sourceScene) {
-        const personalizeFor = (name: string) => (text: string) => text.replace(/\.\.\.|…/gu, name);
+        const personalizeFor = (name: string) => (text: string) => text.replace(/\.\.\.|…/gu, () => name);
         const oldPersonalize = personalizeFor(previousName);
         const newPersonalize = personalizeFor(draft);
         const renamedPhrases = new Map<string, string>();
@@ -744,8 +737,10 @@ function SceneScreen() {
           checkpointScene?.(activeScene.id, progressBeatRef.current, { ...attemptRef.current, seconds: elapsedBeforeResumeRef.current + elapsedSeconds() });
         }
       }
+      if (namePlayback !== withAsha || previousName !== draft) autoPlayedBeatRef.current = null;
       setPracticeName(draft);
-      updateLearnerProfile?.({ displayName: draft });
+      setNamePlayback(withAsha);
+      updateLearnerProfile?.({ displayName: draft, ashaNamePlayback: aiConsent ? withAsha : undefined });
       setNameStepOpen(false);
     };
     const closeNameStep = () => {
@@ -789,7 +784,7 @@ function SceneScreen() {
               autoFocus
               maxLength={40}
               onChangeText={setNameDraft}
-              onSubmitEditing={saveName}
+              onSubmitEditing={aiConsent ? undefined : () => saveName(false)}
               placeholder="Your name"
               placeholderTextColor={colors.muted}
               returnKeyType="done"
@@ -798,21 +793,29 @@ function SceneScreen() {
               textContentType="givenName"
               value={nameDraft}
             />
+            {!aiConsent ? <AiConsentGate compact={{ body: 'To hear Asha say your name, turn on connected coaching.' }} /> : null}
           </View>
         </ScrollView>
         <View style={[styles.nameStepFooter, { paddingBottom: insets.bottom + spacing.md }]}>
-          <Text style={styles.nameStepNote}>Stays on this device.</Text>
+          <Text style={styles.nameStepNote}>{aiConsent
+            ? 'Asha can say your name in lessons and saved phrases. Bolo sends the sentence with your name to OpenAI.'
+            : 'Offline, say your name in the pause.'}</Text>
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ disabled: !draft }}
             disabled={!draft}
-            onPress={saveName}
+            onPress={() => saveName(aiConsent)}
             style={[sharedStyles.primaryButton, !draft && styles.disabled]}
             testID="scene-name-continue"
           >
-            <Text style={sharedStyles.primaryButtonText}>Continue</Text>
+            <Text style={sharedStyles.primaryButtonText}>{aiConsent ? 'Hear my name with Asha' : 'Continue'}</Text>
             <ChevronRight color={colors.white} size={18} />
           </Pressable>
+          {aiConsent ? (
+            <Pressable accessibilityRole="button" disabled={!draft} onPress={() => saveName(false)} style={styles.nameOffline} testID="scene-name-offline">
+              <Text style={styles.nameRowLink}>Practice with a pause instead</Text>
+            </Pressable>
+          ) : null}
         </View>
         <StatusBarScrim />
       </KeyboardAvoidingView>
@@ -820,7 +823,7 @@ function SceneScreen() {
   }
 
   const ashaAudioDisabled = (!aiConsent && !hasOfflineSpeech(beat.npc)) || pronunciationBusy;
-  const answerAudioDisabled = (!aiConsent && !hasOfflineSpeech(lessonAudioText(target.hi))) || pronunciationBusy;
+  const answerAudioDisabled = (!aiConsent && !hasOfflineSpeech(target.hi)) || pronunciationBusy;
   const ashaListenHint = !aiConsent && !hasOfflineSpeech(beat.npc)
     ? 'Agree to connected AI processing to enable this voice.'
     : pronunciationBusy
@@ -832,8 +835,8 @@ function SceneScreen() {
         : 'Plays bundled Hindi lesson audio offline.';
 
   // In a hear or say turn Asha speaks the target phrase itself, so show it the way the answer shows it (with the learner's name in place).
-  const ashaSaysTarget = sourceBeat?.choices.some((choice) => choice.correct && choice.hi === beat.npc) === true;
-  const ashaLine = ashaSaysTarget ? target.hi : beat.npc;
+  const ashaSaysTarget = target.hi === beat.npc;
+  const ashaLine = beat.npc;
   const ashaLatin = ashaSaysTarget ? target.latin : undefined;
   const ashaTranslation = ashaSaysTarget ? target.en : beat.translation;
 
@@ -1224,7 +1227,7 @@ function SceneScreen() {
           <View style={styles.nameRow}>
             <Text numberOfLines={1} style={styles.nameRowText}>Practicing as {practiceName.trim()}</Text>
             {/* hitSlop lifts the 13pt link to a 44pt target without changing how it looks. */}
-            <Pressable accessibilityLabel="Change your practice name" accessibilityRole="button" hitSlop={14} onPress={() => { setNameDraft(practiceName); setNameStepOpen(true); }} testID="scene-change-name">
+            <Pressable accessibilityLabel="Change your practice name" accessibilityRole="button" hitSlop={14} onPress={() => { void stopSpeaking(); setNameDraft(practiceName); setNameStepOpen(true); }} testID="scene-change-name">
               <Text style={styles.nameRowLink}>Change</Text>
             </Pressable>
           </View>
@@ -1262,7 +1265,7 @@ function SceneScreen() {
           />
         ) : sayTurn ? (
           <SayItTurn
-            audioDisabled={answerAudioDisabled && !pronunciationBusy ? true : !aiConsent && !hasOfflineSpeech(lessonAudioText(target.hi))}
+            audioDisabled={!aiConsent && !hasOfflineSpeech(target.hi)}
             disabled={resolution !== null || needsName}
             key={`say-it-${activeScene.id}-${turnKey}-${target.hi}-${retryNonce}`}
             onActivityChange={reportMicrophone}
@@ -1462,6 +1465,7 @@ const useStyles = makeStyles((c) => ({
   nameStepAsha: { width: 64, height: 64, borderRadius: radius.pill, borderColor: c.gold, borderWidth: 2, backgroundColor: c.brandSoft },
   nameStepTitle: { ...type.display, color: c.ink },
   nameStepBody2: { ...type.body, color: c.muted },
+  nameOffline: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   nameStepNote: { ...type.caption, color: c.muted },
   nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
   nameRowText: { ...type.caption, flexShrink: 1, color: c.muted, fontWeight: '600' },

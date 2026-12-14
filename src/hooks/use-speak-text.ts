@@ -15,7 +15,7 @@ type SpeakOptions = [
   normalizeGeneratedChatReply?: boolean,
 ];
 
-export function useSpeakText() {
+export function useSpeakText(approvedLessonName?: string | null) {
   const [audioError, setAudioError] = useState('');
   const mountedRef = useRef(true);
 
@@ -35,6 +35,15 @@ export function useSpeakText() {
   const speak = useCallback(async (text: string, ...options: SpeakOptions): Promise<boolean> => {
     setAudioError('');
     try {
+      if (approvedLessonName && text === `मेरा नाम ${approvedLessonName} है।`) {
+        return await speakText({ lessonName: approvedLessonName }, ...options);
+      }
+      // Name-aware screens must never send an unapproved or previously saved
+      // name, even if punctuation prevents the normal offline lookup.
+      if (approvedLessonName !== undefined && /^मेरा नाम .+ है।$/u.test(text)
+        && text !== 'मेरा नाम क्रिस है।' && text !== 'मेरा नाम एक कमरा है।') {
+        return await speakText('मेरा नाम ... है।', ...options);
+      }
       return await speakText(text, ...options);
     } catch (error) {
       if (mountedRef.current && !options[0]?.aborted) {
@@ -42,7 +51,7 @@ export function useSpeakText() {
       }
       return false;
     }
-  }, []);
+  }, [approvedLessonName]);
 
   return { audioError, clearAudioError, speak };
 }

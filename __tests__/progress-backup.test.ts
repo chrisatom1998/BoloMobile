@@ -55,6 +55,16 @@ function backupJson(mutate: (backup: Record<string, any>) => void = () => undefi
 }
 
 describe('progress backup', () => {
+  it('never exports or restores permission to speak a name', () => {
+    const state = fullState();
+    state.learnerProfile.ashaNamePlayback = true;
+    const backup = createProgressBackup(state);
+    expect(backup.data.learnerProfile.ashaNamePlayback).toBeUndefined();
+    backup.data.learnerProfile.ashaNamePlayback = true;
+    const parsed = parseProgressBackup(JSON.stringify(backup));
+    expect(parsed.ok && parsed.backup.data.learnerProfile.ashaNamePlayback).toBeUndefined();
+  });
+
   it('round-trips learning progress through a versioned backup', () => {
     const state = fullState();
     const parsed = parseProgressBackup(serializeProgressBackup(state, new Date('2026-10-05T12:00:00.000Z')));

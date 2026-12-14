@@ -281,6 +281,7 @@ export function sanitizeLearnerProfile(value: string | null): LearnerProfile {
   const profile = parsed as Partial<LearnerProfile>;
   return {
     ...(typeof profile.displayName === 'string' && profile.displayName.trim() ? { displayName: profile.displayName.trim().slice(0, 40) } : {}),
+    ...(typeof profile.ashaNamePlayback === 'boolean' ? { ashaNamePlayback: profile.ashaNamePlayback } : {}),
     phrasePlaybackRate: [0.1, 0.25, 0.5, 0.75, 1].includes(profile.phrasePlaybackRate ?? 1) ? profile.phrasePlaybackRate ?? 1 : 1,
     completed: profile.completed === true,
     level: profile.level === 'beginner' || profile.level === 'intermediate' ? profile.level : 'new',
