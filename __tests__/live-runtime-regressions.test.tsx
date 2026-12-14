@@ -2096,6 +2096,20 @@ describe('offline capture and queued reports', () => {
     await view.unmount();
   });
 
+  it('drops the Chat mic continuation when the microphone is denied, so a later Voice call starts fresh', async () => {
+    chatArchive.archiveAshaChat.mockClear();
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
+    await fireEvent.press(view.getByTestId('composer-mic-toggle'));
+    await fireVoiceMock(view, 'Show microphone denied');
+    await act(async () => {
+      await mockVoiceButtonProps.onConnectionStart?.(new AbortController().signal);
+    });
+    expect(chatArchive.archiveAshaChat).toHaveBeenCalledTimes(1);
+    expect(mockVoiceButtonProps.getHistory?.()).toBeUndefined();
+    await view.unmount();
+  });
+
   it('New chat saves the chat to Chat history, empties the screen, and keeps saved chats', async () => {
     chatArchive.archiveAshaChat.mockClear();
     chatArchive.deleteAllAshaChats.mockClear();

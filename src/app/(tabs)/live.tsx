@@ -268,6 +268,17 @@ export default function LiveScreen() {
     if (voice.realtimeStatusRef.current === 'disconnected') continueChatOnConnectRef.current = activeMode === 'chat';
     invokeComposerMic();
   }, [activeMode, composerMicDisabled, invokeComposerMic, voice.realtimeStatusRef]);
+  // A start the mic check denies, fails, or abandons (the learner leaves) must not carry the
+  // intent to a later call started from Voice.
+  const setMicrophonePhase = voice.setMicrophonePhase;
+  const updateMicrophonePhase = useCallback((phase: Parameters<typeof setMicrophonePhase>[0]) => {
+    if (phase === 'denied') continueChatOnConnectRef.current = false;
+    setMicrophonePhase(phase);
+  }, [setMicrophonePhase]);
+  const showVoiceError = useCallback((...args: Parameters<typeof showRealtimeError>) => {
+    continueChatOnConnectRef.current = false;
+    showRealtimeError(...args);
+  }, [showRealtimeError]);
   const getContinuedChatHistory = useCallback(() => (
     continuingChatRef.current ? chatHistoryRef.current.map(({ role, text }) => ({ role, text })) : undefined
   ), []);
@@ -285,6 +296,7 @@ export default function LiveScreen() {
     resetPracticeTimer();
     return () => {
       isFocusedRef.current = false;
+      continueChatOnConnectRef.current = false;
       setScreenFocused(false);
       abortReplySpeech();
       disconnectFloatingIfNotMinimized();
@@ -346,7 +358,7 @@ export default function LiveScreen() {
   useEffect(() => {
     if (!floatingAvailable) return undefined;
     setFloatingListeners({
-      onError: showRealtimeError,
+      onError: showVoiceError,
       getHistory: getContinuedChatHistory,
       onConnectionStart: startNewConversation,
       onSessionEvent: handleSessionEvent,
@@ -354,7 +366,7 @@ export default function LiveScreen() {
       onTranscriptSnapshot: recordLiveSnapshot,
     });
     return () => setFloatingListeners(null);
-  }, [floatingAvailable, getContinuedChatHistory, handleSessionEvent, recordLiveSnapshot, setFloatingListeners, showRealtimeError, startNewConversation, updateLiveTranscript]);
+  }, [floatingAvailable, getContinuedChatHistory, handleSessionEvent, recordLiveSnapshot, setFloatingListeners, showVoiceError, startNewConversation, updateLiveTranscript]);
 
   const rememberSelectedChatText = useCallback((messageId: string, selection: { sourceText: string; text: string }) => {
     const pendingClear = selectionClearTimersRef.current.get(messageId);
@@ -558,12 +570,12 @@ export default function LiveScreen() {
       setError={setError}
       setHideSuggestionsChipWidth={setHideSuggestionsChipWidth}
       setLanguageMenuOpen={setLanguageMenuOpen}
-      setMicrophonePhase={voice.setMicrophonePhase}
+      setMicrophonePhase={updateMicrophonePhase}
       setScrolledCompact={setScrolledCompact}
       setSuggestionsOpen={setSuggestionsOpen}
       setWordDefinitionPhrase={setWordDefinitionPhrase}
       setWordSheetVisible={setWordSheetVisible}
-      showRealtimeError={showRealtimeError}
+      showRealtimeError={showVoiceError}
       speak={speak}
       speechCaption={voice.speechCaption}
       startNewConversation={startNewConversation}
