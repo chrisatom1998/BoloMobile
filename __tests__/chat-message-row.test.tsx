@@ -449,6 +449,7 @@ describe('ChatMessageRow Repeat and Slower', () => {
     'Hi! Let’s practice Hindi at normal speed.',
     'Say "How are you?"',
     'The phone rang. Try the main line again.',
+    'Great job, Kris! Try that again.',
   ])('skips English coaching even in Hindi mode: %s', async (text) => {
     const { view } = await renderRow({ ...legacyMessage, language: 'hi', text }, 'both');
     expect(view.queryByTestId('chat-replay-asha-1')).toBeNull();

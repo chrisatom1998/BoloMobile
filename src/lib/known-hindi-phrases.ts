@@ -36,7 +36,7 @@ function phraseIndexes() {
   // Voice captions can contain only Latin letters. Reuse lesson spellings, but
   // filter out shared words like "main", names and English loanwords.
   const romanizedWords = new Set<string>();
-  const englishWords = new Set(['band', 'bees', 'cafe', 'gala', 'gale', 'karate', 'mere', 'pate', 'rang', 'root', 'speed', 'teen', 'thee']);
+  const englishWords = new Set(['band', 'bees', 'cafe', 'gala', 'gale', 'karate', 'kris', 'mere', 'pate', 'rang', 'root', 'speed', 'teen', 'thee']);
   const addWords = (latin: string, english: string) => {
     for (const word of latinWords(latin)) {
       if (word.length >= 4) romanizedWords.add(word);
