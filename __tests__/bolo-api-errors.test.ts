@@ -149,13 +149,66 @@ describe('Bolo API shared failure boundary', () => {
     caller.abort();
     expect(await canceled).toMatchObject({ kind: 'aborted', message: 'The request was canceled.' });
 
-    // Timeout: our own 30 s deadline fired during the body read.
+    // Timeout: a stalled first try (20 s) gets one retry, whose 30 s deadline then fires.
+    (globalThis.fetch as jest.Mock).mockClear();
     jest.useFakeTimers();
     const timedOut = sendMobileChat(input).catch((cause: unknown) => cause);
-    await Promise.resolve();
-    await Promise.resolve();
-    jest.advanceTimersByTime(30_000);
+    await jest.advanceTimersByTimeAsync(20_000);
+    await jest.advanceTimersByTimeAsync(30_000);
     expect(await timedOut).toMatchObject({ kind: 'timeout', message: 'The request timed out. Check your connection and try again.' });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a typed Asha message once when the first try stalls or drops', async () => {
+    const reply = { transcript: 'Help me practice Hindi.', reply: 'Chaliye shuru karte hain.', language: 'en' };
+    // Stalled first try: no answer within 20 s, then the retry answers.
+    jest.useFakeTimers();
+    let calls = 0;
+    globalThis.fetch = jest.fn((_url: string, init?: RequestInit) => {
+      calls += 1;
+      if (calls === 1) return new Promise<never>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(abortError()), { once: true }));
+      return Promise.resolve(response({ ok: true, status: 200, payload: reply }));
+    }) as unknown as typeof fetch;
+    const stalled = sendMobileChat(input);
+    await jest.advanceTimersByTimeAsync(20_000);
+    await expect(stalled).resolves.toMatchObject({ reply: 'Chaliye shuru karte hain.' });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    jest.useRealTimers();
+
+    // Dropped first try (stale connection), then the retry answers.
+    calls = 0;
+    globalThis.fetch = jest.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError('Network request failed');
+      return response({ ok: true, status: 200, payload: reply });
+    }) as unknown as typeof fetch;
+    await expect(sendMobileChat(input)).resolves.toMatchObject({ reply: 'Chaliye shuru karte hain.' });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+
+    // A server answer, even an error, is final: no retry.
+    globalThis.fetch = jest.fn(async () => response({ ok: false, status: 502, payload: { error: 'Mira is temporarily unavailable.' } })) as unknown as typeof fetch;
+    await expect(sendMobileChat(input)).rejects.toMatchObject({ kind: 'http', status: 502 });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries starting a live call once only when the connection drops before reaching the server', async () => {
+    const answer = { answerSdp: offerSdp, sessionId: 'session-1' };
+    let calls = 0;
+    globalThis.fetch = jest.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError('Network request failed');
+      return response({ ok: true, status: 200, payload: answer });
+    }) as unknown as typeof fetch;
+    await expect(createLiveCall({ clientId: 'client-12345678', offerSdp, responseLanguage: 'en' })).resolves.toMatchObject({ sessionId: 'session-1' });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+
+    // A timeout may have started a session upstream, so it is not repeated.
+    jest.useFakeTimers();
+    installPendingFetch();
+    const timedOut = createLiveCall({ clientId: 'client-12345678', offerSdp, responseLanguage: 'en' }).catch((cause: unknown) => cause);
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(await timedOut).toMatchObject({ kind: 'timeout' });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
   it('rejects a 2xx response that fails validation as an invalid payload', async () => {
@@ -225,7 +278,8 @@ describe('Bolo API shared failure boundary', () => {
   it('aborts at the 30-second request deadline as a timeout', async () => {
     jest.useFakeTimers();
     const pending = installPendingFetch();
-    const request = sendMobileChat(input);
+    // Typed chat retries a stalled first try (covered above), so a single-shot request shows the shared deadline.
+    const request = reportGeneratedMessage({ clientId: 'client-12345678', message: 'A reply', reason: 'incorrect_or_misleading' });
     let settled = false;
     void request.then(
       () => { settled = true; },

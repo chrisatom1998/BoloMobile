@@ -177,6 +177,16 @@ describe('connected coaching contract', () => {
     expect(hindi.responseLanguage).toBe('hi');
   });
 
+  it('keeps a long typed message within the server’s 500-character limit', () => {
+    const long = 'I want to tell the waiter that I am not hungry right now, but I would like some tea and maybe a small snack later, and also how to ask politely for the bill when we are done eating.';
+    const payload = buildMobileChatPayload({ text: long, messages: [], clientId: 'client-12345678', responseLanguage: 'en' });
+    expect(expectDefined(payload.text).length).toBeLessThanOrEqual(500);
+    expect(payload.text).toBe(long);
+    expect(payload.responseLanguage).toBe('en');
+    const max = buildMobileChatPayload({ text: 'a'.repeat(600), messages: [], clientId: 'client-12345678', responseLanguage: 'hi' });
+    expect(max.text).toHaveLength(500);
+  });
+
   it('never instructs Asha away from Devanagari in either response language', () => {
     const instructions = (['en', 'hi'] as const).map((responseLanguage) => expectDefined(buildMobileChatPayload({
       text: 'How do I say thank you?',
@@ -193,7 +203,7 @@ describe('connected coaching contract', () => {
     }
   });
 
-  it('keeps the full maximum-length learner message when a response-language instruction is added', () => {
+  it('keeps the full maximum-length learner message, dropping the instruction the server has no room for', () => {
     const learnerText = 'x'.repeat(500);
     const payload = buildMobileChatPayload({
       text: `  ${learnerText}  `,
@@ -202,7 +212,9 @@ describe('connected coaching contract', () => {
       responseLanguage: 'hi',
     });
 
-    expect(payload.text).toBe(`You are Asha, a calm Hindi conversation coach. Respond in natural Hindi written in Devanagari. Use standard Indian Hindi vocabulary and phrasing. Check factual claims and calculations before answering; compute prices and change carefully. ${learnerText}`);
+    // The deployed /api/mobile-chat answers 400 "Message is too long." past 500 characters.
+    expect(payload.text).toBe(learnerText);
+    expect(payload.responseLanguage).toBe('hi');
   });
 
   it('rejects a malformed successful response instead of passing it to the UI', async () => {

@@ -11,6 +11,10 @@ import { observe } from '@/lib/observability';
 
 const FALLBACK_API_URL = 'https://api-v2.appdeploy.ai/app/74e39779183cf78fed';
 const REQUEST_TIMEOUT_MS = 30_000;
+// A typed Asha reply normally lands in about 4 s. A first try that stalls far past
+// that is usually a dropped connection or a stuck upstream call, so it gets one
+// quick retry instead of leaving the learner on a 30 s spinner and an error.
+const MOBILE_CHAT_FIRST_TRY_TIMEOUT_MS = 20_000;
 const OFFLINE_MESSAGE = 'Bolo is unavailable right now. Check your connection and try again.';
 const TIMEOUT_MESSAGE = 'The request timed out. Check your connection and try again.';
 const CANCELED_MESSAGE = 'The request was canceled.';
@@ -253,6 +257,7 @@ async function post<T>(
   validate: (value: unknown) => value is T,
   signal?: AbortSignal,
   baseUrl = getBoloApiUrl(),
+  timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const startedAt = Date.now();
   const controller = new AbortController();
@@ -260,7 +265,7 @@ async function post<T>(
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, REQUEST_TIMEOUT_MS);
+  }, timeoutMs);
   const abort = () => controller.abort();
   if (signal?.aborted) controller.abort();
   else signal?.addEventListener('abort', abort, { once: true });
@@ -327,8 +332,11 @@ export function buildMobileChatPayload(input: MobileChatInput) {
       ? 'You are Asha, a calm Hindi conversation coach. Respond in English. Write every Hindi word or phrase in Devanagari so speech synthesis follows Hindi phonetics, and include a short Latin transliteration in parentheses only when it helps the learner. Check factual claims and calculations before answering; compute prices and change carefully. '
       : '';
   const text = input.text?.trim().slice(0, MAX_MOBILE_CHAT_TEXT_CHARACTERS);
+  // The server rejects any text over 500 characters, instruction included. A long
+  // message goes without the instruction; responseLanguage still sets the language.
+  const instructed = `${responseInstruction}${text ?? ''}`;
   return {
-    text: text ? `${responseInstruction}${text}` : undefined,
+    text: text ? (instructed.length <= MAX_MOBILE_CHAT_TEXT_CHARACTERS ? instructed : text) : undefined,
     audioBase64: input.audioBase64,
     mimeType: input.mimeType,
     // The deployed API still expects its legacy assistant discriminator.
@@ -347,7 +355,15 @@ export function buildMobileChatPayload(input: MobileChatInput) {
 }
 
 export async function sendMobileChat(input: MobileChatInput, signal?: AbortSignal): Promise<MobileChatResponse> {
-  const result = await post('/api/mobile-chat', buildMobileChatPayload(input), isMobileChatResponse, signal);
+  const payload = buildMobileChatPayload(input);
+  let result: MobileChatResponse;
+  try {
+    result = await post('/api/mobile-chat', payload, isMobileChatResponse, signal, getBoloApiUrl(), MOBILE_CHAT_FIRST_TRY_TIMEOUT_MS);
+  } catch (error) {
+    // Chat keeps no server state, so a stalled or dropped first try is safe to send once more.
+    if (signal?.aborted || !isOfflineBoloApiError(error)) throw error;
+    result = await post('/api/mobile-chat', payload, isMobileChatResponse, signal);
+  }
   return normalizeMobileChatResponse(result);
 }
 
@@ -502,7 +518,7 @@ export async function createLiveCall(input: LiveCallInput, signal?: AbortSignal)
     return Promise.reject(new BoloApiError('Bolo could not start this live voice session.', { kind: 'invalid_payload' }));
   }
   const context = sanitizeLiveCallContext(input.context);
-  return post('/api/live-call', {
+  const body = {
     clientId: input.clientId,
     offerSdp: input.offerSdp,
     responseLanguage: input.responseLanguage,
@@ -513,7 +529,17 @@ export async function createLiveCall(input: LiveCallInput, signal?: AbortSignal)
     ...(input.clientTools === true
       ? { clientTools: true, ...(input.inlineCorrections === false ? {} : { inlineCorrections: true }) }
       : {}),
-  }, isLiveCallResponse, signal, getBoloLiveApiUrl());
+  };
+  const baseUrl = getBoloLiveApiUrl();
+  try {
+    return await post('/api/live-call', body, isLiveCallResponse, signal, baseUrl);
+  } catch (error) {
+    // A connection that went stale while the phone sat idle fails at once. That try
+    // never reached the server, so one more is safe. A timeout may have started a
+    // session upstream, so it is not repeated.
+    if (signal?.aborted || boloApiErrorKind(error) !== 'network') throw error;
+    return post('/api/live-call', body, isLiveCallResponse, signal, baseUrl);
+  }
 }
 
 export function requestAiVoiceAudio(text: string, signal?: AbortSignal, language?: AshaResponseLanguage) {
