@@ -25,7 +25,8 @@ const mockAppState = {
   sceneProgress: {} as Record<string, {
     completions: number;
     lastBeatIndex?: number;
-    attempt?: { turns: number; total: number };
+    attempt?: { turns: number; total: number; skippedBeats?: number[] };
+    weakPhrases?: string[];
     lastPracticedAt?: string | null;
   }>,
   setGoal: mockSetGoal,
@@ -279,6 +280,20 @@ describe('HomeScreen primary journey', () => {
     expect(view.getByText('A warm hello')).toBeTruthy();
     await fireEvent.press(view.getByLabelText('Review 7 phrases'));
     expect(mockRouterPush).toHaveBeenCalledWith('/review');
+  });
+
+  it('offers unbookmarked review alongside Continue after a skipped speaking turn', async () => {
+    mockAppState.phrases = [];
+    mockAppState.sceneProgress = {
+      chai: { completions: 1, weakPhrases: ['एक चाय दीजिए।'] },
+      'plan-essentials-01': { completions: 0, lastBeatIndex: 2, attempt: { turns: 3, total: 1, skippedBeats: [1] } },
+    };
+    const view = await render(<HomeScreen />);
+    expect(view.getByText('Continue')).toBeTruthy();
+    await fireEvent.press(view.getByLabelText('Review 1 phrase'));
+    expect(mockRouterPush).toHaveBeenLastCalledWith('/review');
+    await fireEvent.press(view.getByTestId('today-next-step'));
+    expect(mockRouterPush).toHaveBeenLastCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-01', entry: 'start' } });
   });
 
   it('keeps the review row available after today’s first review if another phrase is due', async () => {

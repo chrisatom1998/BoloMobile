@@ -635,6 +635,69 @@ describe('SceneScreen primary journey', () => {
     expect(mockCheckpointScene).not.toHaveBeenCalled();
   });
 
+  it('resumes after a skip, excludes it from accuracy, and still offers the speaking turn for practice', async () => {
+    mockSceneId = 'plan-essentials-01';
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(1, { correct: 1, score: 50 }) };
+    const start = await openLesson();
+    await fireEvent.press(start.getByTestId('scene-say-it-skip'));
+    await fireEvent.press(start.getByRole('button', { name: 'Continue' }));
+    const attempt = mockCheckpointScene.mock.lastCall![2] as SceneAttempt;
+    expect(attempt).toMatchObject({ total: 1, correct: 1, weakPhrases: [], skippedBeats: [1] });
+    await start.unmount();
+    mockAppState.sceneProgress = { [mockSceneId]: { lastBeatIndex: 2, attempt } };
+    const view = await openLesson();
+    expect(view.getByLabelText('Turn 3 of 3')).toBeTruthy();
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+    expect(mockMarkSceneComplete).toHaveBeenCalledWith(mockSceneId, expect.any(Number),
+      expect.objectContaining({ correct: 2, total: 2, score: 100, weakPhrases: [] }));
+    expect(view.getByText('2 of 2')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Practice 1 phrase' })).toBeTruthy();
+    await fireEvent.press(view.getByTestId('scene-completion-fix'));
+    expect(view.getByTestId('scene-say-it')).toBeTruthy();
+    expect(view.getByTestId('scene-review-note').props.children).not.toMatch(/missed/u);
+  });
+
+  it('continues from Preview after a skip without losing earlier practice or counting the skip', async () => {
+    mockEntry = 'preview';
+    mockSceneId = 'plan-essentials-01';
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(2, { total: 1, correct: 1, skippedBeats: [1], seconds: 31 }) };
+    const view = await render(<SceneScreen />);
+    expect(view.getByTestId('lesson-intro')).toBeTruthy();
+    await fireEvent.press(view.getByText('Continue'));
+    expect(view.getByLabelText('Turn 3 of 3')).toBeTruthy();
+    await view.unmount();
+    expect(mockCheckpointScene).toHaveBeenCalledWith(mockSceneId, 2, expect.objectContaining({
+      seconds: 73, total: 1, skippedBeats: [1],
+    }));
+  });
+
+  it('prioritizes the actual missed turn when the same phrase was skipped earlier', async () => {
+    mockSceneId = 'plan-essentials-01';
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(2, { total: 1, correct: 1, skippedBeats: [1] }) };
+    const view = await openLesson();
+    await fireEvent.press(view.getByTestId('scene-choice-1'));
+    await fireEvent.press(view.getByRole('button', { name: 'Show answer' }));
+    await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+    await fireEvent.press(view.getByTestId('scene-completion-fix'));
+    expect(view.getByTestId('scene-gap-tray')).toBeTruthy();
+  });
+
+  it('changes the gap on a repeat but holds it steady for a retry', async () => {
+    mockSceneId = 'plan-essentials-04';
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(6) };
+    const first = await openLesson();
+    const firstLabel = first.getByTestId('scene-chat-reply').props.accessibilityLabel;
+    await first.unmount();
+    mockAppState.sceneProgress = { [mockSceneId]: { ...resumeAt(6), completions: 1 } };
+    const view = await openLesson();
+    const nextLabel = view.getByTestId('scene-chat-reply').props.accessibilityLabel;
+    expect(nextLabel).not.toBe(firstLabel);
+    await fireEvent.press(view.getByTestId('scene-choice-1'));
+    await fireEvent.press(view.getByRole('button', { name: 'Try again' }));
+    expect(view.getByTestId('scene-chat-reply').props.accessibilityLabel).toBe(nextLabel);
+  });
+
   it('lets the learner skip or type the speaking turn, and retry a typed miss', async () => {
     mockSceneId = 'plan-essentials-01';
     mockAppState.sceneProgress = { [mockSceneId]: resumeAt(1, { correct: 1 }) };
@@ -1063,6 +1126,51 @@ describe('SceneScreen primary journey', () => {
       pathname: '/scene/[id]',
       params: { id: 'plan-essentials-02' },
     });
+  });
+
+  it('works a past missed phrase into lesson chat without giving away its answer', async () => {
+    mockSceneId = 'plan-essentials-01';
+    const chai = { completions: 1, lastBeatIndex: 0, weakPhrases: ['Private text', 'एक चाय दीजिए।'] };
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(2), chai };
+    const view = await openLesson();
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+    await fireEvent.press(view.getByRole('button', { name: 'Chat with Asha about it' }));
+    const { takePendingLessonChat } = jest.requireActual('../src/lib/lesson-chat-handoff') as typeof import('../src/lib/lesson-chat-handoff');
+    const opener = takePendingLessonChat();
+    expect(opener).toMatch(/A warm hello.*new situation.*tea.*नमस्ते/u);
+    expect(opener).not.toMatch(/Private text|एक चाय दीजिए/u);
+  });
+
+  it.each(['Alex', ''])('restores a missed introduction after the profile name changes to "%s"', async (displayName) => {
+    mockSceneId = 'plan-essentials-02';
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(6, { weakPhrases: ['मेरा नाम Priya है।'], missedBeats: [0] }) };
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, displayName, ashaNamePlayback: false };
+    const view = await openLesson();
+    if (view.queryByTestId('scene-name-step')) {
+      await fireEvent.changeText(view.getByTestId('scene-practice-name'), 'Sam');
+      await fireEvent.press(view.getByTestId('scene-name-offline'));
+    }
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+    expect(mockMarkSceneComplete).toHaveBeenCalledWith(mockSceneId, expect.any(Number),
+      expect.objectContaining({ weakPhrases: ['मेरा नाम ... है।'] }));
+    expect(view.getByRole('button', { name: 'Fix my 1 mistake' })).toBeTruthy();
+  });
+
+  it('does not include the personalized answer in an introduction challenge', async () => {
+    mockSceneId = 'plan-essentials-02';
+    const entry = { ...resumeAt(6), completions: 1, weakPhrases: ['मेरा नाम ... है।'] };
+    mockAppState.sceneProgress = { [mockSceneId]: entry };
+    mockAppState.learnerProfile = { ...mockAppState.learnerProfile, ashaNamePlayback: true, displayName: 'Priya' };
+    const view = await openLesson();
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+    await fireEvent.press(view.getByRole('button', { name: 'Chat with Asha about it' }));
+    const { takePendingLessonChat } = jest.requireActual('../src/lib/lesson-chat-handoff') as typeof import('../src/lib/lesson-chat-handoff');
+    const opener = takePendingLessonChat();
+    expect(opener).toContain('introduce myself');
+    expect(opener).not.toMatch(/Priya|मेरा नाम/u);
   });
 
   it('returns the final guided lesson to its completed plan', async () => {

@@ -27,6 +27,7 @@ type Props = {
   gotIt: readonly FinishPhrase[];
   /** Phrases missed or skipped that have not been fixed yet. */
   practiceAgain: readonly FinishPhrase[];
+  includesSkips?: boolean;
   canPlay: (hi: string) => boolean;
   onPlay: (hi: string) => void;
   primaryLabel: string;
@@ -44,7 +45,7 @@ type Props = {
  * The end of a lesson: Asha celebrates, three plain numbers, the phrases sorted into "got it" and
  * "practice again", then one clear way forward plus a quick round on only the missed phrases.
  */
-export function LessonFinish({ title, kicker, scriptPreference, motionMode, motionKey, correct, total, minutes, gotIt, practiceAgain, canPlay, onPlay, primaryLabel, onPrimary, onFixMistakes, onReplay, onChat, onClose, reminderOffer }: Props) {
+export function LessonFinish({ title, kicker, scriptPreference, motionMode, motionKey, correct, total, minutes, gotIt, practiceAgain, includesSkips, canPlay, onPlay, primaryLabel, onPrimary, onFixMistakes, onReplay, onChat, onClose, reminderOffer }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
   const sharedStyles = useSharedStyles();
@@ -131,8 +132,8 @@ export function LessonFinish({ title, kicker, scriptPreference, motionMode, moti
             <ChevronRight color={colors.white} size={18} />
           </Pressable>
           {mistakes ? (
-            <Pressable accessibilityHint="A short round on only the phrases you missed. Your score stays the same." accessibilityRole="button" onPress={onFixMistakes} style={styles.secondary} testID="scene-completion-fix">
-              <Text style={styles.secondaryText}>Fix my {mistakes === 1 ? '1 mistake' : `${mistakes} mistakes`}</Text>
+            <Pressable accessibilityHint={includesSkips ? 'Practice missed or skipped phrases. Your score stays the same.' : 'A short round on only the phrases you missed. Your score stays the same.'} accessibilityRole="button" onPress={onFixMistakes} style={styles.secondary} testID="scene-completion-fix">
+              <Text style={styles.secondaryText}>{includesSkips ? `Practice ${mistakes} ${mistakes === 1 ? 'phrase' : 'phrases'}` : `Fix my ${mistakes === 1 ? '1 mistake' : `${mistakes} mistakes`}`}</Text>
             </Pressable>
           ) : (
             <Pressable accessibilityRole="button" onPress={onReplay} style={styles.secondary} testID="scene-completion-secondary">

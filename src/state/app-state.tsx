@@ -8,9 +8,10 @@ import { deleteAllAshaChats } from '@/lib/asha-chat-archive-store';
 import { deleteAllAshaSessions, endLiveCallForDataDeletion, startAshaSessionRetention } from '@/lib/asha-session-log-store';
 import { resetLiveCorrections } from '@/lib/live-corrections';
 import { cancelFinishedLiveLineChecks, stopLiveLineChecks } from '@/lib/live-line-checks';
-import { deletePronunciationProgress } from '@/lib/pronunciation-progress-store';
+import { deletePronunciationProgress, restorePronunciationProgress } from '@/lib/pronunciation-progress-store';
 import { isSensitiveEnvelope, revealSensitiveValue, sealSensitiveValue } from '@/lib/sensitive-storage';
-import { duePhraseList, dueSavedPhrases, reviewIntervals } from '@/lib/learning';
+import { dueReviewPhrases } from '@/lib/learning';
+import { lessonReviewKey, lessonTargets, practiceLessonTarget, readLessonReviews, retireLessonTarget, reviewSchedule, updateLessonTargets } from '@/lib/lesson-review';
 import { clearSavedLiveDiagnostics } from '@/lib/live-diagnostics';
 import { clearObservability, observe } from '@/lib/observability';
 import { cancelPracticeReminder } from '@/lib/practice-reminder';
@@ -37,7 +38,6 @@ import {
   sanitizeGoal,
   sanitizeLearnerProfile,
   sanitizeMotionPreference,
-  sanitizePhraseReviews,
   sanitizePhrases,
   sanitizePractice,
   sanitizePracticeHistory,
@@ -51,6 +51,7 @@ import {
 import type { ChatMessage, LearnerProfile, MotionPreference, ReminderSettings, SavedPhrase, SceneAttempt } from '@/state/app-state-types';
 
 type PersistedKey = keyof typeof storageKeys;
+const learningKeys = new Set<PersistedKey>(restorableProgressKeys);
 
 type SceneCompletion = {
   attemptId?: string;
@@ -83,6 +84,7 @@ type AppActions = {
   checkpointScene: (sceneId: string, nextBeatIndex: number, attempt?: SceneAttempt) => void;
   markSceneComplete: (sceneId: string, seconds: number, result?: SceneCompletion) => void;
   reviewPhrase: (hi: string, remembered: boolean) => void;
+  fixLessonPhrase: (hi: string) => void;
   markLiveTurn: (seconds?: number) => void;
   addPracticeSeconds: (seconds: number) => void;
   /** Resolves true only once the added messages are stored on this device. */
@@ -159,12 +161,6 @@ function updatePracticeHistory(
   return [...history.filter((day) => day.date !== today), next].sort((a, b) => a.date.localeCompare(b.date)).slice(-90);
 }
 
-function addDays(key: string, days: number) {
-  const value = new Date(`${key}T12:00:00`);
-  value.setDate(value.getDate() + days);
-  return dateKey(value);
-}
-
 async function secureStoredEntries(entries: [string, string][]): Promise<[string, string][]> {
   return Promise.all(entries.map(async ([key, value]) => (
     key === storageKeys.chatHistory ? [key, await sealSensitiveValue(AsyncStorage, value)] : [key, value]
@@ -173,6 +169,28 @@ async function secureStoredEntries(entries: [string, string][]): Promise<[string
 
 async function persistState(state: PersistedState, keys: PersistedKey[]) {
   await AsyncStorage.multiSet(await secureStoredEntries(storageEntries(state, keys)));
+}
+
+class RestoreRollbackError extends Error {}
+
+// Native multiSet can fail after writing some keys. Take the snapshot while
+// both write queues are held, including which keys did not previously exist.
+async function writeRestoredEntries(entries: [string, string][]) {
+  const before = await AsyncStorage.multiGet(entries.map(([key]) => key));
+  try {
+    await AsyncStorage.multiSet(entries);
+  } catch (failure) {
+    const previous: [string, string][] = [];
+    const absent: string[] = [];
+    for (const [key, value] of before) {
+      if (value === null) absent.push(key);
+      else previous.push([key, value]);
+    }
+    const removed = await Promise.allSettled(absent.map((key) => AsyncStorage.removeItem(key)));
+    const written = await Promise.allSettled(previous.map(([key, value]) => AsyncStorage.setItem(key, value)));
+    if ([...removed, ...written].some((result) => result.status === 'rejected')) throw new RestoreRollbackError();
+    throw failure;
+  }
 }
 
 async function readStoredChat(raw: string | null): Promise<string | null> {
@@ -226,7 +244,9 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   // outside React's state setter so a render retry cannot write twice.
   const stateRef = useRef<PersistedState>(initialState);
   const persistenceTailRef = useRef<Promise<void>>(Promise.resolve());
+  const lessonMigrationPendingRef = useRef(false);
   const clearingAllDataRef = useRef(false);
+  const restoreInFlightRef = useRef<Promise<boolean> | null>(null);
   const liveSnapshotWriteQueuedRef = useRef(false);
   const chatClearRef = useRef<Promise<boolean> | null>(null);
 
@@ -241,6 +261,16 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     return result;
   }, []);
 
+  // A checkpoint normally writes only the lesson. Until migration succeeds,
+  // save both halves together, using the latest edit if the first write failed.
+  const persistEdit = useCallback(async (next: PersistedState, keys: PersistedKey[]) => {
+    const updatesLesson = keys.includes('sceneProgress') || keys.includes('phraseReviews');
+    if (!lessonMigrationPendingRef.current || !updatesLesson) return persistState(next, keys);
+    const paired = new Set<PersistedKey>([...keys, 'phraseReviews', 'sceneProgress']);
+    await writeRestoredEntries(await secureStoredEntries(storageEntries(next, [...paired])));
+    lessonMigrationPendingRef.current = false;
+  }, []);
+
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -249,8 +279,12 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         const stored = Object.fromEntries(pairs);
         const readStored = (key: string) => stored[key] ?? null;
         const clientId = sanitizeClientId(readStored(storageKeys.clientId));
+        const phrases = sanitizePhrases(readStored(storageKeys.phrases));
+        const { sceneProgress, phraseReviews, migrated } = readLessonReviews(
+          phrases, sanitizeSceneProgress(readStored(storageKeys.sceneProgress)), readStored(storageKeys.phraseReviews),
+        );
         const next: PersistedState = {
-          phrases: sanitizePhrases(readStored(storageKeys.phrases)),
+          phrases,
           goal: sanitizeGoal(readStored(storageKeys.goal)),
           practice: sanitizePractice(readStored(storageKeys.practice)),
           streakDays: sanitizeStreakDays(readStored(storageKeys.streakDays)),
@@ -258,14 +292,21 @@ export function AppStateProvider({ children }: PropsWithChildren) {
           aiConsent: sanitizeAiConsent(readStored(storageKeys.aiConsent)),
           chatHistory: sanitizeChatHistory(await readStoredChat(readStored(storageKeys.chatHistory))),
           learnerProfile: sanitizeLearnerProfile(readStored(storageKeys.learnerProfile)),
-          sceneProgress: sanitizeSceneProgress(readStored(storageKeys.sceneProgress)),
-          phraseReviews: sanitizePhraseReviews(readStored(storageKeys.phraseReviews)),
+          sceneProgress,
+          phraseReviews,
           practiceHistory: sanitizePracticeHistory(readStored(storageKeys.practiceHistory)),
           reviewStreakDays: sanitizeStreakDays(readStored(storageKeys.reviewStreakDays)),
           reminder: sanitizeReminder(readStored(storageKeys.reminder)),
           motionPreference: sanitizeMotionPreference(readStored(storageKeys.motionPreference)),
         };
         if (active) {
+          if (migrated) {
+            lessonMigrationPendingRef.current = true;
+            void enqueuePersistence(() => persistEdit(next, ['phraseReviews', 'sceneProgress'])).catch((error: unknown) => {
+              console.warn('Bolo could not save the updated lesson review schedule.', error);
+              observe('runtime_error');
+            });
+          }
           replaceState(next);
           setHydrated(true);
           if (clientId !== readStored(storageKeys.clientId)) {
@@ -289,13 +330,17 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     return () => {
       active = false;
     };
-  }, [enqueuePersistence, replaceState]);
+  }, [enqueuePersistence, persistEdit, replaceState]);
 
   useEffect(() => {
     if (!hydrated) return;
     let midnightTimer: ReturnType<typeof setTimeout> | null = null;
     const refreshDay = () => {
       if (clearingAllDataRef.current) return;
+      if (restoreInFlightRef.current) {
+        void restoreInFlightRef.current.then(refreshDay);
+        return;
+      }
       const current = stateRef.current;
       const practice = currentPractice(current);
       if (practice.date === current.practice.date) return;
@@ -350,29 +395,40 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     syncOutbox.setContext({ clientId: state.clientId, enabled: state.aiConsent !== null, consentSince: state.aiConsent?.acceptedAt });
   }, [hydrated, state.aiConsent, state.clientId]);
 
+  const duePhrases = useMemo(
+    () => dueReviewPhrases(state.phrases, state.phraseReviews, state.sceneProgress, state.practice.date),
+    // The local practice date rolls over at midnight and on foreground.
+    [state.phrases, state.phraseReviews, state.sceneProgress, state.practice.date],
+  );
+
   useEffect(() => {
     if (!hydrated) return;
     updatePracticeWidget({
       streak: calculateStreak(state.streakDays, completedToday(state.practice)),
-      dueReviews: duePhraseList(state.phrases, state.phraseReviews).length,
+      dueReviews: duePhrases.length,
       minutesToday: Math.floor(state.practice.seconds / 60),
     });
-  }, [hydrated, state.phraseReviews, state.phrases, state.practice, state.streakDays]);
+  }, [hydrated, duePhrases.length, state.practice, state.streakDays]);
 
   // Resolves true once the change is saved, or false after a failed write was
   // reported and rolled back. Most callers fire and forget.
-  const commit = useCallback((updater: (current: PersistedState) => PersistedState, keys: PersistedKey[], failureMessage?: string) => {
-    if (clearingAllDataRef.current) return Promise.resolve(false);
+  const commit = useCallback(async (updater: (current: PersistedState) => PersistedState, keys: PersistedKey[], failureMessage?: string) => {
+    // Compute edits on the restored state (or the original state on failure).
+    // Queueing only the write would persist a snapshot made before the restore.
+    if (keys.some((key) => learningKeys.has(key))) {
+      while (restoreInFlightRef.current) await restoreInFlightRef.current;
+    }
+    if (clearingAllDataRef.current) return false;
     const current = stateRef.current;
     const previous = { ...current, practice: currentPractice(current) };
     const next = updater(previous);
     replaceState(next);
-    return enqueuePersistence(() => persistState(next, keys)).then(() => true, (error: unknown) => {
+    return enqueuePersistence(() => persistEdit(next, keys)).then(() => true, (error: unknown) => {
       reportPersistenceFailure(error, failureMessage);
       replaceState(restoreFailedPersistedState(stateRef.current, previous, next, keys));
       return false;
     });
-  }, [enqueuePersistence, replaceState]);
+  }, [enqueuePersistence, persistEdit, replaceState]);
 
   const setGoal = useCallback((goal: 5 | 10 | 15) => {
     commit((current) => ({ ...current, goal }), ['goal']);
@@ -387,6 +443,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, [commit]);
 
   const togglePhrase = useCallback(async (phrase: SavedPhrase): Promise<TogglePhraseResult> => {
+    while (restoreInFlightRef.current) await restoreInFlightRef.current;
     const exists = stateRef.current.phrases.some((saved) => saved.hi === phrase.hi);
     // At the cap a new phrase is refused outright. Evicting the oldest phrase
     // would silently delete it along with its review history.
@@ -396,9 +453,9 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         ? current.phrases.filter((saved) => saved.hi !== phrase.hi)
         : [...current.phrases, phrase];
       const phraseReviews = { ...current.phraseReviews };
-      if (exists) delete phraseReviews[phrase.hi];
+      if (exists && !lessonTargets(current.sceneProgress).has(phrase.hi)) delete phraseReviews[phrase.hi];
       // A phrase saved during a lesson was just practiced, so its first recall is tomorrow, not "Due now".
-      else phraseReviews[phrase.hi] = phraseReviews[phrase.hi] ?? defaultPhraseReview(nextDate(dateKey()));
+      else if (!exists) phraseReviews[phrase.hi] = phraseReviews[phrase.hi] ?? defaultPhraseReview(nextDate(dateKey()));
       return { ...current, phrases, phraseReviews };
     }, ['phrases', 'phraseReviews']);
     if (!stored) return 'failed';
@@ -408,7 +465,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const removePhrase = useCallback((hi: string) => {
     commit((current) => {
       const phraseReviews = { ...current.phraseReviews };
-      delete phraseReviews[hi];
+      if (!lessonTargets(current.sceneProgress).has(hi)) delete phraseReviews[hi];
       return { ...current, phrases: current.phrases.filter((phrase) => phrase.hi !== hi), phraseReviews };
     }, ['phrases', 'phraseReviews']);
   }, [commit]);
@@ -456,28 +513,35 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         },
       };
       const practiceHistory = updatePracticeHistory(current.practiceHistory, { seconds: elapsed.added, correct, answers: total });
-      return { ...current, practice, practiceHistory, sceneProgress, streakDays: withRecordedDay(current.streakDays, practice) };
-    }, ['practice', 'practiceHistory', 'sceneProgress', 'streakDays']);
+      const targets = updateLessonTargets({ ...current, sceneProgress }, sceneId, result?.weakPhrases ?? [], total);
+      return { ...current, ...targets, practice, practiceHistory, streakDays: withRecordedDay(current.streakDays, practice) };
+    }, ['practice', 'practiceHistory', 'sceneProgress', 'phraseReviews', 'streakDays']);
   }, [commit]);
 
-  const reviewPhrase = useCallback((hi: string, remembered: boolean) => {
+  const fixLessonPhrase = useCallback((hi: string) => {
+    void commit((current) => ({ ...current, ...practiceLessonTarget(current, hi) }), ['sceneProgress', 'phraseReviews']);
+  }, [commit]);
+
+  const reviewPhrase = useCallback((text: string, remembered: boolean) => {
     commit((current) => {
-      if (!current.phrases.some((phrase) => phrase.hi === hi)) return current;
+      const targets = lessonTargets(current.sceneProgress);
+      if (!targets.has(text) && !current.phrases.some((phrase) => phrase.hi === text)) return current;
+      const hi = lessonReviewKey(text, targets);
+      const lessonTarget = targets.has(hi);
       const previous = current.phraseReviews[hi] ?? defaultPhraseReview();
-      const mastery = remembered ? Math.min(5, previous.mastery + 1) : Math.max(0, previous.mastery - 1);
-      const intervalDays = remembered ? reviewIntervals[mastery] ?? 0 : 0;
       const today = dateKey();
+      // A voluntary repeat this afternoon cannot replace tomorrow's recall.
+      const early = lessonTarget && remembered && previous.dueAt > today;
+      const schedule = early ? previous : reviewSchedule(previous, remembered, today);
       const elapsed = cappedPracticeSeconds(current.practice.seconds, REVIEW_PRACTICE_SECONDS);
       const practice = { ...current.practice, seconds: elapsed.total };
       const reviewStreakDays = [...new Set([...current.reviewStreakDays, today])].sort().slice(-400);
-      return {
+      const next = {
         ...current,
         phraseReviews: {
           ...current.phraseReviews,
           [hi]: {
-            mastery,
-            intervalDays,
-            dueAt: addDays(today, intervalDays),
+            ...schedule,
             lastReviewedAt: new Date().toISOString(),
             correctReviews: previous.correctReviews + Number(remembered),
             totalReviews: previous.totalReviews + 1,
@@ -488,7 +552,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         streakDays: withRecordedDay(current.streakDays, practice),
         reviewStreakDays,
       };
-    }, ['phraseReviews', 'practice', 'practiceHistory', 'streakDays', 'reviewStreakDays']);
+      return lessonTarget && !early && remembered && schedule.mastery >= 2 ? { ...next, ...retireLessonTarget(next, hi) } : next;
+    }, ['phraseReviews', 'sceneProgress', 'practice', 'practiceHistory', 'streakDays', 'reviewStreakDays']);
   }, [commit]);
 
   const markLiveTurn = useCallback((seconds = 0) => {
@@ -612,10 +677,30 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   // Replaces learning progress from a validated backup. The random client id,
   // AI consent, chat history, and reminder (which needs OS scheduling) are left
   // untouched; callers restore the reminder separately through setReminder.
-  const restoreProgress = useCallback((progress: RestorableProgress) => commit((current) => {
-    const restored = Object.fromEntries(restorableProgressKeys.map((key) => [key, progress[key]])) as RestorableProgress;
-    return { ...current, ...restored, practice: restored.practice.date === dateKey() ? restored.practice : emptyPractice() };
-  }, [...restorableProgressKeys], 'Bolo could not save the restored progress, so your previous progress was kept. Check available storage and try again.'), [commit]);
+  const restoreProgress = useCallback((progress: RestorableProgress) => {
+    if (clearingAllDataRef.current || restoreInFlightRef.current) return Promise.resolve(false);
+    const restore = enqueuePersistence(async () => {
+      if (clearingAllDataRef.current) return false;
+      const practice = progress.practice.date === dateKey() ? progress.practice : emptyPractice();
+      const restored = { ...Object.fromEntries(restorableProgressKeys.map((key) => [key, progress[key]])), practice };
+      const entries = storageEntries({ ...stateRef.current, ...restored }, [...restorableProgressKeys]);
+      if (progress.pronunciationProgress === undefined) await writeRestoredEntries(entries);
+      else await restorePronunciationProgress(progress.pronunciationProgress, (scores) => writeRestoredEntries([...entries, scores]));
+      if (clearingAllDataRef.current) return false;
+      // Only learning fields are replaced. Keep independent changes to consent,
+      // chat or reminder settings that arrived during the write.
+      lessonMigrationPendingRef.current = false;
+      replaceState({ ...stateRef.current, ...restored });
+      return true;
+    }).catch((error: unknown) => {
+      if (!clearingAllDataRef.current) reportPersistenceFailure(error, error instanceof RestoreRollbackError
+        ? 'Bolo could not finish restoring your progress or undo every change. Check available storage and restore the backup again.'
+        : 'Bolo could not save the restored progress, so your previous progress was kept. Check available storage and try again.');
+      return false;
+    }).finally(() => { restoreInFlightRef.current = null; });
+    restoreInFlightRef.current = restore;
+    return restore;
+  }, [enqueuePersistence, replaceState]);
 
   const clearAllData = useCallback(async () => {
     if (clearingAllDataRef.current) return;
@@ -666,6 +751,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       clearAiVoicePlaybackCache();
       // Storage now holds the defaults; update in-memory state before anything
       // else can fail so the two never diverge.
+      lessonMigrationPendingRef.current = false;
       replaceState(next);
     } catch (error) {
       console.warn('Bolo could not clear local data.', error);
@@ -705,6 +791,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     checkpointScene,
     markSceneComplete,
     reviewPhrase,
+    fixLessonPhrase,
     markLiveTurn,
     addPracticeSeconds,
     appendChatMessages,
@@ -715,16 +802,16 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     setMotionPreference,
     restoreProgress,
     clearAllData,
-  }), [setGoal, completeOnboarding, updateLearnerProfile, togglePhrase, removePhrase, checkpointScene, markSceneComplete, reviewPhrase, markLiveTurn, addPracticeSeconds, appendChatMessages, replaceLiveChatSnapshot, clearChatHistory, setAiConsent, setReminder, setMotionPreference, restoreProgress, clearAllData]);
+  }), [setGoal, completeOnboarding, updateLearnerProfile, togglePhrase, removePhrase, checkpointScene, markSceneComplete, reviewPhrase, fixLessonPhrase, markLiveTurn, addPracticeSeconds, appendChatMessages, replaceLiveChatSnapshot, clearChatHistory, setAiConsent, setReminder, setMotionPreference, restoreProgress, clearAllData]);
 
   const value = useMemo<AppStateSlices>(() => ({
     ...state,
     aiConsent: state.aiConsent !== null,
     hydrated,
     streak: calculateStreak(state.streakDays, completedToday(state.practice)),
-    duePhrases: dueSavedPhrases(state.phrases, state.phraseReviews, Infinity),
+    duePhrases,
     reviewStreak: calculateStreak(state.reviewStreakDays, state.reviewStreakDays.includes(dateKey())),
-  }), [state, hydrated]);
+  }), [state, hydrated, duePhrases]);
 
   return (
     <AppActionsContext.Provider value={actions}>

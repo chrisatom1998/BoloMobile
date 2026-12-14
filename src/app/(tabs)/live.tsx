@@ -192,24 +192,29 @@ export default function LiveScreen() {
   const { busy: chatBusy, clearingChat, sendText } = chat;
   const realtimeIdle = voice.realtimeStatus === 'disconnected';
   useEffect(() => {
-    if (!screenFocused) return;
+    if (!screenFocused) {
+      lessonOpenerRef.current = null;
+      return;
+    }
     const opener = takePendingLessonChat();
     // A live call owns the conversation; the lesson chat is not started over it.
     if (!opener || !realtimeIdle) return;
+    let cancelled = false;
     void archiveAndResetChat().then((cleared) => {
-      if (!mountedRef.current || !cleared) return;
+      if (cancelled || !mountedRef.current || !isFocusedRef.current || !cleared) return;
       lessonOpenerRef.current = opener;
       setActiveMode('chat');
       setLessonOpenerTick((tick) => tick + 1);
     });
+    return () => { cancelled = true; };
   }, [archiveAndResetChat, realtimeIdle, screenFocused, setActiveMode]);
   useEffect(() => {
     const opener = lessonOpenerRef.current;
     // Wait for the emptied chat, so the earlier conversation is not sent along as context.
-    if (!opener || !aiConsent || !realtimeIdle || chatBusy || clearingChat || chatHistory.length > 0) return;
+    if (!opener || !screenFocused || !aiConsent || !realtimeIdle || chatBusy || clearingChat || chatHistory.length > 0) return;
     lessonOpenerRef.current = null;
     void sendText(opener);
-  }, [aiConsent, chatBusy, chatHistory.length, clearingChat, lessonOpenerTick, realtimeIdle, sendText]);
+  }, [aiConsent, chatBusy, chatHistory.length, clearingChat, lessonOpenerTick, realtimeIdle, screenFocused, sendText]);
   const {
     disconnectFloatingIfNotMinimized,
     floatingAsha,

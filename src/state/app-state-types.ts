@@ -30,7 +30,10 @@ export type SceneAttempt = {
   id: string;
   score: number;
   correct: number;
+  /** Only graded turns count toward accuracy. Skips still advance the checkpoint. */
   total: number;
+  skippedBeats?: number[];
+  missedBeats?: number[];
   weakPhrases: string[];
   seconds: number;
   answeredBeatIndex: number | null;

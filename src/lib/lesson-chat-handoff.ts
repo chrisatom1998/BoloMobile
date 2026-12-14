@@ -15,10 +15,16 @@ let pendingOpener: string | null = null;
 const trimEnd = (text: string) => text.trim().replace(/[.।!?]+$/u, '');
 
 /** The learner's opening message: the lesson by name, then the phrases they just practiced. */
-export function lessonChatOpener(title: string, phrases: readonly LessonPhrase[]) {
+export function lessonChatOpener(title: string, phrases: readonly LessonPhrase[], review?: LessonPhrase) {
   let opener = `I just finished the lesson “${title}”. Can we practice it in a short chat?`;
+  if (review) {
+    const goal = /\.\.\.|…/u.test(review.en) ? 'introduce myself' : `say “${trimEnd(review.en)}”`;
+    const prompt = ` Give me a new situation where I can ${goal} in Hindi. Let me try first.`;
+    if (opener.length + prompt.length <= MAX_OPENER_LENGTH) opener += prompt;
+  }
   let listed = 0;
   for (const phrase of phrases) {
+    if (phrase.hi === review?.hi) continue;
     const item = `${phrase.hi} (${trimEnd(phrase.en)})`;
     const next = `${opener}${listed === 0 ? ' The phrases were: ' : '; '}${item}`;
     if (next.length + 1 > MAX_OPENER_LENGTH) break;

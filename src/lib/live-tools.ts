@@ -44,6 +44,8 @@ export type LiveClientEvent =
   | { type: 'response.create'; event_id: string };
 
 export type LiveToolSnapshot = {
+  /** One locally selected curriculum phrase. No mistake log or learner answers. */
+  review?: { scene: Scene; phrase: SavedPhrase };
   profile: LearnerProfile;
   phrases: SavedPhrase[];
   sceneProgress: Record<string, SceneProgress>;
@@ -250,8 +252,22 @@ export function activeLessonFor(profile: LearnerProfile, progress: Record<string
   return recommendedScenes(profile, progress, 1)[0];
 }
 
+/** Focus on a due phrase without displacing a lesson the learner is in the middle of. */
+function practiceFor(snapshot: LiveToolSnapshot) {
+  const active = activeLessonFor(snapshot.profile, snapshot.sceneProgress);
+  const review = snapshot.review;
+  if (!review || (active && active.id !== review.scene.id && snapshot.sceneProgress[active.id]?.lastBeatIndex)) {
+    return { scene: active, learningObjective: active?.subtitle, focus: undefined };
+  }
+  return {
+    scene: review.scene,
+    learningObjective: `Recall “${review.phrase.en}” in a new situation, with a chance to reply in Hindi before hearing the answer.`,
+    focus: review.phrase,
+  };
+}
+
 /** Key words and correct target phrases for a lesson, deduplicated by Devanagari. */
-export function lessonVocabulary(scene: Scene, limit = VOCABULARY_LIMIT): LiveVocabularyItem[] {
+export function lessonVocabulary(scene: Scene, limit = VOCABULARY_LIMIT, focus?: SavedPhrase): LiveVocabularyItem[] {
   const items: LiveVocabularyItem[] = [];
   const seen = new Set<string>();
   const add = (item: LiveVocabularyItem) => {
@@ -259,7 +275,8 @@ export function lessonVocabulary(scene: Scene, limit = VOCABULARY_LIMIT): LiveVo
     seen.add(item.devanagari);
     items.push(item);
   };
-  // Single key words first keep the list short and useful for a spoken lesson.
+  if (focus) add(phraseView(focus));
+  // Single key words keep the list short and useful for a spoken lesson.
   scene.words.forEach((word) => add({ devanagari: word, romanization: romanizeDevanagari(word) }));
   for (const beat of scene.beats) {
     for (const choice of beat.choices) {
@@ -289,7 +306,7 @@ function lessonSummary(scene: Scene, progress?: SceneProgress) {
 function findLessonForTopic(topic: string, snapshot: LiveToolSnapshot): Scene | undefined {
   const key = normalizeKey(topic);
   if (['active', 'current', 'active lesson', 'current lesson', 'lesson', 'this lesson'].includes(key)) {
-    return activeLessonFor(snapshot.profile, snapshot.sceneProgress);
+    return practiceFor(snapshot).scene;
   }
   const exact = getScene(topic);
   if (exact) return exact;
@@ -342,9 +359,9 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
     read_active_lesson(raw) {
       parseArguments(raw, {});
       const snapshot = environment.getSnapshot();
-      const scene = activeLessonFor(snapshot.profile, snapshot.sceneProgress);
+      const { scene, learningObjective, focus } = practiceFor(snapshot);
       if (!scene) return { lesson: null };
-      return { lesson: { ...lessonSummary(scene, snapshot.sceneProgress[scene.id]), keyWords: lessonVocabulary(scene, 6) } };
+      return { lesson: { ...lessonSummary(scene, snapshot.sceneProgress[scene.id]), learningObjective, keyWords: lessonVocabulary(scene, 6, focus) } };
     },
     load_topic_vocabulary(raw) {
       const { topic } = parseArguments(raw, { topic: { type: 'string', max: 120, required: true } });
@@ -376,6 +393,7 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
         lessonsCompleted: Object.values(snapshot.sceneProgress).filter((progress) => progress.completions > 0).length,
         savedPhraseCount: snapshot.phrases.length,
         phrasesDueForReview: snapshot.duePhraseCount,
+        ...(snapshot.review ? { suggestedPractice: phraseView(snapshot.review.phrase) } : {}),
         recentLessons: practiced.slice(0, 3).flatMap(([id, progress]) => {
           const scene = getScene(id);
           return scene ? [{ lessonId: id, title: scene.title, completions: progress.completions, bestAccuracy: progress.bestAccuracy }] : [];
@@ -514,15 +532,16 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
 
 /** Builds the bounded mode and lesson context sent when a live session starts. */
 export function buildLiveSessionContext(snapshot: LiveToolSnapshot): { mode: LiveMode; context: LiveCallContext } {
-  const scene = activeLessonFor(snapshot.profile, snapshot.sceneProgress);
+  const { scene, learningObjective, focus } = practiceFor(snapshot);
   const savedVocabulary = snapshot.phrases.slice(-4).reverse().map(phraseView);
-  const lessonItems = scene ? lessonVocabulary(scene, 8) : [];
+  const lessonItems = scene ? lessonVocabulary(scene, 8, focus) : [];
   const vocabulary = [...lessonItems, ...savedVocabulary.filter((item) => !lessonItems.some((lesson) => lesson.devanagari === item.devanagari))];
+  const mode = snapshot.profile.level === 'intermediate' ? 'conversation' : 'beginner';
   return {
-    mode: snapshot.profile.level === 'intermediate' ? 'conversation' : 'beginner',
+    mode: focus ? 'lesson' : mode,
     context: {
       learnerLevel: snapshot.profile.level,
-      ...(scene ? { lessonId: scene.id, lessonTitle: scene.title, learningObjective: scene.subtitle } : {}),
+      ...(scene ? { lessonId: scene.id, lessonTitle: scene.title, learningObjective } : {}),
       ...(vocabulary.length ? { relevantVocabulary: vocabulary.slice(0, 12) } : {}),
     },
   };

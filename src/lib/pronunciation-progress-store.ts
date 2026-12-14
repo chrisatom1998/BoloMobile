@@ -12,7 +12,7 @@ import {
   PRONUNCIATION_PROGRESS_KEY,
   commitAttemptScore,
   revertAttemptScore,
-  sanitizePronunciationProgress,
+  parsePronunciationProgress,
   serializePronunciationProgress,
   type AttemptBase,
   type PronunciationProgress,
@@ -45,7 +45,9 @@ type PendingChange =
 let progress: PronunciationProgress = EMPTY;
 let hydration: Promise<void> | null = null;
 let hydrated = false;
+let loadFailed = false;
 let pendingChanges: PendingChange[] = [];
+let restoreChanges: PendingChange[] | null = null;
 let generation = 0;
 let writeTail: Promise<void> = Promise.resolve();
 let writeQueued = false;
@@ -85,6 +87,7 @@ function scheduleWrite() {
     await hydratePronunciationProgress();
     writeQueued = false;
     if (scheduled !== generation) return;
+    if (loadFailed) throw new Error('Cannot overwrite unread pronunciation scores');
     await storage().setItem(PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress(progress));
     setSaveFailed(false);
   }).catch((error: unknown) => {
@@ -100,9 +103,9 @@ function scheduleWrite() {
  * early attempt was taken from an empty record; it is corrected in place, because the caller
  * passes that same object back when the attempt is re-marked or set aside.
  */
-function replayPendingChanges(stored: PronunciationProgress): PronunciationProgress {
+function replayPendingChanges(stored: PronunciationProgress, changes: PendingChange[]): PronunciationProgress {
   const next: PronunciationProgress = { ...stored };
-  for (const change of pendingChanges) {
+  for (const change of changes) {
     if (change.type === 'revert') {
       next[change.phraseId] = revertAttemptScore(next[change.phraseId], change.base);
       continue;
@@ -120,16 +123,21 @@ export function hydratePronunciationProgress(): Promise<void> {
   const started = generation;
   hydration = (async () => {
     try {
-      const stored = sanitizePronunciationProgress(await storage().getItem(PRONUNCIATION_PROGRESS_KEY), knownIds);
+      const stored = parsePronunciationProgress(await storage().getItem(PRONUNCIATION_PROGRESS_KEY), knownIds);
       if (started !== generation) return;
-      replaceProgress(replayPendingChanges(stored));
+      if (!stored) throw new Error('Unreadable pronunciation progress');
+      const changed = pendingChanges.length > 0;
+      replaceProgress(replayPendingChanges(stored, pendingChanges));
+      loadFailed = false;
+      hydrated = true;
+      pendingChanges = [];
+      if (changed) scheduleWrite();
     } catch (error) {
+      if (started === generation) loadFailed = true;
       console.warn('Bolo could not load pronunciation progress.', error);
     } finally {
-      if (started === generation) {
-        hydrated = true;
-        pendingChanges = [];
-      }
+      // Keep any newly recorded attempts for the next successful read.
+      if (started === generation && loadFailed) hydration = null;
     }
   })();
   return hydration;
@@ -138,7 +146,9 @@ export function hydratePronunciationProgress(): Promise<void> {
 /** Records one attempt's score and returns the base to pass back if the attempt is re-marked. */
 export function recordPronunciationScore(phraseId: string, score: number, kind: ScoreKind, base: AttemptBase | null, now = Date.now()): AttemptBase {
   const result = commitAttemptScore(progress[phraseId], score, kind, base, now);
-  if (!hydrated) pendingChanges.push({ type: 'record', phraseId, score, kind, given: base, returned: result.base, now });
+  const change: PendingChange = { type: 'record', phraseId, score, kind, given: base, returned: result.base, now };
+  if (!hydrated) pendingChanges.push(change);
+  restoreChanges?.push(change);
   replaceProgress({ ...progress, [phraseId]: result.progress });
   scheduleWrite();
   return result.base;
@@ -146,14 +156,53 @@ export function recordPronunciationScore(phraseId: string, score: number, kind: 
 
 /** Sets aside a counted automatic score when the learner switches the attempt to self-check. */
 export function revertPronunciationScore(phraseId: string, base: AttemptBase) {
-  if (!hydrated) pendingChanges.push({ type: 'revert', phraseId, base });
+  const change: PendingChange = { type: 'revert', phraseId, base };
+  if (!hydrated) pendingChanges.push(change);
+  restoreChanges?.push(change);
   replaceProgress({ ...progress, [phraseId]: revertAttemptScore(progress[phraseId], base) });
   scheduleWrite();
+}
+
+/** Settings can be opened before the scorer has ever mounted. Never export an unread empty store. */
+export async function pronunciationForBackup(): Promise<PronunciationProgress> {
+  const started = generation;
+  await writeTail;
+  await hydratePronunciationProgress();
+  if (started !== generation || loadFailed) throw new Error('Pronunciation progress unavailable');
+  return progress;
+}
+
+/** Serialize the joint backup write behind prior score writes. Publish the new scores only
+ * after it succeeds, replaying any attempts made while that write was in flight. */
+export function restorePronunciationProgress(next: PronunciationProgress, persist: (entry: [string, string]) => Promise<void>) {
+  if (restoreChanges) return Promise.reject(new Error('A restore is already running'));
+  const started = generation;
+  const changes: PendingChange[] = [];
+  restoreChanges = changes;
+  return enqueueWrite(async () => {
+    try {
+      await hydratePronunciationProgress();
+      if (started !== generation) throw new Error('Restore cancelled by data deletion');
+      await persist([PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress(next)]);
+      if (started !== generation) throw new Error('Restore cancelled by data deletion');
+      loadFailed = false;
+      hydrated = true;
+      hydration = Promise.resolve();
+      pendingChanges = [];
+      replaceProgress(replayPendingChanges(next, changes));
+      if (changes.length) scheduleWrite();
+      setSaveFailed(false);
+    } finally {
+      if (restoreChanges === changes) restoreChanges = null;
+    }
+  });
 }
 
 /** Removes all pronunciation progress. Part of Delete Bolo data. */
 export function deletePronunciationProgress(): Promise<void> {
   generation += 1;
+  restoreChanges = null;
+  loadFailed = false;
   replaceProgress(EMPTY);
   // Nothing is left to load, and a read racing the removal must not bring old progress back.
   hydration = Promise.resolve();
@@ -188,6 +237,8 @@ export function usePronunciationProgress(): { progress: PronunciationProgress; s
 /** Test seam: forget in-memory state so each test starts from storage. */
 export function resetPronunciationProgressStoreForTests() {
   generation += 1;
+  restoreChanges = null;
+  loadFailed = false;
   progress = EMPTY;
   hydration = null;
   hydrated = false;
