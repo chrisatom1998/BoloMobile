@@ -345,18 +345,19 @@ export default function SettingsScreen() {
       style={sharedStyles.screen}
       testID="settings-scroll"
     >
+      {/* Remeasure Settings text after a size change without remounting the tour, consent sheet or controls. */}
       {tourOpen ? <BoloTutorial onClose={() => setTourOpen(false)} scriptPreference={learnerProfile.scriptPreference} /> : null}
       <Pressable accessibilityRole="button" accessibilityLabel="Quick tour" onPress={() => setTourOpen(true)} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]} testID="settings-tour">
         <View style={styles.icon}><LifeBuoy color={colors.brandText} size={22} /></View>
-        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Quick tour</Text><Text style={styles.body}>Try a Hindi phrase and find your way around Bolo.</Text></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Quick tour</Text><Text style={styles.body}>Try a Hindi phrase and find your way around Bolo.</Text></View>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
       <View style={styles.card}>
         <View style={[styles.row, largeTextLayout && styles.rowLarge]} testID="settings-learning-row">
           <View style={styles.icon}><Languages color={colors.ink} size={22} /></View>
-          <View style={[styles.copy, largeTextLayout && styles.copyLarge]} testID="settings-learning-copy"><Text accessibilityRole="header" style={styles.title}>Learning preferences</Text><Text style={styles.body}>Control script, Asha’s default reply language, and your daily goal</Text></View>
+          <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]} testID="settings-learning-copy"><Text accessibilityRole="header" style={styles.title}>Learning preferences</Text><Text style={styles.body}>Control script, Asha’s default reply language, and your daily goal</Text></View>
         </View>
-        <Text style={styles.choiceLabel}>Hindi display</Text>
+        <Text key={`script-${fontScale}`} style={styles.choiceLabel}>Hindi display</Text>
         <SegmentedControl
           accessibilityLabel="Hindi display preference"
           onValueChange={(scriptPreference) => updateLearnerProfile({ scriptPreference })}
@@ -368,7 +369,7 @@ export default function SettingsScreen() {
           stackedAtLargeText
           value={learnerProfile.scriptPreference}
         />
-        <Text style={styles.choiceLabel}>Asha replies</Text>
+        <Text key={`reply-${fontScale}`} style={styles.choiceLabel}>Asha replies</Text>
         <SegmentedControl
           accessibilityLabel="Asha reply language preference"
           onValueChange={(responseLanguage) => updateLearnerProfile({ responseLanguage })}
@@ -379,7 +380,7 @@ export default function SettingsScreen() {
           stackedAtLargeText
           value={learnerProfile.responseLanguage}
         />
-        <Text style={styles.choiceLabel}>Daily practice goal</Text>
+        <Text key={`goal-${fontScale}`} style={styles.choiceLabel}>Daily practice goal</Text>
         <SegmentedControl
           accessibilityLabel="Daily practice goal"
           onValueChange={(minutes) => setGoal(Number(minutes) as 5 | 10 | 15)}
@@ -392,15 +393,15 @@ export default function SettingsScreen() {
           testID="settings-daily-goal"
           value={String(state.goal ?? 10) as '5' | '10' | '15'}
         />
-        <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/onboarding', params: { mode: 'recalibrate' } })} style={styles.secondaryButton}><Text style={styles.secondaryText}>Recalibrate my plan</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/onboarding', params: { mode: 'recalibrate' } })} style={styles.secondaryButton}><Text key={fontScale} style={styles.secondaryText}>Recalibrate my plan</Text></Pressable>
       </View>
 
       <View style={styles.card}>
         <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
           <View style={styles.icon}><Sparkles color={colors.forest} size={22} /></View>
-          <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Motion</Text><Text style={styles.body}>Gentle movement, or almost none</Text></View>
+          <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Motion</Text><Text style={styles.body}>Gentle movement, or almost none</Text></View>
         </View>
-        <Text style={styles.choiceLabel}>Animation style</Text>
+        <Text key={`motion-${fontScale}`} style={styles.choiceLabel}>Animation style</Text>
         <SegmentedControl
           accessibilityLabel="Movement preference"
           columnCount={2}
@@ -418,15 +419,15 @@ export default function SettingsScreen() {
           testID="motion-preference-control"
           value={motionPreference}
         />
-        <Text accessibilityLiveRegion="polite" style={styles.detail}>{motionDescription(motionPreference)}</Text>
-        <Text style={styles.motionPriority}>{motionPriorityCopy()}</Text>
+        <Text key={`description-${fontScale}`} accessibilityLiveRegion="polite" style={styles.detail}>{motionDescription(motionPreference)}</Text>
+        <Text key={`priority-${fontScale}`} style={styles.motionPriority}>{motionPriorityCopy()}</Text>
       </View>
 
       {remindersSupported ? (
         <View style={styles.card}>
           <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
           <View style={styles.icon}><Bell color={colors.brand} size={22} /></View>
-            <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Practice reminder</Text><Text style={styles.body}>{reminder.enabled ? `Daily at ${formatReminderTime(reminder.hour, reminder.minute)}` : 'Off · reminders stay on this device'}</Text></View>
+            <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Practice reminder</Text><Text style={styles.body}>{reminder.enabled ? `Daily at ${formatReminderTime(reminder.hour, reminder.minute)}` : 'Off · reminders stay on this device'}</Text></View>
           </View>
           <SegmentedControl
             accessibilityLabel="Practice reminder time"
@@ -454,10 +455,10 @@ export default function SettingsScreen() {
         <View style={styles.card}>
           <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
             <View style={styles.icon}><ShieldCheck color={colors.forest} size={22} /></View>
-            <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>AI coaching consent</Text><Text style={styles.body}>Enabled for the current privacy notice</Text></View>
+            <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>AI coaching consent</Text><Text style={styles.body}>Enabled for the current privacy notice</Text></View>
           </View>
-          <Text style={styles.detail}>After consent, Listen text, typed messages, active live voice turns, and pronunciation recordings are processed by Bolo&apos;s backend and OpenAI for AI speech, transcription, or coaching.</Text>
-          <Pressable accessibilityRole="button" accessibilityState={{ disabled: withdrawing }} disabled={withdrawing} onPress={withdraw} style={[styles.destructiveButton, withdrawing && styles.disabled]}><Trash2 color={colors.danger} size={18} /><Text style={styles.destructiveText}>{withdrawing ? 'Saving…' : 'Withdraw consent'}</Text></Pressable>
+          <Text key={fontScale} style={styles.detail}>After consent, Listen text, typed messages, active live voice turns, and pronunciation recordings are processed by Bolo&apos;s backend and OpenAI for AI speech, transcription, or coaching.</Text>
+          <Pressable accessibilityRole="button" accessibilityState={{ disabled: withdrawing }} disabled={withdrawing} onPress={withdraw} style={[styles.destructiveButton, withdrawing && styles.disabled]}><Trash2 color={colors.danger} size={18} /><Text key={fontScale} style={styles.destructiveText}>{withdrawing ? 'Saving…' : 'Withdraw consent'}</Text></Pressable>
         </View>
       ) : (
         <AiConsentGate compact={{ body: 'Asha coaching is off. Lessons, reviews and saved-phrase audio all work offline without it.', label: 'Review and turn on Asha coaching' }}><View /></AiConsentGate>
@@ -465,40 +466,40 @@ export default function SettingsScreen() {
 
       <Pressable accessibilityRole="button" onPress={() => router.push('/privacy')} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]} testID="settings-privacy-link">
         <View style={styles.icon}><LockKeyhole color={colors.ink} size={22} /></View>
-        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Privacy & data use</Text><Text style={styles.body}>Read the in-app data summary</Text></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Privacy & data use</Text><Text style={styles.body}>Read the in-app data summary</Text></View>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
 
       <Pressable accessibilityRole="link" onPress={() => openPage('privacy', 'Privacy Policy')} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]}>
         <View style={styles.icon}><ExternalLink color={colors.ink} size={22} /></View>
-        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Public Privacy Policy</Text><Text style={styles.body}>Open the current policy on the web</Text></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Public Privacy Policy</Text><Text style={styles.body}>Open the current policy on the web</Text></View>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
 
       <Pressable accessibilityRole="link" onPress={() => openPage('support', 'Support')} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]}>
         <View style={styles.icon}><LifeBuoy color={colors.ink} size={22} /></View>
-        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Support</Text><Text style={styles.body}>Get help or make a privacy request</Text></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Support</Text><Text style={styles.body}>Get help or make a privacy request</Text></View>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
 
       <Pressable accessibilityRole="link" onPress={() => openPage('terms', 'Terms of Use')} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]}>
         <View style={styles.icon}><FileText color={colors.ink} size={22} /></View>
-        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Terms of Use</Text><Text style={styles.body}>Read Bolo&apos;s public terms</Text></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Terms of Use</Text><Text style={styles.body}>Read Bolo&apos;s public terms</Text></View>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
 
       <Pressable accessibilityRole="button" onPress={() => router.push('/diagnostics' as Href)} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]}>
         <View style={styles.icon}><Activity color={colors.ink} size={22} /></View>
-        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Diagnostics for support</Text><Text style={styles.body}>Simple counts that help us fix problems. Stays on this phone.</Text></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Diagnostics for support</Text><Text style={styles.body}>Simple counts that help us fix problems. Stays on this phone.</Text></View>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
 
       <View style={styles.card} testID="settings-progress-backup">
         <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
           <View style={styles.icon}><ArchiveRestore color={colors.forest} size={22} /></View>
-          <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Progress backup</Text><Text style={styles.body}>Keep your progress when you change phones</Text></View>
+          <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Progress backup</Text><Text style={styles.body}>Keep your progress when you change phones</Text></View>
         </View>
-        <Text style={styles.detail}>Export saves your plan, saved phrases, reviews, lesson progress, streaks, and reminder time to a file you choose where to keep. It does not include your random app identifier, AI consent choice, or Asha chat history. The file is not encrypted.</Text>
+        <Text key={fontScale} style={styles.detail}>Export saves your plan, saved phrases, reviews, lesson progress, streaks, and reminder time to a file you choose where to keep. It does not include your random app identifier, AI consent choice, or Asha chat history. The file is not encrypted.</Text>
         <View style={[styles.buttonRow, largeTextLayout && styles.buttonRowLarge]}>
           <Pressable
             accessibilityHint="Opens the share sheet to save a backup file"
@@ -510,7 +511,7 @@ export default function SettingsScreen() {
             style={[styles.secondaryButton, styles.backupButton, (deleting || backupBusy !== null) && styles.disabled]}
             testID="settings-export-progress"
           >
-            <FileDown color={colors.forestText} size={18} /><Text style={[styles.secondaryText, styles.backupText]}>{backupBusy === 'export' ? 'Preparing…' : 'Export progress'}</Text>
+            <FileDown color={colors.forestText} size={18} /><Text key={fontScale} style={[styles.secondaryText, styles.backupText]}>{backupBusy === 'export' ? 'Preparing…' : 'Export progress'}</Text>
           </Pressable>
           <Pressable
             accessibilityHint="Choose a backup file. You will confirm before progress is replaced."
@@ -522,7 +523,7 @@ export default function SettingsScreen() {
             style={[styles.secondaryButton, styles.backupButton, (deleting || backupBusy !== null) && styles.disabled]}
             testID="settings-restore-progress"
           >
-            <ArchiveRestore color={colors.forestText} size={18} /><Text style={[styles.secondaryText, styles.backupText]}>{backupBusy === 'restore' ? 'Restoring…' : 'Restore from backup'}</Text>
+            <ArchiveRestore color={colors.forestText} size={18} /><Text key={fontScale} style={[styles.secondaryText, styles.backupText]}>{backupBusy === 'restore' ? 'Restoring…' : 'Restore from backup'}</Text>
           </Pressable>
         </View>
       </View>
@@ -530,15 +531,15 @@ export default function SettingsScreen() {
       <View style={styles.card}>
         <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
           <View style={styles.icon}><DatabaseBackup color={colors.danger} size={22} /></View>
-          <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Delete Bolo data</Text><Text style={styles.body}>Reports and this device&apos;s local data</Text></View>
+          <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Delete Bolo data</Text><Text style={styles.body}>Reports and this device&apos;s local data</Text></View>
         </View>
-        <Text style={styles.detail}>Deletes any reports you sent from this installation, then erases your phrases, progress, chat history, and settings on this device and replaces your random app identifier. If Bolo can’t reach the server, data on this device is still deleted and Bolo shows your old app ID so you can ask support to remove any remaining reports.</Text>
+        <Text key={fontScale} style={styles.detail}>Deletes any reports you sent from this installation, then erases your phrases, progress, chat history, and settings on this device and replaces your random app identifier. If Bolo can’t reach the server, data on this device is still deleted and Bolo shows your old app ID so you can ask support to remove any remaining reports.</Text>
         <Pressable accessibilityRole="button" accessibilityState={{ disabled: deleting || backupBusy !== null }} disabled={deleting || backupBusy !== null} onPress={confirmDeletion} style={[styles.destructiveButton, (deleting || backupBusy !== null) && styles.disabled]}>
-          <Trash2 color={colors.danger} size={18} /><Text style={styles.destructiveText}>{deleting ? 'Deleting…' : 'Delete my Bolo data'}</Text>
+          <Trash2 color={colors.danger} size={18} /><Text key={fontScale} style={styles.destructiveText}>{deleting ? 'Deleting…' : 'Delete my Bolo data'}</Text>
         </Pressable>
       </View>
 
-      <View style={styles.about}>
+      <View key={fontScale} style={styles.about}>
         <Text style={sharedStyles.eyebrow}>Bolo {Constants.expoConfig?.version ?? '1.0.0'}</Text>
         <Text style={styles.aboutText}>A practical Hindi learning app with offline scenarios and optional AI coaching.</Text>
       </View>

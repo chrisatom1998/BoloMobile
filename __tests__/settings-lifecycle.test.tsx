@@ -168,6 +168,45 @@ describe('SettingsScreen lifecycle and UI', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
+  it('remeasures Settings when the learner enlarges text in the tour and shrinks it again', async () => {
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    const resize = async (fontScale: number) => act(async () => Dimensions.set({
+      screen: { ...screen, fontScale }, window: { ...window, width: 375, height: 667, fontScale },
+    }));
+    try {
+      await resize(1);
+      const view = await render(<SettingsScreen />);
+      const scroll = view.getByTestId('settings-scroll');
+      const tourButton = view.getByTestId('settings-tour');
+      const intro = view.getByText('Try a Hindi phrase and find your way around Bolo.');
+      const copy = view.getByTestId('settings-learning-copy');
+      await fireEvent.press(tourButton);
+      await fireEvent.press(view.getByTestId('tutorial-next'));
+      await resize(3);
+      expect(view.getByTestId('tutorial-step-title')).toHaveTextContent('Try a reply');
+      await fireEvent.press(view.getByTestId('tutorial-close'));
+      expect(StyleSheet.flatten(view.getByTestId('settings-learning-copy').props.style).width).toBe('100%');
+      await resize(1);
+      expect(view.getByTestId('settings-scroll')).toBe(scroll);
+      expect(view.getByTestId('settings-tour')).toBe(tourButton);
+      expect(view.getByText('Try a Hindi phrase and find your way around Bolo.')).not.toBe(intro);
+      expect(view.getByTestId('settings-learning-copy')).not.toBe(copy);
+      expect(StyleSheet.flatten(view.getByTestId('settings-learning-copy').props.style).width).toBeUndefined();
+      const goal = view.getByLabelText('Daily practice goal: 10 minutes a day');
+      const goalText = view.getByText('10 min');
+      await resize(1.2);
+      expect(view.getByLabelText('Daily practice goal: 10 minutes a day')).toBe(goal);
+      expect(view.getByText('10 min')).not.toBe(goalText);
+      expect(view.queryByTestId('tutorial')).toBeNull();
+      expect(setAiConsent).not.toHaveBeenCalled();
+      expect(mockSetMotionPreference).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
   it('offers two plain movement choices and saves the selected option', async () => {
     const view = await render(<SettingsScreen />);
     const gentle = view.getByLabelText('Movement preference: Gentle');
