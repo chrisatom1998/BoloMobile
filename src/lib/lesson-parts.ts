@@ -1,4 +1,16 @@
-import type { Beat, LessonPart } from '@/data/scenes';
+import type { Beat, LessonPart, Scene } from '@/data/scenes';
+import type { SceneProgress } from '@/state/app-state-types';
+
+/** Today and the lesson must agree on whether a saved turn is still playable. */
+export function lessonCheckpoint(scene: Scene | undefined, progress: SceneProgress | undefined) {
+  if (!scene || !progress?.attempt) return undefined;
+  const { attempt, lastBeatIndex: index } = progress;
+  if (!Number.isInteger(index) || index < 0 || index >= scene.beats.length) return undefined;
+  if (!Number.isInteger(attempt.total) || attempt.total < index || attempt.total > index + 1) return undefined;
+  // Planned lessons saved before the rebuild have no turn count and their positions no longer match.
+  if (attempt.turns === undefined ? scene.id.startsWith('plan-') : attempt.turns !== scene.beats.length) return undefined;
+  return { attempt, index };
+}
 
 export type LessonPartSummary = { part: LessonPart; label: string; turns: number; minutes: number };
 

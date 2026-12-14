@@ -1,24 +1,12 @@
 appId: com.bolo.hindi
 ---
 # PR screenshots of Today for a learner who just finished onboarding.
-# Every step is optional or a screenshot, so the smoke flow passes either way.
-- extendedWaitUntil:
-    visible:
-      id: "today-next-row"
-    timeout: 15000
-    optional: true
-- takeScreenshot:
-    path: today/first-run-path
-- tapOn:
-    id: "today-next-row"
-    optional: true
+# Both actions should be visible without opening another card.
 - extendedWaitUntil:
     visible:
       id: "today-next-step"
-    timeout: 8000
-    optional: true
+    timeout: 15000
 - takeScreenshot:
-    path: today/first-run-step-open
-- tapOn:
-    id: "today-next-row"
-    optional: true
+    path: today/first-run-path
+- assertVisible:
+    id: "today-preview"

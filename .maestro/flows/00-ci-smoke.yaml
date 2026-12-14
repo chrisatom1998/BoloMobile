@@ -16,7 +16,7 @@ tags:
 - runFlow: ../subflows/enter-development-build.yaml
 - assertVisible: "Hear this"
 - runFlow: ../subflows/complete-onboarding.yaml
-# PR screenshots only: optional steps, then back to the collapsed card.
+# Check both lesson actions on the first Today screen.
 - runFlow: ../subflows/today-screenshots.yaml
 - tapOn: "Asha"
 # The CI build has no live URL, so Talk with Asha is hidden and Type to Asha
