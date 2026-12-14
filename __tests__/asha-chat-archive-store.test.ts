@@ -25,6 +25,7 @@ jest.mock('@react-native-async-storage/async-storage', () => {
 jest.mock('@/lib/observability', () => ({ observe: jest.fn() }));
 
 import { MAX_ASHA_CHATS, ashaChatKey, createAshaChatRecord, type AshaChatRecord } from '../src/lib/asha-chat-archive';
+import { storageKeys } from '../src/lib/storage';
 import type { ChatMessage } from '../src/state/app-state-types';
 
 type Store = typeof import('../src/lib/asha-chat-archive-store');
@@ -32,6 +33,7 @@ type Store = typeof import('../src/lib/asha-chat-archive-store');
 const asyncStorage = jest.requireMock('@react-native-async-storage/async-storage').default as {
   __store: Map<string, string>;
   getAllKeys: jest.Mock;
+  multiRemove: jest.Mock;
   setItem: jest.Mock;
 };
 
@@ -111,6 +113,93 @@ describe('Asha chat history store', () => {
     expect([...asyncStorage.__store.keys()]).toHaveLength(MAX_ASHA_CHATS);
   });
 
+  it.each([true, false])('holds the oldest chat at capacity until a reopen finishes (stored: %s)', async (accepted) => {
+    const store = loadStore();
+    for (let index = 0; index < MAX_ASHA_CHATS; index += 1) {
+      asyncStorage.__store.set(ashaChatKey(stored(index).id), JSON.stringify(stored(index)));
+    }
+    await store.ensureAshaChatsLoaded();
+    const before = store.getAshaChats();
+    const oldest = before.at(-1)!;
+    const added = stored(MAX_ASHA_CHATS);
+    const swap = jest.fn(async () => {
+      expect(store.getAshaChats()).toEqual(before);
+      expect(asyncStorage.__store.has(ashaChatKey(oldest.id))).toBe(true);
+      expect(asyncStorage.__store.has(ashaChatKey(added.id))).toBe(true);
+      return accepted;
+    });
+    expect(await store.swapAshaChat(oldest, added.messages, swap)).toBe(accepted);
+    expect(swap).toHaveBeenCalledTimes(1);
+    expect(asyncStorage.__store.size).toBe(MAX_ASHA_CHATS);
+    const expected = accepted ? [added, ...before.slice(0, -1)] : before;
+    expect(store.getAshaChats()).toEqual(expected);
+    const restarted = loadStore();
+    await restarted.ensureAshaChatsLoaded();
+    expect(restarted.getAshaChats()).toEqual(expected);
+  });
+
+  it.each([MAX_ASHA_CHATS, 11])('keeps the oldest archive on restart after an interrupted switch with current chat %i', async (open) => {
+    // One extra record is present if the app stopped between writes or cleanup failed.
+    for (let index = 0; index <= MAX_ASHA_CHATS; index += 1) {
+      asyncStorage.__store.set(ashaChatKey(stored(index).id), JSON.stringify(stored(index)));
+    }
+    asyncStorage.__store.set(storageKeys.chatHistory, JSON.stringify([...chat(open), ...chat(100)]));
+    const restarted = loadStore();
+    await restarted.ensureAshaChatsLoaded();
+    expect(restarted.getAshaChats()).toHaveLength(MAX_ASHA_CHATS);
+    expect(restarted.getAshaChats()).toContainEqual(stored(0));
+    expect(restarted.getAshaChats()).not.toContainEqual(stored(open));
+    expect(asyncStorage.__store.has(ashaChatKey(stored(0).id))).toBe(true);
+    expect(asyncStorage.__store.has(ashaChatKey(stored(open).id))).toBe(false);
+    expect(asyncStorage.__store.has(storageKeys.chatHistory)).toBe(true);
+  });
+
+  it('leaves both conversations alone when archiving fails, or the selected chat is stale', async () => {
+    const store = loadStore();
+    await store.archiveAshaChat(chat(1));
+    const selected = store.getAshaChats()[0]!;
+    const swap = jest.fn(async () => true);
+    asyncStorage.setItem.mockRejectedValueOnce(new Error('disk full'));
+    expect(await store.swapAshaChat(selected, chat(2), swap)).toBe(false);
+    expect(store.getAshaChats()).toEqual([selected]);
+    await store.archiveAshaChat([...chat(1), ...chat(3)]);
+    expect(await store.swapAshaChat(selected, chat(2), swap)).toBe(false);
+    expect(swap).not.toHaveBeenCalled();
+    expect(store.getAshaChats()[0]?.messages).toEqual([...chat(1), ...chat(3)]);
+    expect(asyncStorage.__store.size).toBe(1);
+  });
+
+  it('a bulk deletion during a pending backup prevents the switch and removes temporary copies', async () => {
+    const store = loadStore();
+    await store.archiveAshaChat(chat(1));
+    const selected = store.getAshaChats()[0]!;
+    const swap = jest.fn(async () => true);
+    let deletion!: Promise<void>;
+    asyncStorage.setItem.mockImplementationOnce(async (key: string, value: string) => {
+      deletion = store.deleteAllAshaChats();
+      asyncStorage.__store.set(key, value);
+    });
+    expect(await store.swapAshaChat(selected, chat(2), swap)).toBe(false);
+    await deletion;
+    expect(swap).not.toHaveBeenCalled();
+    expect(store.getAshaChats()).toEqual([]);
+    expect(asyncStorage.__store.size).toBe(0);
+  });
+
+  it.each([true, false])('reconciles an existing backup without losing a newer copy (stored: %s)', async (accepted) => {
+    const store = loadStore();
+    await store.archiveAshaChat(chat(1));
+    await store.archiveAshaChat(chat(2));
+    const selected = store.getAshaChats()[0]!;
+    const newer = [...chat(1), ...chat(3)];
+    expect(await store.swapAshaChat(selected, newer, async () => accepted)).toBe(accepted);
+    const restarted = loadStore();
+    await restarted.ensureAshaChatsLoaded();
+    const expected = accepted ? [createAshaChatRecord(newer)] : [stored(2), stored(1)];
+    expect(restarted.getAshaChats()).toEqual(expected);
+    expect(store.getAshaChats()).toEqual(expected);
+  });
+
   it('removes damaged values on load and keeps the good ones', async () => {
     asyncStorage.__store.set(ashaChatKey(stored(1).id), JSON.stringify(stored(1)));
     asyncStorage.__store.set(ashaChatKey('broken'), '{not json');
@@ -135,6 +224,52 @@ describe('Asha chat history store', () => {
     expect(store.getAshaChats().map((record) => record.id)).toEqual([stored(2).id]);
     expect(asyncStorage.__store.has(ashaChatKey(stored(1).id))).toBe(false);
     unsubscribe();
+  });
+
+  it('keeps the chat in history if removal fails and lets the learner retry', async () => {
+    const store = loadStore();
+    await store.archiveAshaChat(chat(1));
+    asyncStorage.multiRemove.mockRejectedValueOnce(new Error('storage unavailable'));
+    await expect(store.removeAshaChat(stored(1).id)).rejects.toThrow('storage unavailable');
+    expect(store.getAshaChats()).toEqual([stored(1)]);
+    expect(asyncStorage.__store.has(ashaChatKey(stored(1).id))).toBe(true);
+    await store.removeAshaChat(stored(1).id);
+    expect(store.getAshaChats()).toEqual([]);
+    expect(asyncStorage.__store.has(ashaChatKey(stored(1).id))).toBe(false);
+  });
+
+  it('shows remaining chats on the next visit if Clear fails, then retries cleanly', async () => {
+    const store = loadStore();
+    await store.archiveAshaChat(chat(1));
+    asyncStorage.multiRemove.mockRejectedValueOnce(new Error('storage unavailable'));
+    await expect(store.deleteAllAshaChats('clearChat')).rejects.toThrow('storage unavailable');
+    await store.ensureAshaChatsLoaded();
+    expect(store.getAshaChats()).toEqual([stored(1)]);
+    await store.deleteAllAshaChats('clearChat');
+    await store.ensureAshaChatsLoaded();
+    expect(store.getAshaChats()).toEqual([]);
+    expect(asyncStorage.__store.has(ashaChatKey(stored(1).id))).toBe(false);
+  });
+
+  it('does not report a single deletion as successful when a failed bulk clear interrupted it', async () => {
+    const store = loadStore();
+    await store.archiveAshaChat(chat(1));
+    asyncStorage.multiRemove.mockRejectedValueOnce(new Error('storage unavailable'));
+    const removal = store.removeAshaChat(stored(1).id);
+    const clear = store.deleteAllAshaChats('clearChat');
+    const outcomes = await Promise.allSettled([removal, clear]);
+    expect(outcomes.map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+    await store.ensureAshaChatsLoaded();
+    expect(store.getAshaChats()).toEqual([stored(1)]);
+  });
+
+  it('keeps old chats hidden after a failed device reset', async () => {
+    const store = loadStore();
+    await store.archiveAshaChat(chat(1));
+    asyncStorage.multiRemove.mockRejectedValueOnce(new Error('storage unavailable'));
+    await expect(store.deleteAllAshaChats()).rejects.toThrow('storage unavailable');
+    await store.ensureAshaChatsLoaded();
+    expect(store.getAshaChats()).toEqual([]);
   });
 
   it('deletes everything, including a save still waiting, and does not read old chats back', async () => {

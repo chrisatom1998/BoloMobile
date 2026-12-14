@@ -59,6 +59,7 @@ export function initialFloatingAshaPosition(
   bubbleSize = FLOATING_ASHA_BUBBLE_SIZE,
 ): { x: number; y: number } {
   'worklet';
-  const y = Math.min(bounds.maxY, Math.max(bounds.minY, (screenHeight - bubbleSize) / 2));
+  // Leave the centered explanation and “Bring Asha back” button clear.
+  const y = screenHeight * 0.75 - bubbleSize / 2;
   return snapFloatingAshaPosition(screenWidth, y, screenWidth, bounds, bubbleSize);
 }

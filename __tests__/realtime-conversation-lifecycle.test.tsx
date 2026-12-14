@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react-native';
-import { requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
-import { AppState } from 'react-native';
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
+import { AppState, Platform } from 'react-native';
 import { useRealtimeConversation } from '../src/hooks/use-realtime-conversation';
 import { createRealtimePeerSession } from '../src/lib/realtime-peer';
 import type { RealtimePeerOptions, RealtimePeerSession } from '../src/lib/realtime-peer.types';
@@ -9,7 +9,7 @@ import { activateVoiceChatSession, releaseAudioSessionBeforeCall, restoreDefault
 import { createLiveCall } from '../src/services/bolo-api';
 
 let mockIsDevice = true;
-jest.mock('expo-audio', () => ({ requestRecordingPermissionsAsync: jest.fn(), setAudioModeAsync: jest.fn() }));
+jest.mock('expo-audio', () => ({ getRecordingPermissionsAsync: jest.fn(), requestRecordingPermissionsAsync: jest.fn(), setAudioModeAsync: jest.fn() }));
 jest.mock('@/lib/voice-session', () => ({ activateVoiceChatSession: jest.fn(), releaseAudioSessionBeforeCall: jest.fn(), restoreDefaultAudioSessionMode: jest.fn() }));
 jest.mock('expo-device',() => ({ get isDevice() { return mockIsDevice; } }));
 jest.mock('@/lib/realtime-peer', () => ({ createRealtimePeerSession: jest.fn() }));
@@ -33,6 +33,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   autoStart = true;
   mockIsDevice = true;
+  jest.mocked(getRecordingPermissionsAsync).mockResolvedValue({ granted: true } as Awaited<ReturnType<typeof getRecordingPermissionsAsync>>);
   Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
   jest.mocked(requestRecordingPermissionsAsync).mockResolvedValue({ granted: true } as Awaited<ReturnType<typeof requestRecordingPermissionsAsync>>);
   jest.mocked(setAudioModeAsync).mockResolvedValue(undefined);
@@ -51,10 +52,59 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 describe('GPT-Live conversation lifecycle', () => {
+  describe('Android microphone permission', () => {
+    const originalOS = Platform.OS;
+    beforeEach(() => { Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' }); });
+    afterEach(() => { Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS }); });
+
+    it('uses the existing grant without starting a second permission activity', async () => {
+      jest.mocked(getRecordingPermissionsAsync).mockResolvedValueOnce({ granted: true } as Awaited<ReturnType<typeof getRecordingPermissionsAsync>>);
+      const { result, unmount } = await mount();
+      await act(async () => { await result.current.connect(); });
+      expect(requestRecordingPermissionsAsync).not.toHaveBeenCalled();
+      expect(result.current.status).toBe('ready');
+      await unmount();
+    });
+
+    it('waits for the system prompt to finish before starting a new call', async () => {
+      let change!: (next: 'background' | 'active') => void;
+      jest.spyOn(AppState, 'addEventListener').mockImplementationOnce((_event, listener) => {
+        change = listener as typeof change;
+        return { remove: jest.fn() };
+      });
+      jest.mocked(getRecordingPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: true } as Awaited<ReturnType<typeof getRecordingPermissionsAsync>>);
+      const onConnectionStart = jest.fn();
+      jest.mocked(requestRecordingPermissionsAsync).mockImplementationOnce(async () => {
+        change('background');
+        expect(onConnectionStart).not.toHaveBeenCalled();
+        change('active');
+        return { granted: true } as Awaited<ReturnType<typeof requestRecordingPermissionsAsync>>;
+      });
+      const { result, unmount } = await mount({ onConnectionStart });
+      await act(async () => { await result.current.connect(); });
+      expect(onConnectionStart).toHaveBeenCalledTimes(1);
+      expect(result.current.status).toBe('ready');
+      await unmount();
+    });
+
+    it('keeps chat and microphone closed when permission is blocked', async () => {
+      jest.mocked(getRecordingPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: false } as Awaited<ReturnType<typeof getRecordingPermissionsAsync>>);
+      const onConnectionStart = jest.fn();
+      const { result, unmount } = await mount({ onConnectionStart });
+      await act(async () => { await expect(result.current.connect()).rejects.toThrow('Microphone access'); });
+      expect(requestRecordingPermissionsAsync).not.toHaveBeenCalled();
+      expect(onConnectionStart).not.toHaveBeenCalled();
+      expect(createPeerMock).not.toHaveBeenCalled();
+      await unmount();
+    });
+  });
+
   it('rejects Simulator before requesting microphone access', async () => {
     mockIsDevice = false;
-    const { result, unmount } = await mount();
+    const onConnectionStart = jest.fn();
+    const { result, unmount } = await mount({ onConnectionStart });
     await act(async () => { await expect(result.current.startTurn()).rejects.toThrow('physical iPhone'); });
+    expect(onConnectionStart).not.toHaveBeenCalled();
     expect(requestRecordingPermissionsAsync).not.toHaveBeenCalled();
     expect(createPeerMock).not.toHaveBeenCalled();
     await unmount();
@@ -91,7 +141,20 @@ describe('GPT-Live conversation lifecycle', () => {
     await unmount();
   });
 
-  it('awaits the fresh-chat boundary before permissions, peer creation, and any queued captions', async () => {
+  it('keeps the open chat untouched when the first iPhone microphone request is declined', async () => {
+    jest.mocked(getRecordingPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: true } as Awaited<ReturnType<typeof getRecordingPermissionsAsync>>);
+    jest.mocked(requestRecordingPermissionsAsync).mockResolvedValueOnce({ granted: false, canAskAgain: false } as Awaited<ReturnType<typeof requestRecordingPermissionsAsync>>);
+    const onConnectionStart = jest.fn();
+    const { result, unmount } = await mount({ onConnectionStart });
+    await act(async () => { await expect(result.current.startTurn()).rejects.toThrow('Microphone access'); });
+    expect(requestRecordingPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(onConnectionStart).not.toHaveBeenCalled();
+    expect(createPeerMock).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('disconnected');
+    await unmount();
+  });
+
+  it('awaits the fresh-chat boundary before peer creation and any queued captions', async () => {
     let finishReset!: () => void;
     const onConnectionStart = jest.fn(() => new Promise<void>((resolve) => { finishReset = resolve; }));
     const onTranscriptSnapshot = jest.fn();
@@ -234,6 +297,32 @@ describe('GPT-Live conversation lifecycle', () => {
     expect(result.current.isPlaying).toBe(false);
     expect(result.current.status).toBe('ready');
     expect(speakText).not.toHaveBeenCalled();
+    await unmount();
+  });
+
+  it('clears streaming captions without reconnecting and accepts fresh timestamps on a new call', async () => {
+    const onTranscriptSnapshot = jest.fn();
+    const { result, unmount } = await mount({ onTranscriptSnapshot, muteAssistantAudio: true });
+    await act(async () => { await result.current.connect(); });
+    const oldOutput = { type: 'session.output_transcript.delta', delta: 'Tea', start_ms: 500, end_ms: 900 };
+    await act(async () => {
+      emit({ type: 'session.input_transcript.delta', delta: 'चाय', start_ms: 0, end_ms: 400 });
+      emit(oldOutput);
+      result.current.clearTranscript();
+      onTranscriptSnapshot.mockClear();
+      emit({ type: 'session.input_transcript.delta', delta: 'पानी', start_ms: 1400, end_ms: 1700 });
+      emit({ type: 'session.output_transcript.delta', delta: ', please', start_ms: 900, end_ms: 1200 });
+      emit({ type: 'session.output_transcript.delta', delta: 'Water', start_ms: 1900, end_ms: 2100 });
+    });
+    expect(onTranscriptSnapshot).toHaveBeenCalledTimes(2);
+    expect(onTranscriptSnapshot).toHaveBeenLastCalledWith([
+      expect.objectContaining({ text: 'पानी' }), expect.objectContaining({ text: 'Water' }),
+    ]);
+    expect(createPeerMock).toHaveBeenCalledTimes(1);
+    expect(peer.close).not.toHaveBeenCalled();
+    await act(async () => { result.current.disconnect(); });
+    await act(async () => { await result.current.connect(); emit(oldOutput); });
+    expect(onTranscriptSnapshot).toHaveBeenLastCalledWith([expect.objectContaining({ text: 'Tea' })]);
     await unmount();
   });
 

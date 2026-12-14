@@ -89,6 +89,8 @@ describe('privacy rendered UI', () => {
     mockSafeAreaInsets = { bottom: 48, left: 0, right: 0, top: 0 };
     try {
       const view = await render(<PrivacyScreen />);
+      expect(view.getByText(/Android speech recognition/u)).toBeTruthy();
+      expect(view.queryByText(/iOS speech recognition/u)).toBeNull();
       expect(StyleSheet.flatten(view.getByTestId('privacy-scroll').props.contentContainerStyle).paddingBottom).toBe(80);
     } finally {
       Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });

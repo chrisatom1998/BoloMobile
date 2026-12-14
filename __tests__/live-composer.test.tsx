@@ -163,12 +163,14 @@ describe('typed message draft acknowledgement', () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
     try {
       await act(async () => {
-        const normal = { ...originalWindow, fontScale: 1 };
+        const normal = { ...originalWindow, fontScale: 1, width: 320 };
         Dimensions.set({ screen: normal, window: normal });
       });
       const view = await render(<LiveComposer disabled={false} onSend={jest.fn()} styles={styles} />);
       const input = view.getByTestId('message-asha-input');
       expect(input.props.rows).toBe(1);
+      expect(input.props.placeholder).toBe('Ask Asha…');
+      expect(StyleSheet.flatten(input.props.style)).toMatchObject({ fieldSizing: 'content', minWidth: 0 });
       expect(StyleSheet.flatten(input.props.style).minHeight).toBe(52);
 
       await fireEvent.changeText(input, 'Line 1\nLine 2');

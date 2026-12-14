@@ -1,5 +1,5 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { StyleSheet, Text } from 'react-native';
+import { Dimensions, StyleSheet, Text } from 'react-native';
 
 let mockAiConsent = false;
 const mockSetAiConsent = jest.fn();
@@ -60,6 +60,29 @@ describe('AiConsentGate', () => {
     mockAiConsent = false;
     mockSetAiConsent.mockResolvedValue(true);
     openPublicPageMock.mockResolvedValue();
+  });
+
+  it('remeasures the compact notice and preserves the expanded notice without consenting when text size changes', async () => {
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    const resize = async (fontScale: number) => act(async () => Dimensions.set({
+      screen: { ...screen, fontScale }, window: { ...window, width: 375, height: 667, fontScale },
+    }));
+    try {
+      await resize(1);
+      const view = await render(<AiConsentGate compact={{ body: 'Optional coaching' }} />);
+      const card = view.getByTestId('consent-compact');
+      await resize(1.25);
+      expect(view.getByTestId('consent-compact')).not.toBe(card);
+      await fireEvent.press(view.getByTestId('consent-compact-open'));
+      await fireEvent.press(view.getByTestId('consent-notice-toggle'));
+      await resize(2);
+      expect(view.getByText(/WebRTC media stream/u)).toBeTruthy();
+      expect(view.getByRole('button', { name: 'I agree and want to continue' })).toBeTruthy();
+      expect(mockSetAiConsent).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => Dimensions.set({ screen, window }));
+    }
   });
 
   it('deduplicates acceptance, exposes pending accessibility state, and reveals children after consent', async () => {

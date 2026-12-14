@@ -15,6 +15,8 @@ import { getScene } from '@/data/scenes';
 import { lessonPlans, type LessonPlan } from '@/data/lesson-plans';
 import { SceneIllustration } from '@/components/lesson/scene-illustration';
 import { lessonArt } from '@/lib/lesson-art';
+import { announceAshaChatSwitch } from '@/lib/asha-chat-archive-store';
+import { FLOATING_ASHA_BUBBLE_SIZE, FLOATING_ASHA_TAB_BAR_HEIGHT } from '@/lib/floating-asha';
 import { beatPart, lessonCheckpoint, lessonMinutes, lessonPartLabels } from '@/lib/lesson-parts';
 import { lessonPose } from '@/lib/lesson-pose';
 import { selectNextLesson } from '@/lib/lesson-path';
@@ -64,8 +66,8 @@ export default function HomeScreen() {
       ? spacing.lg + layout.webTabBarInset
       : spacing.lg;
   // Native tabs on iOS can report the whole bar in the bottom inset.
-  // Only add our fallback when the inset covers the device safe area alone.
-  const bottomInset = Platform.OS === 'ios' && insets.bottom >= nativeTabBarClearance
+  // The classic iPhone SE bar measures 49pt. Only add the fallback for smaller safe areas.
+  const bottomInset = Platform.OS === 'ios' && insets.bottom >= FLOATING_ASHA_TAB_BAR_HEIGHT
     ? insets.bottom
     : insets.bottom + nativeTabBarClearance;
   const contentBottomPadding = Platform.OS === 'web' ? spacing.xxl : bottomInset + spacing.xxl;
@@ -84,6 +86,7 @@ export default function HomeScreen() {
       floatingAsha.expand();
       return;
     }
+    announceAshaChatSwitch('voice');
     router.push('/live' as Href);
   }, [floatingAsha, router]);
   const minutesToday = Math.floor(practice.seconds / 60);
@@ -144,17 +147,43 @@ export default function HomeScreen() {
   // A minimized live session already shows its own floating Asha bubble, so Today's steps aside.
   const showAshaBubble = !(floatingAsha.available && floatingAsha.minimized);
 
-  // Let the winding path scroll next to Asha. Reserve the full column when controls stack or
-  // a short window puts the floating portrait over the card's actions.
-  const reserveBubbleSpace = showAshaBubble && (stack || screenHeight < 800 || screenHeight < screenWidth || fontScale > 1.15);
-  const pillLimit = showAshaBubble && !reserveBubbleSpace
+  // On short screens a floating shortcut used to reserve a blank strip across
+  // the whole list. Put the same action in the toolbar so the lesson can use it.
+  const compactAsha = stack || screenHeight < 800 || screenHeight < screenWidth || fontScale > 1.15;
+  // The minimized call has its own, slightly larger draggable bubble on every screen.
+  const bubbleClearance = !showAshaBubble ? FLOATING_ASHA_BUBBLE_SIZE : compactAsha ? 0 : ashaBubbleSize;
+  const pillLimit = showAshaBubble && !compactAsha
     ? screenWidth - 2 * spacing.gutter - Math.max(...pathOffsets) - ashaBubbleSize - spacing.sm
     : undefined;
-  const bubbleClearance = contentBottomPadding - spacing.md + ashaBubbleSize + spacing.sm;
+  const ashaButton = showAshaBubble ? (
+    <Pressable
+      accessibilityHint="Opens the Asha screen"
+      accessibilityLabel="Talk with Asha"
+      accessibilityRole="button"
+      onPress={openAsha}
+      style={[styles.ashaBubble, compactAsha ? styles.headerAsha : [styles.floatingAsha, { bottom: contentBottomPadding - spacing.md }]]}
+      testID="today-talk-with-asha"
+    >
+      <Image
+        accessible={Platform.OS === 'web' ? undefined : false}
+        aria-hidden={Platform.OS === 'web' ? true : undefined}
+        cachePolicy="memory-disk"
+        contentFit="cover"
+        importantForAccessibility="no"
+        source={ashaFace}
+        style={styles.ashaBubbleImage}
+        testID="today-asha-portrait"
+        transition={0}
+      />
+      <View style={[styles.ashaBubbleMic, compactAsha && styles.headerAshaMic]}>
+        <Mic color={colors.white} size={compactAsha ? 11 : 14} strokeWidth={2.4} />
+      </View>
+    </Pressable>
+  ) : null;
 
   function illustration(id: string, featured = false) {
     const art = lessonArt(id);
-    const style = featured ? [styles.heroArt, dueCount > 0 && styles.heroArtCompact] : styles.thumbnail;
+    const style = featured ? [styles.heroArt, (dueCount > 0 || screenHeight < 700) && styles.heroArtCompact] : styles.thumbnail;
     const testID = featured ? 'today-lesson-art' : `today-art-${id}`;
     if (art !== undefined) return <SceneIllustration source={art} style={style} testID={testID} />;
     return (
@@ -210,6 +239,7 @@ export default function HomeScreen() {
           <ChevronDown color={colors.muted} size={16} strokeWidth={2.4} />
         </Pressable>
         <View style={styles.topbarActions} testID="today-topbar-actions">
+          {compactAsha ? ashaButton : null}
           {/* No "0 days" before the first practice; a streak that later drops to 0 still shows. */}
           {firstRun ? null : (
             <Pressable accessibilityLabel={`${streak} day practice streak`} accessibilityRole="button" hitSlop={4} onPress={() => router.push('/progress' as Href)} style={styles.chip} testID="today-streak">
@@ -337,39 +367,14 @@ export default function HomeScreen() {
     <>
       <FlatList
         contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={[styles.list, { paddingTop: contentTopPadding, paddingBottom: reserveBubbleSpace ? spacing.lg : contentBottomPadding + ashaBubbleSize }]}
+        contentContainerStyle={[styles.list, { paddingTop: contentTopPadding, paddingBottom: contentBottomPadding + bubbleClearance }]}
         data={[]}
         renderItem={() => null}
         ListHeaderComponent={header}
-        style={[sharedStyles.screen, reserveBubbleSpace && { marginBottom: bubbleClearance }]}
+        style={sharedStyles.screen}
         testID="today-guided-plan-list"
       />
-      {/* Asha floats in the bottom corner, one tap from a conversation. */}
-      {showAshaBubble ? (
-        <Pressable
-          accessibilityHint="Opens the Asha screen"
-          accessibilityLabel="Talk with Asha"
-          accessibilityRole="button"
-          onPress={openAsha}
-          style={[styles.ashaBubble, { bottom: contentBottomPadding - spacing.md }]}
-          testID="today-talk-with-asha"
-        >
-          <Image
-            accessible={Platform.OS === 'web' ? undefined : false}
-            aria-hidden={Platform.OS === 'web' ? true : undefined}
-            cachePolicy="memory-disk"
-            contentFit="cover"
-            importantForAccessibility="no"
-            source={ashaFace}
-            style={styles.ashaBubbleImage}
-            testID="today-asha-portrait"
-            transition={0}
-          />
-          <View style={styles.ashaBubbleMic}>
-            <Mic color={colors.white} size={14} strokeWidth={2.4} />
-          </View>
-        </Pressable>
-      ) : null}
+      {!compactAsha ? ashaButton : null}
       <StatusBarScrim />
       <PlanPickerSheet
         currentPlanId={currentPlan.id}
@@ -392,7 +397,7 @@ const useStyles = makeStyles((c) => {
   headerContent: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', minWidth: 0, alignItems: 'stretch', gap: spacing.lg, marginBottom: spacing.lg },
   // Wraps, so chips that no longer fit on one row at large text drop below instead of overlapping.
   topbar: { width: '100%', minHeight: layout.touchTarget, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  topbarActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  topbarActions: { flexDirection: 'row', flexWrap: 'wrap', maxWidth: '100%', alignItems: 'center', gap: spacing.sm },
   chip: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingHorizontal: spacing.md, ...raised },
   chipText: { ...type.label, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
   settingsButton: { width: layout.touchTarget, height: layout.touchTarget, minWidth: layout.touchTarget, minHeight: layout.touchTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...raised },
@@ -433,7 +438,10 @@ const useStyles = makeStyles((c) => {
   pillLarge: { width: '100%' },
   thumbnail: { width: thumbWidth, height: button.primary.minHeight, borderRadius: radius.lg },
   rowTitle: { ...type.label, flexShrink: 1, color: c.ink },
-  ashaBubble: { position: 'absolute', right: spacing.gutter, width: ashaBubbleSize, height: ashaBubbleSize, borderRadius: radius.pill, backgroundColor: c.paperRaised, borderColor: c.gold, borderWidth: 3, ...brandLift(c) },
+  ashaBubble: { borderRadius: radius.pill, backgroundColor: c.paperRaised, borderColor: c.gold, borderWidth: 3, ...brandLift(c) },
+  floatingAsha: { position: 'absolute', right: spacing.gutter, width: ashaBubbleSize, height: ashaBubbleSize },
+  headerAsha: { width: layout.touchTarget, height: layout.touchTarget, borderWidth: 2 },
+  headerAshaMic: { width: 20, height: 20 },
   ashaBubbleImage: { width: '100%', height: '100%', borderRadius: radius.pill },
   ashaBubbleMic: { position: 'absolute', right: -spacing.xs, bottom: -spacing.xs, width: 26, height: 26, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brand, borderColor: c.background, borderWidth: 2 },
   } satisfies NamedStyles;

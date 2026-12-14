@@ -9,9 +9,9 @@ import { SavedTranscriptRows, savedTranscriptText, useSavedTranscriptScript } fr
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { getScene } from '@/data/scenes';
 import { showAppAlert } from '@/lib/app-alert';
-import { deleteAllAshaChats } from '@/lib/asha-chat-archive-store';
+import { announceAshaChatSwitch, deleteAllAshaChats } from '@/lib/asha-chat-archive-store';
 import { ashaSessionDurationMs, latestAshaSession, type AshaSessionEndReason, type AshaSessionRecord } from '@/lib/asha-session-log';
-import { clearAshaSessionContent, useAshaSessionLog } from '@/lib/asha-session-log-store';
+import { clearAshaSessionContent, ensureAshaSessionLogLoaded, getAshaSessionReadIssue, useAshaSessionLog, useAshaSessionReadIssue } from '@/lib/asha-session-log-store';
 import { syncOutbox, useSyncOutbox } from '@/lib/sync-outbox';
 import type { LiveMode } from '@/services/bolo-api';
 import { useAshaVoiceSession } from '@/state/asha-voice-session';
@@ -70,15 +70,18 @@ export default function LastSessionScreen() {
   const script = useSavedTranscriptScript();
   const floatingAsha = useAshaVoiceSession();
   const sessions = useAshaSessionLog();
+  const readIssue = useAshaSessionReadIssue();
   const latest = latestAshaSession(sessions);
   const outboxEntries = useSyncOutbox();
   const latestId = latest?.id;
   const associatedReports = latestId ? outboxEntries.filter((entry) => entry.sessionId === latestId) : [];
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState('');
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryError, setRecoveryError] = useState('');
   const mountedRef = useRef(true);
   const callActive = floatingAsha.available && floatingAsha.status !== 'disconnected';
-  const clearDisabled = clearing || callActive || !latest;
+  const clearDisabled = clearing || recovering || callActive || Boolean(readIssue) || !latest;
 
   useEffect(() => () => {
     mountedRef.current = false;
@@ -103,11 +106,11 @@ export default function LastSessionScreen() {
     const cleared = await Promise.all([
       clearChatHistory(),
       clearAshaSessionContent().then(() => true, () => false),
-      deleteAllAshaChats().then(() => true, () => false),
+      deleteAllAshaChats('clearChat').then(() => true, () => false),
     ]).then((results) => results.every(Boolean));
     if (!mountedRef.current) return;
     setClearing(false);
-    if (!cleared) setClearError('The chat could not be cleared. Please try again.');
+    if (!cleared) setClearError('Bolo couldn’t clear everything. Some messages may already be gone. Please try again.');
   }, [clearChatHistory, clearing]);
 
   const confirmClearChat = useCallback(() => {
@@ -118,18 +121,63 @@ export default function LastSessionScreen() {
     ]);
   }, [clearDisabled, clearSavedChat]);
 
+  const recover = async (action: () => Promise<void>) => {
+    if (!mountedRef.current || callActive || recovering) return;
+    setRecovering(true);
+    setRecoveryError('');
+    setClearError('');
+    try {
+      await action();
+      if (mountedRef.current && getAshaSessionReadIssue()) setRecoveryError('Some call data is still unavailable.');
+    } catch {
+      if (mountedRef.current) setRecoveryError('Bolo couldn’t update your call data. Please try again.');
+    } finally {
+      if (mountedRef.current) setRecovering(false);
+    }
+  };
+  const removeUnavailable = readIssue?.removeUnavailable;
+  const recovery = readIssue ? (
+    <View style={[sharedStyles.card, styles.summary]} testID="last-session-unavailable">
+      <Text accessibilityRole="header" style={styles.transcriptTitle}>Some call data couldn’t open</Text>
+      <Text style={sharedStyles.body}>{callActive
+        ? 'End your call before trying again.'
+        : 'Unlock your device and try again. A saved call may be missing from this screen.'}</Text>
+      <Pressable accessibilityRole="button" disabled={callActive || recovering} onPress={() => void recover(ensureAshaSessionLogLoaded)} style={[sharedStyles.primaryButton, (callActive || recovering) && styles.disabled]} testID="last-session-retry">
+        <Text style={sharedStyles.primaryButtonText}>{recovering ? 'Checking…' : 'Try again'}</Text>
+      </Pressable>
+      {removeUnavailable ? (
+        <Pressable
+          accessibilityRole="button"
+          disabled={callActive || recovering}
+          onPress={() => showAppAlert('Remove unavailable call data?', 'Bolo will check again, then permanently remove only the saved call details and transcripts it still can’t open. Other chats, saved phrases and progress stay on this device.', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Remove', style: 'destructive', onPress: () => void recover(removeUnavailable) },
+          ])}
+          style={[styles.clearButton, (callActive || recovering) && styles.disabled]}
+          testID="last-session-remove-unavailable"
+        >
+          <Text style={styles.clearText}>Remove unavailable call data</Text>
+        </Pressable>
+      ) : null}
+      {recoveryError ? <Text accessibilityRole="alert" style={styles.clearError}>{recoveryError}</Text> : null}
+    </View>
+  ) : null;
+
   if (!latest) {
     return (
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]} style={sharedStyles.screen} testID="last-session-scroll">
         <Stack.Screen options={{ title: 'Last session' }} />
-        <View style={[sharedStyles.card, styles.empty]} testID="last-session-empty">
+        {recovery ?? <View style={[sharedStyles.card, styles.empty]} testID="last-session-empty">
           <MessageCircle color={colors.brand} size={28} />
           <Text accessibilityRole="header" style={sharedStyles.heading}>No saved session yet</Text>
-          <Text style={sharedStyles.body}>Your most recent live voice conversation with Asha is saved on this device as it happens, so a dropped connection never loses what you said. Nothing is uploaded. Voice still needs an internet connection.</Text>
-          <Pressable accessibilityLabel="Start a voice conversation with Asha" accessibilityRole="button" onPress={() => router.dismissTo('/live' as Href)} style={sharedStyles.primaryButton}>
+          <Text style={sharedStyles.body}>The transcript of your latest call is saved on this device as you talk. Live voice needs an internet connection. Bolo and OpenAI process your voice to reply.</Text>
+          <Pressable accessibilityLabel="Start a voice conversation with Asha" accessibilityRole="button" onPress={() => {
+            announceAshaChatSwitch('voice');
+            router.dismissTo('/live' as Href);
+          }} style={sharedStyles.primaryButton}>
             <Text style={sharedStyles.primaryButtonText}>Start voice</Text>
           </Pressable>
-        </View>
+        </View>}
       </ScrollView>
     );
   }
@@ -157,6 +205,7 @@ export default function LastSessionScreen() {
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]} style={sharedStyles.screen} testID="last-session-scroll">
       <Stack.Screen options={{ title: 'Last session' }} />
+      {recovery}
       <View accessibilityLabel={summaryLabel} accessible style={[sharedStyles.card, styles.summary]} testID="last-session-summary">
         <Text style={sharedStyles.eyebrow}>{started}</Text>
         <View style={styles.badges}>
@@ -179,7 +228,7 @@ export default function LastSessionScreen() {
       {cleared ? (
         <View accessibilityLabel="Transcript cleared" accessible style={[sharedStyles.card, styles.clearedCard]} testID="last-session-cleared">
           <Text accessibilityRole="header" style={styles.transcriptTitle}>Transcript cleared</Text>
-          <Text style={sharedStyles.body}>You cleared this conversation from the device. Only its date, length, and how it ended remain.</Text>
+          <Text style={sharedStyles.body}>You removed the messages from this device. The call details above are still saved.</Text>
         </View>
       ) : (
         <View accessibilityLabel={`Transcript, ${plural(latest.rows.length, 'line')}, read only`} style={styles.transcript} testID="last-session-transcript">
@@ -198,7 +247,7 @@ export default function LastSessionScreen() {
         </View>
       ) : null}
 
-      <Text style={styles.footnote}>Saved on this device only. Nothing is uploaded.</Text>
+      <Text style={styles.footnote}>This transcript is saved on this device. Reading it works offline.</Text>
       <Pressable
         accessibilityHint={callActive ? 'End the live voice session before clearing saved chat.' : 'Removes saved typed and voice chat from this device, without deleting saved phrases, lesson progress, or reports waiting to be sent.'}
         accessibilityLabel="Clear Asha chat history"

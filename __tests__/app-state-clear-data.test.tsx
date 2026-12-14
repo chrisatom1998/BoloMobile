@@ -1,3 +1,4 @@
+import { onChatRequestCancellation } from '../src/lib/chat-requests';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
@@ -29,7 +30,7 @@ jest.mock('@react-native-async-storage/async-storage', () => {
 
 jest.mock('@/lib/app-alert', () => ({ showAppAlert: jest.fn() }));
 jest.mock('@/lib/observability', () => ({ clearObservability: jest.fn(async () => undefined), observe: jest.fn() }));
-jest.mock('@/lib/ai-voice-player', () => ({ clearAiVoicePlaybackCache: jest.fn() }));
+jest.mock('@/lib/speech', () => ({ clearSpeechCache: jest.fn(async () => undefined) }));
 
 jest.mock('@/lib/practice-reminder', () => ({
   cancelPracticeReminder: jest.fn(async (current: { enabled: boolean }) => ({ ...current, enabled: false, notificationId: null })),
@@ -39,7 +40,7 @@ jest.mock('@/services/bolo-api', () => ({
   reportGeneratedMessage: jest.fn(async () => ({ reported: true })),
 }));
 
-import { clearAiVoicePlaybackCache } from '../src/lib/ai-voice-player';
+import { clearSpeechCache } from '../src/lib/speech';
 import { showAppAlert } from '../src/lib/app-alert';
 import { ASHA_SESSION_INDEX_KEY, ashaSessionKey, type AshaSessionRecord } from '../src/lib/asha-session-log';
 import { getAshaSessions, logAshaSessionEvent, logAshaSessionSnapshot, logAshaSessionTool, registerLiveCallEnder } from '../src/lib/asha-session-log-store';
@@ -205,7 +206,7 @@ describe('AppStateProvider clearAllData', () => {
     expect(asyncStorage.__store.get(storageKeys.phrases)).toBe('[]');
     expect(JSON.parse(asyncStorage.__store.get(storageKeys.practice) ?? 'null')).toEqual(emptyPractice());
     expect(asyncStorage.__store.get(storageKeys.streakDays)).toBe('[]');
-    expect(clearAiVoicePlaybackCache).toHaveBeenCalledTimes(1);
+    expect(clearSpeechCache).toHaveBeenCalledTimes(1);
     await view.unmount();
   });
 
@@ -291,7 +292,8 @@ describe('AppStateProvider clearAllData', () => {
     expect(sessionKeys()).toEqual([]);
     expect(asyncStorage.__store.has(ASHA_SESSION_INDEX_KEY)).toBe(false);
     expect(asyncStorage.__store.has(SYNC_OUTBOX_KEY)).toBe(false);
-    expect(clearAiVoicePlaybackCache).not.toHaveBeenCalled();
+    // Stop pending audio as soon as deletion is confirmed, even if storage later fails.
+    expect(clearSpeechCache).toHaveBeenCalledTimes(1);
     await view.unmount();
     warning.mockRestore();
   });
@@ -462,12 +464,16 @@ describe('AppStateProvider clearAllData', () => {
     ];
     const view = await render(<AppStateProvider><StateHarness /></AppStateProvider>);
     await waitFor(() => expect(readSnapshot(view).clientId).toBe('client-old-12345'));
+    const cancel = jest.fn();
+    const unsubscribe = onChatRequestCancellation(cancel);
     try {
       resetLiveCorrections();
       startLiveLineChecks({ clientId: 'client-old-12345', request });
       withLiveCorrections(turn);
 
       await fireEvent.press(view.getByLabelText(label));
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(clearSpeechCache).toHaveBeenCalledTimes(1);
       // The call is still winding down: one more caption snapshot, then its disconnect,
       // which would otherwise send the last turn for an immediate check.
       withLiveCorrections(turn);
@@ -475,6 +481,7 @@ describe('AppStateProvider clearAllData', () => {
       await act(async () => { await flushMicrotasks(); });
       expect(request).not.toHaveBeenCalled();
     } finally {
+      unsubscribe();
       stopLiveLineChecks();
       resetLiveCorrections();
       await view.unmount();

@@ -484,6 +484,10 @@ describe('transcript correction tool', () => {
     expect(BOLO_CORRECTION_TOOL.parameters.required).toEqual(['youSaid', 'sayDevanagari', 'sayRomanized']);
     expect(responses.instructions).toContain('show_learner_correction');
     expect(responses.instructions).toContain('still give the correction in your spoken answer');
+    for (const instructions of [request.session.instructions, responses.instructions]) {
+      expect(instructions).toContain('A change of script or Roman spelling alone is not a spoken mistake');
+      expect(instructions).toContain('accept “mujhe do chai chahiye” as “मुझे दो चाय चाहिए”');
+    }
     expect(request.session.instructions).toContain('show a correction under the learner’s line');
     // A concrete hand-off rule: the voice model must not correct by itself, or nothing reaches the app.
     expect(request.session.instructions).toContain('Delegate before you say the correction');

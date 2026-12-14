@@ -12,17 +12,28 @@ tags:
     clearState: true
 - runFlow: ../subflows/enter-development-build.yaml
 - runFlow: ../subflows/complete-onboarding.yaml
-- tapOn: "Settings"
+- tapOn:
+    id: "today-settings"
+- extendedWaitUntil:
+    visible: "Learning preferences"
+    timeout: 15000
 - scrollUntilVisible:
     element:
       text: "Delete my Bolo data"
     direction: DOWN
+    speed: 60
+    visibilityPercentage: 80
+    timeout: 45000
 - tapOn: "Delete my Bolo data"
 - assertVisible: "Delete your Bolo data?"
 - tapOn: "Delete data"
 - extendedWaitUntil:
     visible: "Bolo data deleted"
     timeout: 35000
+- tapOn: "OK"
+- extendedWaitUntil:
+    visible: "Hear this"
+    timeout: 15000
 - stopApp
 - launchApp:
     arguments:

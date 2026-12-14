@@ -119,6 +119,15 @@ describe('word similarity', () => {
     expect(wordSimilarity(ghar, '123')).toBe(0);
   });
 
+  it('matches a Latin name in a Hindi transcript without crediting a different name', () => {
+    const priya = { hi: 'Priya', ro: 'Priya' };
+    expect(wordSimilarity(priya, 'प्रिया')).toBe(1);
+    expect(wordSimilarity(priya, 'priya')).toBe(1);
+    expect(wordSimilarity({ hi: 'Chris', ro: 'Chris' }, 'क्रिस')).toBe(1);
+    expect(wordSimilarity(priya, 'पिया')).toBe(0);
+    expect(wordSimilarity(priya, 'Piya')).toBe(0);
+  });
+
   it('classifies similarity at the prototype thresholds', () => {
     expect(statusForSimilarity(1)).toBe('good');
     expect(statusForSimilarity(0.8)).toBe('good');

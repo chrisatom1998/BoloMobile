@@ -90,7 +90,7 @@ export function LiveScreenView(props: LiveScreenViewProps) {
       active={screenFocused}
       clientId={clientId}
       compact={compactPortrait}
-      disabled={!aiConsent || busy || clearingChat || liveConfigError !== null || (!floatingAsha.available && !screenFocused)}
+      disabled={!aiConsent || busy || Boolean(props.stopReplyAudio) || clearingChat || liveConfigError !== null || (!floatingAsha.available && !screenFocused)}
       motionMode={motionMode}
       onError={showRealtimeError}
       onMicrophonePhase={setMicrophonePhase}

@@ -55,8 +55,6 @@ export default function LiveTranslateScreen() {
   const [replies, setReplies] = useState<Record<string, ReplyHelp>>({});
   const [elapsedMs, setElapsedMs] = useState(0);
   const rowsRef = useRef(rows);
-  /** Ids of transcript rows removed by Clear while the session kept listening. */
-  const clearedRef = useRef(new Set<string>());
   const scrollRef = useRef<ScrollView>(null);
   const bigTextScrollRef = useRef<ScrollView>(null);
   const followingRef = useRef(true);
@@ -69,8 +67,6 @@ export default function LiveTranslateScreen() {
   const archiveCurrent = useCallback(() => {
     const finished = pairTranslationLines(rowsRef.current).filter((line) => line.hindi || line.english);
     rowsRef.current = [];
-    // A new connection starts a fresh transcript with new ids.
-    clearedRef.current.clear();
     setRows([]);
     if (finished.length) setEarlier((previous) => [...previous, ...finished.map((line) => ({ ...line, pending: false }))].slice(-200));
   }, []);
@@ -84,13 +80,11 @@ export default function LiveTranslateScreen() {
     onConnectionStart: archiveCurrent,
     onError: setError,
     onTranscriptSnapshot: (snapshot) => {
-      // The session keeps its whole history, so lines removed by Clear are filtered out again.
-      const kept = clearedRef.current.size ? snapshot.filter((row) => !clearedRef.current.has(row.id)) : snapshot;
-      rowsRef.current = kept;
-      setRows(kept);
+      rowsRef.current = snapshot;
+      setRows(snapshot);
     },
   });
-  const { disconnect, finishTurn, microphoneEnabled, startTurn, status } = voice;
+  const { clearTranscript, disconnect, finishTurn, microphoneEnabled, startTurn, status } = voice;
   const connected = status !== 'disconnected';
   const connecting = status === 'connecting';
   const listening = connected && microphoneEnabled;
@@ -154,12 +148,14 @@ export default function LiveTranslateScreen() {
   const clear = useCallback(() => {
     replyRequestsRef.current.forEach((controller) => controller.abort());
     replyRequestsRef.current.clear();
-    rowsRef.current.forEach((row) => clearedRef.current.add(row.id));
+    clearTranscript();
+    followingRef.current = true;
+    bigTextFollowingRef.current = true;
     rowsRef.current = [];
     setRows([]);
     setEarlier([]);
     setReplies({});
-  }, []);
+  }, [clearTranscript]);
 
   const askHowToReply = useCallback((line: TranslationLine) => {
     if (replyRequestsRef.current.has(line.id)) return;
@@ -174,7 +170,9 @@ export default function LiveTranslateScreen() {
       .catch(() => {
         if (!controller.signal.aborted) setReplies((previous) => ({ ...previous, [line.id]: { status: 'error' } }));
       })
-      .finally(() => { replyRequestsRef.current.delete(line.id); });
+      .finally(() => {
+        if (replyRequestsRef.current.get(line.id) === controller) replyRequestsRef.current.delete(line.id);
+      });
   }, [clientId]);
 
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -294,7 +292,7 @@ export default function LiveTranslateScreen() {
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <Stack.Screen options={{ headerShown: false, contentStyle: { backgroundColor: colors.night } }} />
       <View style={styles.header}>
-        <Pressable accessibilityLabel="Back to Asha" accessibilityRole="button" hitSlop={8} onPress={() => router.back()} style={styles.iconButton} testID="translate-back">
+        <Pressable accessibilityLabel="Back to Asha" accessibilityRole="button" hitSlop={8} onPress={() => router.canGoBack() ? router.back() : router.replace('/live')} style={styles.iconButton} testID="translate-back">
           <ChevronLeft color={colors.white} size={22} />
         </Pressable>
         <View style={styles.headerCopy}>
@@ -366,10 +364,12 @@ export default function LiveTranslateScreen() {
         <View style={[styles.actions, { paddingBottom: Math.max(insets.bottom, spacing.lg) }]}>
           {connected ? (
             <>
-              <Pressable accessibilityRole="button" accessibilityState={{ disabled: connecting }} disabled={connecting} onPress={listening ? pause : resume} style={[styles.secondaryAction, connecting && styles.disabled]} testID="translate-pause">
-                {listening ? <Pause color={colors.white} size={18} /> : <Play color={colors.white} size={18} />}
-                <Text style={styles.secondaryActionText}>{listening ? 'Pause' : 'Resume'}</Text>
-              </Pressable>
+              {!connecting ? (
+                <Pressable accessibilityRole="button" onPress={listening ? pause : resume} style={styles.secondaryAction} testID="translate-pause">
+                  {listening ? <Pause color={colors.white} size={18} /> : <Play color={colors.white} size={18} />}
+                  <Text style={styles.secondaryActionText}>{listening ? 'Pause' : 'Resume'}</Text>
+                </Pressable>
+              ) : null}
               <Pressable accessibilityRole="button" onPress={stop} style={[buttons.primary, styles.primaryAction]} testID="translate-stop">
                 <Square color={colors.white} fill={colors.white} size={14} />
                 <Text style={buttons.primaryText}>{connecting ? 'Cancel' : 'Stop'}</Text>
@@ -388,6 +388,7 @@ export default function LiveTranslateScreen() {
 }
 
 const useStyles = makeStyles((c) => ({
+  disabled: { opacity: 0.5 },
   screen: { flex: 1, backgroundColor: c.night },
   fill: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.gutter, paddingTop: spacing.sm, paddingBottom: spacing.sm },
@@ -444,5 +445,4 @@ const useStyles = makeStyles((c) => ({
   primaryAction: { flex: 1, borderRadius: radius.pill },
   secondaryAction: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingHorizontal: spacing.xl, borderRadius: radius.pill, borderWidth: 1, borderColor: c.nightLine },
   secondaryActionText: { ...type.label, color: c.white },
-  disabled: { opacity: 0.5 },
 }));

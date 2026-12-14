@@ -7,6 +7,111 @@ function row(id: string, speaker: 'you' | 'asha', text: string): LiveTranscriptR
 }
 
 describe('Live Translate pairing', () => {
+  it('does not attach the tail of a cleared translation to the next sentence', () => {
+    const store = createLiveTranscriptStore('t');
+    store.append('you', { delta: 'चाय चाहिए', start_ms: 0, end_ms: 500 });
+    store.append('asha', { delta: 'I would like ', start_ms: 700, end_ms: 1000 });
+    store.clear();
+    const next = store.append('you', { delta: 'पानी चाहिए', start_ms: 1100, end_ms: 1600 })!;
+
+    // The previous translation keeps streaming even after the next input arrives.
+    expect(store.append('asha', { delta: 'some ', start_ms: 1000, end_ms: 1190 })).toBeNull();
+    expect(store.append('asha', { delta: 'tea.', start_ms: 1200, end_ms: 1380 })).toBeNull();
+    expect(pairTranslationLines(next.rows)[0]).toMatchObject({ english: '', pending: true });
+
+    const first = store.append('asha', { delta: 'Water', start_ms: 1700, end_ms: 1800 })!;
+    // An even later fragment cannot reopen the old row or extend the filter into the new one.
+    expect(store.append('asha', { delta: ' please.', start_ms: 1390, end_ms: 1690 })).toBeNull();
+    const last = store.append('asha', { delta: ', please.', start_ms: 1800, end_ms: 1950 })!;
+    expect(last.row.id).toBe(first.row.id);
+    expect(pairTranslationLines(last.rows)).toEqual([
+      { id: next.row.id, hindi: 'पानी चाहिए', english: 'Water, please.', note: '', pending: false },
+    ]);
+  });
+
+  it('rejects delayed captions across repeated clears, including gaps before the next input', () => {
+    const store = createLiveTranscriptStore('t');
+    store.append('you', { delta: 'पहला', start_ms: 0, end_ms: 600 });
+    store.append('asha', { delta: 'One', start_ms: 800, end_ms: 1100 });
+    store.clear();
+    store.clear();
+    expect(store.append('you', { delta: 'late input', start_ms: 100, end_ms: 450 })).toBeNull();
+    expect(store.append('asha', { delta: 'old', start_ms: 1200, end_ms: 1500 })).toBeNull();
+    store.append('you', { delta: 'दूसरा', start_ms: 3800, end_ms: 4200 });
+    expect(store.append('asha', { delta: 'also old', start_ms: 2000, end_ms: 2300 })).toBeNull();
+    const update = store.append('asha', { delta: 'Two', start_ms: 4400, end_ms: 4600 })!;
+    expect(pairTranslationLines(update.rows)).toMatchObject([{ hindi: 'दूसरा', english: 'Two' }]);
+  });
+
+  it.each([500, 599, 600])('keeps a fast new reply at %i ms without swallowing the next fragments', (startMs) => {
+    const store = createLiveTranscriptStore('t');
+    store.append('you', { delta: 'चाय', start_ms: 100, end_ms: 300 });
+    store.clear();
+    expect(store.append('asha', { delta: 'Tea', start_ms: 300, end_ms: 350 })).toBeNull();
+    store.append('you', { delta: 'पानी', start_ms: 350, end_ms: 500 });
+    expect(store.append('asha', { delta: 'Water', start_ms: startMs, end_ms: 750 })).not.toBeNull();
+    const update = store.append('asha', { delta: '.', start_ms: 750, end_ms: 850 })!;
+    expect(pairTranslationLines(update.rows)).toMatchObject([{ hindi: 'पानी', english: 'Water.' }]);
+  });
+
+  it('keeps a quick translation overlapping the end of a fresh word without suppressing its whole stream', () => {
+    const store = createLiveTranscriptStore('t');
+    store.append('you', { delta: 'चाय', start_ms: 100, end_ms: 300 });
+    store.clear();
+    store.append('you', { delta: 'पानी', start_ms: 800, end_ms: 1200 });
+    store.append('asha', { delta: 'Wa', start_ms: 1170, end_ms: 1240 });
+    const result = store.append('asha', { delta: 'ter', start_ms: 1240, end_ms: 1390 })!;
+    expect(pairTranslationLines(result.rows)).toMatchObject([{ hindi: 'पानी', english: 'Water' }]);
+  });
+
+  it('waits for delayed input captions before showing a translated reply that arrived first', () => {
+    const store = createLiveTranscriptStore('t');
+    store.append('you', { delta: 'चाय', start_ms: 100, end_ms: 300 });
+    store.clear();
+    expect(store.append('asha', { delta: 'Tea', start_ms: 400, end_ms: 600 })).toBeNull();
+    expect(store.append('asha', { delta: 'Wa', start_ms: 1400, end_ms: 1550 })).toBeNull();
+    const result = store.append('you', { delta: 'पानी', start_ms: 850, end_ms: 1300 })!;
+    expect(pairTranslationLines(result.rows)).toMatchObject([{ hindi: 'पानी', english: 'Wa' }]);
+    const last = store.append('asha', { delta: 'ter', start_ms: 1550, end_ms: 1690 })!;
+    expect(pairTranslationLines(last.rows)).toMatchObject([{ hindi: 'पानी', english: 'Water' }]);
+  });
+
+  it('discards any translations waiting for input on a second Clear', () => {
+    const store = createLiveTranscriptStore('t');
+    store.append('you', { delta: 'चाय', start_ms: 0, end_ms: 200 });
+    store.clear();
+    store.append('asha', { delta: 'Tea', start_ms: 800, end_ms: 1000 });
+    store.clear();
+    const next = store.append('you', { delta: 'पानी', start_ms: 500, end_ms: 750 })!;
+    expect(pairTranslationLines(next.rows)).toMatchObject([{ hindi: 'पानी', english: '', pending: true }]);
+    expect(store.append('asha', { delta: '!', start_ms: 1000, end_ms: 1050 })).toBeNull();
+    const last = store.append('asha', { delta: 'Water', start_ms: 1250, end_ms: 1350 })!;
+    expect(pairTranslationLines(last.rows)).toMatchObject([{ hindi: 'पानी', english: 'Water' }]);
+  });
+
+  it('ignores an old input overlapping Clear and a translation which ends during the new input', () => {
+    const store = createLiveTranscriptStore('t');
+    store.append('you', { delta: 'पहला', start_ms: 100, end_ms: 500 });
+    store.clear();
+    expect(store.append('you', { delta: 'tail', start_ms: 450, end_ms: 510 })).toBeNull();
+    store.append('you', { delta: 'दूसरा', start_ms: 640, end_ms: 1080 });
+    expect(store.append('asha', { delta: 'First', start_ms: 700, end_ms: 950 })).toBeNull();
+    const update = store.append('asha', { delta: 'Second', start_ms: 1100, end_ms: 1500 })!;
+    expect(pairTranslationLines(update.rows)).toMatchObject([{ hindi: 'दूसरा', english: 'Second' }]);
+  });
+
+  it('keeps suppressing a cleared output group that spans a short new input', () => {
+    const store = createLiveTranscriptStore('t');
+    store.append('you', { delta: 'नमस्ते', start_ms: 0, end_ms: 400 });
+    store.append('asha', { delta: 'Hel', start_ms: 500, end_ms: 900 });
+    store.clear();
+    store.append('you', { delta: 'ठीक', start_ms: 650, end_ms: 825 });
+    expect(store.append('asha', { delta: 'lo', start_ms: 900, end_ms: 1050 })).toBeNull();
+    expect(store.append('asha', { delta: '!', start_ms: 1050, end_ms: 1200 })).toBeNull();
+    const fresh = store.append('asha', { delta: 'Okay.', start_ms: 1350, end_ms: 1600 })!;
+    expect(pairTranslationLines(fresh.rows)).toMatchObject([{ hindi: 'ठीक', english: 'Okay.' }]);
+  });
+
   it('gives each line its own translation when the store merges two close English replies', () => {
     const store = createLiveTranscriptStore('t');
     store.append('you', { delta: 'खाना तैयार है।', start_ms: 0, end_ms: 500 });

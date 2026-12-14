@@ -1,6 +1,6 @@
 import { Languages, Volume2 } from 'lucide-react-native';
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { Text, useWindowDimensions, View } from 'react-native';
 
 import { AshaPoseImage } from '@/components/asha-pose-image';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
@@ -37,20 +37,23 @@ type Props = {
 export function AshaStage({ line, latin, translation, listenOnly = false, pose, compact = false, largeText = false, scriptPreference, audioDisabled, listenHint, onListen, onListenSlowly }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
+  // At 375pt the three controls need the full column, including the SE.
+  const { fontScale, width } = useWindowDimensions();
+  const narrow = width < 390;
   const [translated, setTranslated] = useState(false);
 
   return (
     <View style={styles.stage} testID="scene-asha-card">
-      <View style={[styles.bubble, largeText && styles.bubbleLarge]} testID="scene-asha-bubble">
+      <View style={[styles.bubble, (largeText || narrow) && styles.bubbleLarge]} testID="scene-asha-bubble">
         {listenOnly ? (
-          <Text style={styles.listenOnly} testID="scene-asha-listen-only">Listen closely…</Text>
+          <Text key={fontScale} style={styles.listenOnly} testID="scene-asha-listen-only">Listen closely…</Text>
         ) : (
-          <View style={styles.lineBlock}>
-            {scriptPreference !== 'latin' ? <Text accessibilityLanguage="hi-IN" style={styles.hindi} testID="scene-asha-line">{line}</Text> : null}
-            {scriptPreference !== 'devanagari' ? <Text style={scriptPreference === 'latin' ? styles.latinOnly : styles.latin}>{latin ?? romanizeDevanagari(line)}</Text> : null}
+          <View key={fontScale} style={styles.lineBlock}>
+            {scriptPreference !== 'latin' ? <Text accessibilityLanguage="hi-IN" style={largeText ? styles.hindiLarge : styles.hindi} testID="scene-asha-line">{line}</Text> : null}
+            {scriptPreference !== 'devanagari' ? <Text style={scriptPreference === 'latin' ? (largeText ? styles.latinOnlyLarge : styles.latinOnly) : styles.latin}>{latin ?? romanizeDevanagari(line)}</Text> : null}
           </View>
         )}
-        {translated && translation ? <Text style={styles.translation} testID="scene-asha-translation">{translation}</Text> : null}
+        {translated && translation ? <Text key={`translation-${fontScale}`} style={styles.translation} testID="scene-asha-translation">{translation}</Text> : null}
         <View style={styles.chips} testID="scene-speaker-buttons">
           <Pressable
             accessibilityHint={listenHint}
@@ -60,11 +63,11 @@ export function AshaStage({ line, latin, translation, listenOnly = false, pose, 
             disabled={audioDisabled}
             hitSlop={4}
             onPress={onListen}
-            style={[styles.chip, styles.chipBrand, audioDisabled && styles.disabled]}
+            style={[styles.chip, narrow && styles.chipNarrow, styles.chipBrand, audioDisabled && styles.disabled]}
             testID="scene-listen"
           >
             <Volume2 color={colors.brandText} size={15} />
-            <Text style={styles.chipBrandText}>Listen</Text>
+            <Text key={fontScale} style={styles.chipBrandText}>Listen</Text>
           </Pressable>
           <Pressable
             accessibilityLabel="Hear Asha slowly"
@@ -73,23 +76,23 @@ export function AshaStage({ line, latin, translation, listenOnly = false, pose, 
             disabled={audioDisabled}
             hitSlop={4}
             onPress={onListenSlowly}
-            style={[styles.chip, styles.chipQuiet, audioDisabled && styles.disabled]}
+            style={[styles.chip, narrow && styles.chipNarrow, styles.chipQuiet, audioDisabled && styles.disabled]}
             testID="scene-listen-slow"
           >
-            <Text style={styles.chipQuietText}>0.75×</Text>
+            <Text key={fontScale} style={styles.chipQuietText}>0.75×</Text>
           </Pressable>
           {translation ? (
             <Pressable
               accessibilityLabel={translated ? 'Hide the English' : 'Translate Asha’s line'}
               accessibilityRole="button"
-              accessibilityState={{ expanded: translated }}
+              aria-expanded={translated}
               hitSlop={4}
               onPress={() => setTranslated((shown) => !shown)}
-              style={[styles.chip, translated ? styles.chipSelected : styles.chipQuiet]}
+              style={[styles.chip, narrow && styles.chipNarrow, translated ? styles.chipSelected : styles.chipQuiet]}
               testID="scene-translate"
             >
               <Languages color={translated ? colors.white : colors.ink} size={15} />
-              <Text style={translated ? styles.chipSelectedText : styles.chipInkText}>Translate</Text>
+              <Text key={fontScale} style={translated ? styles.chipSelectedText : styles.chipInkText}>Translate</Text>
             </Pressable>
           ) : null}
         </View>
@@ -103,15 +106,18 @@ const useStyles = makeStyles((c) => ({
   stage: { gap: 0 },
   // A speech bubble: every corner is round except the one that points down at Asha.
   bubble: { alignSelf: 'flex-start', maxWidth: '88%', backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.xl, borderBottomRightRadius: spacing.xs, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.md, zIndex: 1 },
-  bubbleLarge: { maxWidth: '100%', alignSelf: 'stretch' },
+  bubbleLarge: { maxWidth: '100%', alignSelf: 'stretch', paddingHorizontal: spacing.sm },
   lineBlock: { gap: 2 },
   hindi: { ...hindiType(28), color: c.ink },
+  hindiLarge: { ...hindiType(24), color: c.ink },
   latin: { ...type.body, color: c.muted },
   latinOnly: { ...type.title, color: c.ink },
+  latinOnlyLarge: { ...type.label, color: c.ink },
   listenOnly: { ...type.headline, color: c.muted },
   translation: { ...type.body, color: c.ink },
   chips: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   chip: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, paddingHorizontal: spacing.md },
+  chipNarrow: { paddingHorizontal: spacing.sm },
   chipBrand: { backgroundColor: c.brandSoft },
   chipBrandText: { ...type.caption, color: c.brandText, fontWeight: '600' },
   chipQuiet: { backgroundColor: c.background, borderWidth: 1, borderColor: c.line },

@@ -13,8 +13,11 @@ type Props = {
   styles: ReturnType<typeof createLiveStyles>;
 };
 
+const webWrapping = { minWidth: 0, fieldSizing: 'content' } as const;
+
 export type LiveComposerHandle = {
   focus: () => void;
+  keepUnsent: (text: string) => void;
 };
 
 /**
@@ -23,13 +26,8 @@ export type LiveComposerHandle = {
  */
 export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function LiveComposer({ disabled, onSend, styles }, ref) {
   const { colors } = useTheme();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const inputRef = useRef<TextInput>(null);
-  useImperativeHandle(ref, () => ({
-    focus() {
-      inputRef.current?.focus();
-    },
-  }), []);
   const composerScale = Math.min(fontScale, layout.composerFontScaleCap);
   const accessibilityComposer = fontScale >= layout.accessibilityFontScale;
   const composerPad = spacing.lg + spacing.lg + layout.composerLineSlack;
@@ -45,6 +43,14 @@ export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function 
   const sendingRef = useRef(false);
   const draftRevisionRef = useRef(0);
   const mountedRef = useRef(true);
+  useImperativeHandle(ref, () => ({
+    focus() {
+      inputRef.current?.focus();
+    },
+    keepUnsent(text) {
+      if (mountedRef.current) setInput((current) => current || text);
+    },
+  }), []);
   const locked = disabled || sending;
   const sendDisabled = locked || !input.trim();
 
@@ -79,9 +85,8 @@ export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function 
   const submit = useCallback(() => { void send(); }, [send]);
 
   const nearLimit = input.length >= 420;
-  // On Web, multiline TextInput renders a <textarea> whose default rows=2 (~69px).
-  // Setting rows keeps single-line Web height aligned to the 52px mic/send circles
-  // while still expanding up to composerLines as the learner enters newlines.
+  // Web field-sizing includes soft wraps. Keep rows for browsers that only size
+  // textareas by explicit line breaks.
   const webRows = Math.min(
     layout.composerLines,
     Math.max(accessibilityComposer ? layout.composerLines : 1, input.split('\n').length),
@@ -105,10 +110,15 @@ export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function 
           multiline
           onChangeText={changeInput}
           maxFontSizeMultiplier={layout.composerFontScaleCap}
-          placeholder="Ask in English or Hindi…"
+          placeholder={width < 390 || fontScale > 1.1 ? 'Ask Asha…' : 'Ask in English or Hindi…'}
           placeholderTextColor={colors.muted}
           {...(Platform.OS === 'web' ? ({ rows: webRows } as object) : {})}
-          style={[styles.input, { maxHeight: composerMaxHeight, minHeight: composerMinHeight }, locked && styles.inputDisabled]}
+          style={[
+            styles.input,
+            { maxHeight: composerMaxHeight, minHeight: composerMinHeight },
+            Platform.OS === 'web' && webWrapping,
+            locked && styles.inputDisabled,
+          ]}
           submitBehavior="newline"
           testID="message-asha-input"
           value={input}
@@ -116,7 +126,7 @@ export const LiveComposer = memo(forwardRef<LiveComposerHandle, Props>(function 
         <Pressable
           accessibilityLabel="Send message"
           accessibilityRole="button"
-          accessibilityState={{ disabled: sendDisabled, ...(sending ? { busy: true } : {}) }}
+          accessibilityState={{ disabled: sendDisabled, busy: sending }}
           disabled={sendDisabled}
           onPress={submit}
           style={[styles.sendButton, sendDisabled && !sending && styles.disabled]}

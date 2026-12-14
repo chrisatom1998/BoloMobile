@@ -1,4 +1,6 @@
 import { lessonPlans, type LessonPlan } from '@/data/lesson-plans';
+import { getScene } from '@/data/scenes';
+import { lessonCheckpoint } from '@/lib/lesson-parts';
 import type { LearnerProfile, SceneProgress } from '@/state/app-state-types';
 
 type PathProfile = Pick<LearnerProfile, 'level' | 'primaryGoal' | 'focusPlanId'> | null | undefined;
@@ -49,7 +51,10 @@ export function inProgressLesson(sceneProgress: Record<string, SceneProgress>, p
     .flatMap((plan) => plan.lessonIds.map((lessonId) => ({ lessonId, plan })))
     .filter(({ lessonId }) => {
       const progress = sceneProgress[lessonId];
-      return (progress?.completions ?? 0) === 0 && (progress?.lastBeatIndex ?? 0) > 0;
+      // The first answer can be saved at index zero. A later index alone may
+      // belong to an older lesson that can no longer resume there.
+      if (!progress?.attempt || progress.completions > 0) return false;
+      return lessonCheckpoint(getScene(lessonId), progress)?.started === true;
     })
     .reduce<{ lessonId: string; plan: LessonPlan } | undefined>((selected, candidate) => {
       if (!selected) return candidate;
@@ -63,11 +68,7 @@ export function inProgressLesson(sceneProgress: Record<string, SceneProgress>, p
 
 /** The plan the learner is on now: the one they picked, else the one they are partway through, else the first unfinished plan on their path. */
 export function currentLessonPlan(sceneProgress: Record<string, SceneProgress>, profile: PathProfile): LessonPlan {
-  const ordered = orderedLessonPlans(profile);
-  return focusedLessonPlan(sceneProgress, profile)
-    ?? inProgressLesson(sceneProgress)?.plan
-    ?? ordered.find((plan) => hasLessonLeft(plan, sceneProgress))
-    ?? ordered[ordered.length - 1]!;
+  return selectNextLesson(sceneProgress, profile).plan;
 }
 
 /** One rule for "what lesson is next", shared by Today, Phrases, Progress and Lesson plans. */

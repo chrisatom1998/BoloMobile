@@ -14,6 +14,7 @@ import type {
   ExpoSpeechRecognitionNativeEventMap,
   ExpoSpeechRecognitionOptions,
 } from 'expo-speech-recognition';
+import { Platform } from 'react-native';
 
 import { HINDI_SPEECH_LOCALE } from '@/lib/hindi-pronunciation';
 
@@ -111,6 +112,11 @@ function classifyPermission(result: PermissionResult): RecognitionPermission {
 export async function requestRecognitionPermission(): Promise<RecognitionPermission> {
   const recognizer = nativeRecognizer();
   if (!recognizer) return 'blocked';
+  if (Platform.OS === 'android') {
+    // A redundant Android permission activity backgrounds Bolo and cancels the attempt.
+    const existing = classifyPermission(await recognizer.getPermissionsAsync());
+    if (existing !== 'denied') return existing;
+  }
   return classifyPermission(await recognizer.requestPermissionsAsync());
 }
 
@@ -255,7 +261,7 @@ export const RECOGNITION_ERROR_COPY: Record<RecognitionErrorCode, string> = {
   'audio-capture': 'The recognizer could not get audio from the microphone.',
   interrupted: 'Another app or a call took over the microphone.',
   'bad-grammar': 'The recognizer could not be set up for this phrase.',
-  'language-not-supported': 'Speech recognition on this iPhone does not support Hindi (hi-IN).',
+  'language-not-supported': 'Speech recognition on this device does not support Hindi (hi-IN).',
   network: 'The speech recognition service could not be reached. It may need an internet connection for Hindi.',
   'no-speech': 'The recognizer did not detect any speech.',
   'not-allowed': 'Speech recognition or microphone access is not allowed.',

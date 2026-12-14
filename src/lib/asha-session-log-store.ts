@@ -16,6 +16,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import { showAppAlert } from '@/lib/app-alert';
+import { isVoiceChatMessage } from '@/lib/asha-chat-archive';
 import {
   ASHA_SESSION_INDEX_KEY,
   ashaSessionIdForRow,
@@ -55,10 +56,10 @@ type LocalStorage = {
 };
 
 // Lazy like observability: pure UI tests import the capture hooks without a native bridge.
-function storage(): LocalStorage {
+function storage(onUnavailable?: (key: string, sealedValue: string) => void): LocalStorage {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const asyncStorage = (require('@react-native-async-storage/async-storage') as { default: LocalStorage }).default;
-  return wrapSensitiveStorage(asyncStorage);
+  return wrapSensitiveStorage(asyncStorage, onUnavailable);
 }
 
 async function allSessionKeys(): Promise<string[]> {
@@ -67,8 +68,7 @@ async function allSessionKeys(): Promise<string[]> {
   return keys.filter(isAshaSessionKey);
 }
 
-async function readMany(keys: string[]): Promise<[string, string | null][]> {
-  const store = storage();
+async function readMany(keys: string[], store: LocalStorage): Promise<[string, string | null][]> {
   if (typeof store.multiGet === 'function') return (await store.multiGet(keys)).map(([key, value]) => [key, value]);
   return Promise.all(keys.map(async (key): Promise<[string, string | null]> => [key, await store.getItem(key)]));
 }
@@ -97,6 +97,10 @@ let activeId: string | null = null;
 const unpublished = new Set<string>();
 let hydration: Promise<void> | null = null;
 let hydrated = false;
+// A general storage failure only permits retry. If specific records can't be
+// opened, the learner can also choose to remove just those encrypted copies.
+type ReadIssue = { removeUnavailable?: () => Promise<void> };
+let incompleteRead: ReadIssue | null = null;
 let generation = 0;
 let writeTail: Promise<void> = Promise.resolve();
 const queuedRecordWrites = new Set<string>();
@@ -158,7 +162,8 @@ function scheduleRecordWrite(id: string) {
 }
 
 function scheduleIndexWrite() {
-  if (indexWriteQueued) return;
+  // Keep the last complete index until every encrypted record can be read.
+  if (indexWriteQueued || incompleteRead) return;
   indexWriteQueued = true;
   const scheduled = generation;
   void enqueueWrite(async () => {
@@ -243,19 +248,23 @@ function apply(run: () => void) {
 async function hydrate() {
   const startedGeneration = generation;
   const current = () => generation === startedGeneration;
-  let loaded: AshaSessionRecord[] = [];
+  const loaded: AshaSessionRecord[] = [];
+  const unavailable = new Map<string, string>();
   let indexedIds: string[] = [];
   const toRemove: string[] = [];
   try {
-    const [indexRaw, orphanKeys] = await Promise.all([storage().getItem(ASHA_SESSION_INDEX_KEY), allSessionKeys()]);
+    const reader = storage((key, sealed) => unavailable.set(key, sealed));
+    const [indexRaw, orphanKeys] = await Promise.all([reader.getItem(ASHA_SESSION_INDEX_KEY), allSessionKeys()]);
     if (!current()) return;
     const entries = sanitizeAshaSessionIndex(indexRaw);
     indexedIds = entries.map((entry) => entry.id);
     // Orphans are records written before their index entry could be published; adopt the valid ones.
     const ids = [...new Set([...indexedIds, ...orphanKeys.map((key) => key.slice(ashaSessionKey('').length))])];
-    const values = ids.length ? await readMany(ids.map(ashaSessionKey)) : [];
+    const values = ids.length ? await readMany(ids.map(ashaSessionKey), reader) : [];
     if (!current()) return;
     for (const [key, value] of values) {
+      // A missing or temporarily locked value is never a reason to delete a key.
+      if (value === null) continue;
       const record = sanitizeAshaSession(value);
       const id = key.slice(ashaSessionKey('').length);
       if (record && record.id === id) loaded.push(record);
@@ -264,11 +273,36 @@ async function hydrate() {
   } catch (error) {
     console.warn('Bolo could not read the Asha session log.', error);
     observe('runtime_error');
-    loaded = [];
+    if (current()) {
+      incompleteRead = {};
+      notify();
+    }
+    return;
   }
   if (!current()) return;
+  const previousIssue = incompleteRead;
+  incompleteRead = unavailable.size ? {
+    removeUnavailable: async () => {
+      // Recheck each value behind earlier writes. Unlocking the phone, a
+      // replacement record or a full reset must make a stale confirmation safe.
+      await enqueueWrite(async () => {
+        if (!current() || activeId) return;
+        const confirmed: string[] = [];
+        const reader = storage((key, sealed) => {
+          if (sealed === unavailable.get(key)) confirmed.push(key);
+        });
+        await readMany([...unavailable.keys()], reader);
+        if (current() && !activeId) await removeMany(confirmed);
+      });
+      await ensureAshaSessionLogLoaded();
+    },
+  } : null;
+  if (previousIssue !== incompleteRead) notify();
   const changed: string[] = [];
+  const inMemory = new Set(sessions.map((record) => record.id));
   const recovered = loaded.flatMap((record) => {
+    // A call may have started since a failed read. Never mark that call as crashed.
+    if (inMemory.has(record.id)) return [];
     const next = recoverActiveAshaSession(record);
     if (!next) {
       toRemove.push(record.id);
@@ -277,21 +311,22 @@ async function hydrate() {
     if (next !== record) changed.push(next.id);
     return [next];
   });
-  const kept = pruneAshaSessions(recovered, new Date());
+  const available = [...publishedSessions(), ...recovered];
+  const kept = pruneAshaSessions(available, new Date());
   const keptIds = new Set(kept.map((session) => session.id));
-  recovered.filter((session) => !keptIds.has(session.id)).forEach((session) => toRemove.push(session.id));
-  replaceSessions(kept);
+  available.filter((session) => !keptIds.has(session.id)).forEach((session) => toRemove.push(session.id));
+  replaceSessions(sortAshaSessions([...kept, ...sessions.filter((session) => unpublished.has(session.id))]));
   const indexChanged = JSON.stringify(indexedIds) !== JSON.stringify(kept.map((session) => session.id));
   const writes: Promise<void>[] = [];
   for (const id of changed.filter((candidate) => keptIds.has(candidate))) {
     scheduleRecordWrite(id);
     writes.push(writeTail);
   }
-  if (toRemove.length) {
+  if (!incompleteRead && toRemove.length) {
     scheduleRemoval([...new Set(toRemove)]);
     writes.push(writeTail);
   }
-  if (indexChanged) {
+  if (!incompleteRead && indexChanged) {
     scheduleIndexWrite();
     writes.push(writeTail);
   }
@@ -299,11 +334,12 @@ async function hydrate() {
   await Promise.all(writes);
 }
 
-/** Reads and repairs the log once; resolves after recovery is persisted. Later calls resolve immediately. */
+/** Retry a partial read on the next visit, without blocking new calls. */
 export function ensureAshaSessionLogLoaded(): Promise<void> {
   if (hydration) return hydration;
   hydration = hydrate().finally(() => {
     hydrated = true;
+    if (incompleteRead) hydration = null;
     const ops = pendingOps;
     pendingOps = [];
     ops.forEach((op) => {
@@ -315,6 +351,14 @@ export function ensureAshaSessionLogLoaded(): Promise<void> {
 
 export function getAshaSessions(): AshaSessionRecord[] {
   return sessions;
+}
+
+export function getAshaSessionReadIssue() {
+  return incompleteRead;
+}
+
+export function useAshaSessionReadIssue() {
+  return useSyncExternalStore(subscribeAshaSessionLog, getAshaSessionReadIssue, getAshaSessionReadIssue);
 }
 
 export function subscribeAshaSessionLog(listener: () => void): () => void {
@@ -339,6 +383,10 @@ export function useAshaSessionLog(): AshaSessionRecord[] {
  */
 function refreshAshaSessionRetention() {
   if (!ashaSessionLogEnabled) return;
+  if (incompleteRead) {
+    void ensureAshaSessionLogLoaded();
+    return;
+  }
   apply(() => {
     enforceRetention();
   });
@@ -404,6 +452,24 @@ export function logAshaSessionTool(outcome: { savedPhrase?: string; lessonId?: s
   apply(() => updateActive((record) => recordAshaSessionTool(record, outcome)));
 }
 
+export class UnavailableCallError extends Error {}
+
+/** Run inside the write queue. A call can finish while an earlier write is pending. */
+async function clearStoredSessions(ids: readonly string[], clearedAt: string, stillSelected?: () => boolean) {
+  for (const id of ids) {
+    if (stillSelected && !stillSelected()) throw new Error('The selected chat changed.');
+    const current = sessions.find((session) => session.id === id);
+    if (!current) continue; // Already removed by retention or a full reset.
+    if (id === activeId) throw new Error('End the call before clearing its transcript.');
+    const cleared = clearRecordContent(current, clearedAt);
+    // Keep the original row ids available for a retry until this write succeeds.
+    await storage().setItem(ashaSessionKey(id), JSON.stringify(cleared));
+    if (!sessions.includes(current)) continue; // Never put a removed call back.
+    replaceSessions(sessions.map((session) => session === current ? cleared : session));
+    if (unpublished.delete(id)) scheduleIndexWrite();
+  }
+}
+
 /**
  * The learner's explicit Clear chat: removes transcript rows and tool content
  * from every saved session while keeping minimal metadata, and persists each
@@ -411,22 +477,14 @@ export function logAshaSessionTool(outcome: { savedPhrase?: string; lessonId?: s
  */
 export async function clearAshaSessionContent(): Promise<void> {
   await ensureAshaSessionLogLoaded();
+  if (incompleteRead) throw new UnavailableCallError('Bolo could not read every saved session. Try clearing the chat again.');
   const clearedAt = new Date().toISOString();
   // Invalidate queued capture writes so nothing from before the clear lands afterwards.
   generation += 1;
   queuedRecordWrites.clear();
   indexWriteQueued = false;
-  const cleared = sessions.map((session) => clearRecordContent(session, clearedAt));
-  replaceSessions(cleared);
-  await enqueueWrite(async () => {
-    let published = false;
-    for (const record of cleared) {
-      if (!sessions.some((session) => session === record)) continue;
-      await storage().setItem(ashaSessionKey(record.id), JSON.stringify(record));
-      if (unpublished.delete(record.id)) published = true;
-    }
-    if (published) scheduleIndexWrite();
-  });
+  const ids = sessions.map((session) => session.id);
+  await enqueueWrite(() => clearStoredSessions(ids, clearedAt));
 }
 
 /**
@@ -436,22 +494,30 @@ export async function clearAshaSessionContent(): Promise<void> {
  * in progress is never cleared this way. Rejects when a cleared record could
  * not be written.
  */
-export async function clearAshaSessionContentForRows(rowIds: readonly string[]): Promise<void> {
-  if (!ashaSessionLogEnabled || rowIds.length === 0) return;
+export async function clearAshaSessionContentForRows(
+  rowIds: readonly string[],
+  { readableOnly, stillSelected }: { readableOnly?: boolean; stillSelected?: () => boolean } = {},
+): Promise<void> {
+  const voiceIds = rowIds.filter((id) => isVoiceChatMessage({ id }));
+  if (!ashaSessionLogEnabled || voiceIds.length === 0) return;
   await ensureAshaSessionLogLoaded();
-  const ids = new Set(rowIds);
+  if (stillSelected && !stillSelected()) throw new Error('The selected chat changed.');
+  // A failed directory read tells us nothing about which calls are accessible.
+  // Even explicit partial deletion must wait until the store can list them.
+  if (incompleteRead && !incompleteRead.removeUnavailable) {
+    throw new Error('Bolo could not load the call history. Please try again.');
+  }
+  // Row ids and session keys are generated independently. A missing row may
+  // belong to an expired call or a locked one. Only a second, explicit choice
+  // can leave the unreadable copy in place.
+  if (!readableOnly && incompleteRead && voiceIds.some((id) => !findAshaSessionIdForRow(id))) {
+    throw new UnavailableCallError('Bolo could not read every saved session. Try deleting the chat again.');
+  }
+  const ids = new Set(voiceIds);
   const clearedAt = new Date().toISOString();
   const matching = sessions.filter((session) => session.id !== activeId && session.rows.some((row) => ids.has(row.id)));
   if (!matching.length) return;
-  const cleared = new Map(matching.map((session) => [session.id, clearRecordContent(session, clearedAt)]));
-  replaceSessions(sessions.map((session) => cleared.get(session.id) ?? session));
-  await enqueueWrite(async () => {
-    for (const record of cleared.values()) {
-      // Deleted or cleared again since this was queued: that write decides what stays.
-      if (!sessions.some((session) => session === record)) continue;
-      await storage().setItem(ashaSessionKey(record.id), JSON.stringify(record));
-    }
-  });
+  await enqueueWrite(() => clearStoredSessions(matching.map((session) => session.id), clearedAt, stillSelected));
 }
 
 /**
@@ -461,6 +527,7 @@ export async function clearAshaSessionContentForRows(rowIds: readonly string[]):
  */
 export function deleteAllAshaSessions(): Promise<void> {
   generation += 1;
+  incompleteRead = null;
   pendingOps = [];
   pendingActive = null;
   activeId = null;

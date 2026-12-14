@@ -1,3 +1,12 @@
+import * as aiVoicePlayer from '../src/lib/ai-voice-player';
+import * as aiAudioNormalizer from '../src/lib/ai-audio-normalizer';
+import { romanizeDevanagari } from '../src/lib/devanagari-romanization';
+import { hasOfflineSpeech } from '../src/lib/offline-voice-player';
+import { splitAiVoiceText } from '../src/lib/speech-text';
+import { clearSpeechCache, preloadSpeech, speakText, splitSpeechByLanguage, stopSpeaking } from '../src/lib/speech';
+import { resetVoiceAudioMode, setVoiceAudioMode } from '../src/lib/voice';
+import * as boloApi from '../src/services/bolo-api';
+
 type MockAudioStatus = {
   currentTime?: number;
   didJustFinish?: boolean;
@@ -47,19 +56,10 @@ jest.mock('expo-file-system', () => {
 
   return {
     File,
-    Paths: { cache: 'file:///cache/' },
+    Paths: { cache: { list: jest.fn(() => []), toString: () => 'file:///cache/' } },
     __mockFiles: files,
   };
 });
-
-import * as aiVoicePlayer from '../src/lib/ai-voice-player';
-import * as aiAudioNormalizer from '../src/lib/ai-audio-normalizer';
-import { romanizeDevanagari } from '../src/lib/devanagari-romanization';
-import { hasOfflineSpeech } from '../src/lib/offline-voice-player';
-import { splitAiVoiceText } from '../src/lib/speech-text';
-import { preloadSpeech, speakText, splitSpeechByLanguage, stopSpeaking } from '../src/lib/speech';
-import { resetVoiceAudioMode, setVoiceAudioMode } from '../src/lib/voice';
-import * as boloApi from '../src/services/bolo-api';
 
 const expoAudio = jest.requireMock('expo-audio') as {
   createAudioPlayer: jest.Mock;
@@ -68,6 +68,7 @@ const expoAudio = jest.requireMock('expo-audio') as {
 const aiAudioNormalizerMock = jest.mocked(aiAudioNormalizer);
 const expoFileSystem = jest.requireMock('expo-file-system') as {
   File: jest.Mock;
+  Paths: { cache: { list: jest.Mock } };
   __mockFiles: MockFile[];
 };
 
@@ -151,7 +152,7 @@ describe('AI voice native playback', () => {
       shouldRouteThroughEarpiece: false,
     });
     expect(expoFileSystem.File).toHaveBeenCalledWith(
-      'file:///cache/',
+      expoFileSystem.Paths.cache,
       expect.stringMatching(/^bolo-ai-voice-.+\.mp3$/),
     );
     const file = expectDefined(expoFileSystem.__mockFiles[0]);
@@ -465,6 +466,69 @@ describe('AI voice speech orchestration', () => {
     await stopSpeaking();
     await resetVoiceAudioMode();
     jest.restoreAllMocks();
+  });
+
+  it('removes audio from prior app runs, leaving unrelated files and directories alone', async () => {
+    const entry = (name: string) => Object.assign(Object.create(expoFileSystem.File.prototype) as MockFile, {
+      name, uri: `file:///cache/${name}`, exists: true, delete: jest.fn(),
+    });
+    const mp3 = entry('bolo-ai-voice-1700000000000-abc1.mp3');
+    const caf = entry('bolo-ai-voice-1700000000000-abc1.normalized.caf');
+    const unrelated = entry('bolo-progress-2026-12-14.json');
+    const directory = { ...mp3, delete: jest.fn() };
+    expoFileSystem.Paths.cache.list.mockReturnValueOnce([mp3, caf, unrelated, directory]);
+    await clearSpeechCache();
+    expect(mp3.delete).toHaveBeenCalledTimes(1);
+    expect(caf.delete).toHaveBeenCalledTimes(1);
+    expect(unrelated.delete).not.toHaveBeenCalled();
+    expect(directory.delete).not.toHaveBeenCalled();
+
+    mp3.delete.mockImplementationOnce(() => { throw new Error('busy'); });
+    expoFileSystem.Paths.cache.list.mockReturnValueOnce([mp3, caf]);
+    await expect(clearSpeechCache()).rejects.toThrow('cached voice audio');
+    expect(caf.delete).toHaveBeenCalledTimes(2);
+  });
+
+  it('disposes a native player still normalizing when deletion starts', async () => {
+    const native = installPlayer();
+    const normalized = deferred<string | null>();
+    aiAudioNormalizerMock.normalizeAiVoiceAudioFile.mockReturnValueOnce(normalized.promise);
+    const audio = { audioBase64: 'YWJj', mimeType: 'audio/mpeg' as const };
+    const pending = aiVoicePlayer.playAiVoiceAudio(audio, new AbortController().signal, 1, 'playback', true);
+    const file = expectDefined(expoFileSystem.__mockFiles.at(-1));
+    const clearing = clearSpeechCache();
+    normalized.resolve(file.uri.replace(/\.mp3$/u, '.normalized.caf'));
+    await Promise.all([pending, clearing]);
+    expect(native.player.play).not.toHaveBeenCalled();
+    expect(native.player.release).toHaveBeenCalledTimes(1);
+    expect(file.delete).toHaveBeenCalledTimes(1);
+    expect(expectDefined(expoFileSystem.__mockFiles.at(-1)).delete).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts all generated speech on deletion and ignores late responses even if the transport resolves', async () => {
+    const audio = { audioBase64: 'YWJj', mimeType: 'audio/mpeg' as const };
+    const pending = deferred<boloApi.AiVoiceAudio>();
+    const request = jest.spyOn(boloApi, 'requestAiVoiceAudio').mockResolvedValueOnce(audio).mockReturnValue(pending.promise);
+    const play = jest.spyOn(aiVoicePlayer, 'playAiVoiceAudio').mockResolvedValue();
+    const cached = 'A generated sentence already in memory.';
+    const requested = 'This sentence is still loading.';
+    const warming = 'This warmup must stop. अविश्वसनीय';
+    await speakText(cached);
+    const replay = speakText(requested);
+    const warmup = preloadSpeech(warming);
+    expect(request).toHaveBeenCalledTimes(3);
+    const firstWarmup = expectDefined(request.mock.calls[2]);
+    await clearSpeechCache();
+    expect(firstWarmup[1]?.aborted).toBe(true);
+    expect(request.mock.calls[1]?.[1]?.aborted).toBe(true);
+    pending.resolve(audio);
+    await Promise.all([replay, warmup]);
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(play).toHaveBeenCalledTimes(1);
+    await speakText(cached);
+    await speakText(requested);
+    await speakText(firstWarmup[0]);
+    expect(request).toHaveBeenCalledTimes(6);
   });
 
   it('keeps a still-active Realtime session when a default Listen action starts playback', async () => {

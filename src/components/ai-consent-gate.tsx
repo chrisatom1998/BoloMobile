@@ -1,6 +1,6 @@
 import { ShieldCheck } from 'lucide-react-native';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Modal, Platform, ScrollView, Text, View } from 'react-native';
+import { Modal, Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
@@ -53,6 +53,8 @@ export function AiConsentGate({
 }: AiConsentGateProps) {
   const { colors } = useTheme();
   const styles = useStyles();
+  // Remeasure the notice when text size changes without resetting disclosure or consent.
+  const { fontScale } = useWindowDimensions();
   const { aiConsent, setAiConsent } = useAppState();
   const [saving, setSaving] = useState(false);
   const [noticeExpanded, setNoticeExpanded] = useState(false);
@@ -86,7 +88,7 @@ export function AiConsentGate({
 
   if (compact && collapsed) {
     return (
-      <View style={styles.compactCard} testID="consent-compact">
+      <View key={fontScale} style={styles.compactCard} testID="consent-compact">
         <Text style={styles.compactBody}>{compact.body}</Text>
         <Pressable accessibilityRole="button" onPress={() => setCompactOpen(true)} style={styles.compactButton} testID="consent-compact-open">
           <Text style={styles.compactButtonText}>{compact.label ?? 'Turn on Asha coaching'}</Text>
@@ -96,7 +98,7 @@ export function AiConsentGate({
   }
 
   const notice = (
-    <View style={styles.card}>
+    <View key={fontScale} style={styles.card}>
       <View style={styles.titleRow}>
         <ShieldCheck color={colors.forest} size={20} strokeWidth={2} />
         <Text accessibilityRole="header" style={styles.title}>{title}</Text>
@@ -184,7 +186,7 @@ const useStyles = makeStyles((c) => ({
   bullet: { ...type.label, color: c.brandText, fontWeight: '700' },
   summaryText: { ...type.body, minWidth: 0, flex: 1, color: c.ink },
   disclosure: { alignSelf: 'flex-start', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  disclosureText: { ...type.label, color: c.brandText, fontWeight: '700' },
+  disclosureText: { ...type.label, flexShrink: 1, color: c.brandText, fontWeight: '700' },
   disclosureChevron: { ...type.label, color: c.brandText, fontWeight: '700' },
   notice: { gap: spacing.md, borderTopColor: c.line, borderTopWidth: 1, paddingTop: spacing.md },
   body: { ...type.body, color: c.ink },
@@ -192,12 +194,12 @@ const useStyles = makeStyles((c) => ({
   link: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   linkText: { ...type.label, color: c.brandText, textDecorationLine: 'underline', fontWeight: '700' },
   button: buttons.primary,
-  buttonText: buttons.primaryText,
+  buttonText: { ...buttons.primaryText, flexShrink: 1 },
   version: { ...type.caption, color: c.mutedSoft },
   disabled: { opacity: 0.5 },
   compactCard: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.md, gap: spacing.sm },
   compactBody: { ...type.caption, color: c.muted },
-  compactButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
+  compactButton: { alignSelf: 'flex-start', maxWidth: '100%', minHeight: 44, justifyContent: 'center' },
   compactButtonText: { ...type.label, color: c.brandText, fontWeight: '700' },
   sheetScreen: { flex: 1, backgroundColor: c.background },
   sheetHeader: { minHeight: 52, alignItems: 'flex-end', justifyContent: 'center', paddingHorizontal: spacing.lg },

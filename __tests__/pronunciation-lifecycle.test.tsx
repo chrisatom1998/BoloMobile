@@ -105,7 +105,7 @@ describe('pronunciation recording lifecycle', () => {
     expect(onRecordingReady).toHaveBeenCalledWith({ audioBase64: 'YXVkaW8=', mimeType: 'audio/mp4' });
     expect(fileSystem.__deleteMock).toHaveBeenCalled();
     expect(expoAudio.setAudioModeAsync).toHaveBeenLastCalledWith({ allowsRecording: false, playsInSilentMode: true });
-    expect(view.getByLabelText('Record pronunciation').props.accessibilityState).toEqual({ disabled: false });
+    expect(view.getByLabelText('Record pronunciation').props.accessibilityState).toEqual({ disabled: false, busy: false });
 
     await view.unmount();
   });
@@ -123,7 +123,7 @@ describe('pronunciation recording lifecycle', () => {
     await waitFor(() => expect(view.getByText('Pronunciation service unavailable.')).toBeTruthy());
     expect(fileSystem.__deleteMock).toHaveBeenCalled();
     expect(expoAudio.setAudioModeAsync).toHaveBeenLastCalledWith({ allowsRecording: false, playsInSilentMode: true });
-    expect(view.getByLabelText('Record pronunciation').props.accessibilityState).toEqual({ disabled: false });
+    expect(view.getByLabelText('Record pronunciation').props.accessibilityState).toEqual({ disabled: false, busy: false });
 
     await view.unmount();
   });

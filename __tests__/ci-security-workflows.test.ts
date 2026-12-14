@@ -150,14 +150,16 @@ describe('fail-closed merge verification', () => {
 
   test('keeps the smoke consent selector aligned with the live screen heading', () => {
     const screen = read('src/app/(tabs)/live.tsx');
-    const heading = screen.match(/<AiConsentGate actionLabel="Enable live practice" title="([^"]+)"/u)?.[1];
+    const heading = screen.match(/title=\{activeMode === 'chat' \? '([^']+)' : 'Before your first live conversation'\}/u)?.[1];
+    const action = screen.match(/actionLabel=\{activeMode === 'chat' \? '([^']+)' : 'Enable live practice'\}/u)?.[1];
     expect(heading).toBeDefined();
+    expect(action).toBeDefined();
     const smoke = read('.maestro/flows/00-ci-smoke.yaml');
     expect(smoke).toContain('text: "Type to Asha"');
     expect(smoke).toContain('- tapOn: "Type to Asha"');
     expect(smoke).toContain('- assertVisible: ".*Greet me like a neighbor and tell me your name.*"');
     expect(smoke).toContain(`- assertVisible: "${heading}"`);
-    expect(smoke).toContain('- assertVisible: "Enable live practice"');
+    expect(smoke).toContain(`- assertVisible: "${action}"`);
   });
 
   test('configures the internal preview with the deployed public live endpoint', () => {
@@ -252,6 +254,9 @@ describe('Maestro flow validation across checkout line endings', () => {
     const commands = [
       '- launchApp:',
       '    clearState: true',
+      '- runFlow: ../subflows/quick-tour.yaml',
+      '- tapOn:',
+      '    id: "settings-tour"',
       '- stopApp',
       '- assertVisible:',
       '    id: "scene-completion-title"',

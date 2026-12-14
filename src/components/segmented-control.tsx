@@ -1,5 +1,5 @@
 import { Tabs } from 'heroui-native/tabs';
-import { Pressable, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { hapticSelect } from '@/lib/haptics';
@@ -56,6 +56,8 @@ export function SegmentedControl<T extends string>({
 }: SegmentedControlProps<T>) {
   const styles = useStyles();
   const dark = tone === 'dark';
+  // Keep each trigger mounted when Dynamic Type changes, but measure its label again.
+  const { fontScale } = useWindowDimensions();
   const largeTextLayout = useLargeTextLayout();
   const usesStackedLayout = stacked || columnCount === 1 || (stackedAtLargeText && largeTextLayout);
   const usesTwoColumnLayout = columnCount === 2 && !usesStackedLayout;
@@ -82,7 +84,7 @@ export function SegmentedControl<T extends string>({
               onPress={() => select(option.value)}
               style={({ pressed }) => [styles.stackedTrigger, dark && styles.stackedTriggerDark, selected && (dark ? styles.stackedTriggerSelectedDark : styles.stackedTriggerSelected), disabled && styles.stackedTriggerDisabled, pressed && !disabled && styles.stackedTriggerPressed]}
             >
-              <Text maxFontSizeMultiplier={maxFontSizeMultiplier} style={[styles.stackedLabel, dark && styles.labelDark, selected && (dark ? styles.labelSelectedDark : styles.stackedLabelSelected), disabled && !selected && (dark ? styles.labelDisabledDark : styles.labelDisabled)]}>{option.label}</Text>
+              <Text key={fontScale} maxFontSizeMultiplier={maxFontSizeMultiplier} style={[styles.stackedLabel, dark && styles.labelDark, selected && (dark ? styles.labelSelectedDark : styles.stackedLabelSelected), disabled && !selected && (dark ? styles.labelDisabledDark : styles.labelDisabled)]}>{option.label}</Text>
             </Pressable>
           );
         })}
@@ -124,7 +126,7 @@ export function SegmentedControl<T extends string>({
                     pressed && !disabled && styles.stackedTriggerPressed,
                   ]}
                 >
-                  <Text maxFontSizeMultiplier={maxFontSizeMultiplier} style={[styles.stackedLabel, dark && styles.labelDark, selected && (dark ? styles.labelSelectedDark : styles.stackedLabelSelected), disabled && !selected && (dark ? styles.labelDisabledDark : styles.labelDisabled)]}>{option.label}</Text>
+                  <Text key={fontScale} maxFontSizeMultiplier={maxFontSizeMultiplier} style={[styles.stackedLabel, dark && styles.labelDark, selected && (dark ? styles.labelSelectedDark : styles.stackedLabelSelected), disabled && !selected && (dark ? styles.labelDisabledDark : styles.labelDisabled)]}>{option.label}</Text>
                 </Pressable>
               );
             })}
@@ -155,7 +157,7 @@ export function SegmentedControl<T extends string>({
             value={option.value}
           >
             {({ isSelected }) => (
-              <Tabs.Label maxFontSizeMultiplier={maxFontSizeMultiplier} numberOfLines={maxFontSizeMultiplier ? 1 : 2} style={[styles.label, dark && styles.labelDark, isSelected && (dark ? styles.labelSelectedDark : styles.labelSelected), disabled && !isSelected && (dark ? styles.labelDisabledDark : styles.labelDisabled)]}>
+              <Tabs.Label key={fontScale} maxFontSizeMultiplier={maxFontSizeMultiplier} numberOfLines={maxFontSizeMultiplier ? 1 : 2} style={[styles.label, dark && styles.labelDark, isSelected && (dark ? styles.labelSelectedDark : styles.labelSelected), disabled && !isSelected && (dark ? styles.labelDisabledDark : styles.labelDisabled)]}>
                 {option.label}
               </Tabs.Label>
             )}
