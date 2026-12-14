@@ -49,6 +49,7 @@ export function LiveScreenView(props: LiveScreenViewProps) {
     setMicrophonePhase,
     showRealtimeError,
     startNewConversation,
+    getContinuedChatHistory,
     styles,
     updateLiveTranscript,
     updateRealtimeStatus,
@@ -95,6 +96,7 @@ export function LiveScreenView(props: LiveScreenViewProps) {
       onMicrophonePhase={setMicrophonePhase}
       liveSession={floatingAsha.available ? undefined : liveSession}
       onConnectionStart={floatingAsha.available ? undefined : startNewConversation}
+      getHistory={floatingAsha.available ? undefined : getContinuedChatHistory}
       onDisconnectReady={floatingAsha.available ? undefined : bindOwnedDisconnect}
       onSessionEvent={floatingAsha.available ? undefined : recordOwnedSessionEvent}
       onTranscriptSnapshot={floatingAsha.available ? undefined : recordOwnedSnapshot}

@@ -28,6 +28,8 @@ export type AshaVoiceControls = {
 export type AshaVoiceListeners = {
   onError?: (message: string, details?: RealtimeErrorDetails) => void;
   onConnectionStart?: (signal: AbortSignal) => void | Promise<void>;
+  /** Earlier chat rows a call continuing the current chat sends as context. */
+  getHistory?: () => { role: 'you' | 'asha'; text: string }[] | undefined;
   onSessionEvent?: (event: AshaSessionEvent) => void;
   onTranscriptChange?: (update: RealtimeTranscriptUpdate) => void;
   onTranscriptSnapshot?: (rows: LiveTranscriptRow[]) => void;
@@ -183,6 +185,7 @@ function AshaVoiceSessionHost({
       if (signal.aborted) return;
       await listenersRef.current?.onConnectionStart?.(signal);
     },
+    getHistory: () => listenersRef.current?.getHistory?.(),
     onError: (message: string, details?: RealtimeErrorDetails) => listenersRef.current?.onError?.(message, details),
     // This host owns the hook, so it alone writes the session log; the screen only listens.
     onSessionEvent: (event) => {

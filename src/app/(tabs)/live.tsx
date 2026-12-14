@@ -255,10 +255,33 @@ export default function LiveScreen() {
   // Same gate as the portrait control, plus connecting (the button blocks that itself)
   // and a missing turn action, which happens when the floating session has no voice yet.
   const composerMicDisabled = !aiConsent || chat.busy || chat.clearingChat || voice.liveConfigError !== null || (!floatingAsha.available && !screenFocused) || voice.realtimeStatus === 'connecting' || !voice.composerMicActionBound;
+  // The mic beside the Chat text box continues the chat on screen: the call keeps those
+  // messages and gets them as context. Starting from Voice still begins a fresh conversation.
+  const continueChatOnConnectRef = useRef(false);
+  const continuingChatRef = useRef(false);
+  const chatHistoryRef = useRef(chatHistory);
+  useEffect(() => {
+    chatHistoryRef.current = chatHistory;
+  }, [chatHistory]);
   const pressComposerMic = useCallback(() => {
     if (composerMicDisabled) return;
+    if (voice.realtimeStatusRef.current === 'disconnected') continueChatOnConnectRef.current = activeMode === 'chat';
     invokeComposerMic();
-  }, [composerMicDisabled, invokeComposerMic]);
+  }, [activeMode, composerMicDisabled, invokeComposerMic, voice.realtimeStatusRef]);
+  // A start the mic check denies, fails, or abandons (the learner leaves) must not carry the
+  // intent to a later call started from Voice.
+  const setMicrophonePhase = voice.setMicrophonePhase;
+  const updateMicrophonePhase = useCallback((phase: Parameters<typeof setMicrophonePhase>[0]) => {
+    if (phase === 'denied') continueChatOnConnectRef.current = false;
+    setMicrophonePhase(phase);
+  }, [setMicrophonePhase]);
+  const showVoiceError = useCallback((...args: Parameters<typeof showRealtimeError>) => {
+    continueChatOnConnectRef.current = false;
+    showRealtimeError(...args);
+  }, [showRealtimeError]);
+  const getContinuedChatHistory = useCallback(() => (
+    continuingChatRef.current ? chatHistoryRef.current.map(({ role, text }) => ({ role, text })) : undefined
+  ), []);
 
   // Warm cream Asha screen uses dark status-bar text like the rest of Bolo.
   useFocusEffect(useCallback(() => {
@@ -273,6 +296,7 @@ export default function LiveScreen() {
     resetPracticeTimer();
     return () => {
       isFocusedRef.current = false;
+      continueChatOnConnectRef.current = false;
       setScreenFocused(false);
       abortReplySpeech();
       disconnectFloatingIfNotMinimized();
@@ -318,6 +342,11 @@ export default function LiveScreen() {
     // connection may create a new record; the automatic reset keeps saved sessions.
     await ensureAshaSessionLogLoaded();
     if (!mountedRef.current || signal.aborted) return;
+    const continuing = continueChatOnConnectRef.current;
+    continueChatOnConnectRef.current = false;
+    continuingChatRef.current = continuing;
+    // Started from the Chat composer: keep the chat and add this call to it.
+    if (continuing) return;
     // The chat this call replaces moves to Chat history instead of being lost.
     const cleared = await archiveAndResetChat();
     if (!mountedRef.current || signal.aborted) return;
@@ -329,14 +358,15 @@ export default function LiveScreen() {
   useEffect(() => {
     if (!floatingAvailable) return undefined;
     setFloatingListeners({
-      onError: showRealtimeError,
+      onError: showVoiceError,
+      getHistory: getContinuedChatHistory,
       onConnectionStart: startNewConversation,
       onSessionEvent: handleSessionEvent,
       onTranscriptChange: updateLiveTranscript,
       onTranscriptSnapshot: recordLiveSnapshot,
     });
     return () => setFloatingListeners(null);
-  }, [floatingAvailable, handleSessionEvent, recordLiveSnapshot, setFloatingListeners, showRealtimeError, startNewConversation, updateLiveTranscript]);
+  }, [floatingAvailable, getContinuedChatHistory, handleSessionEvent, recordLiveSnapshot, setFloatingListeners, showVoiceError, startNewConversation, updateLiveTranscript]);
 
   const rememberSelectedChatText = useCallback((messageId: string, selection: { sourceText: string; text: string }) => {
     const pendingClear = selectionClearTimersRef.current.get(messageId);
@@ -540,15 +570,16 @@ export default function LiveScreen() {
       setError={setError}
       setHideSuggestionsChipWidth={setHideSuggestionsChipWidth}
       setLanguageMenuOpen={setLanguageMenuOpen}
-      setMicrophonePhase={voice.setMicrophonePhase}
+      setMicrophonePhase={updateMicrophonePhase}
       setScrolledCompact={setScrolledCompact}
       setSuggestionsOpen={setSuggestionsOpen}
       setWordDefinitionPhrase={setWordDefinitionPhrase}
       setWordSheetVisible={setWordSheetVisible}
-      showRealtimeError={showRealtimeError}
+      showRealtimeError={showVoiceError}
       speak={speak}
       speechCaption={voice.speechCaption}
       startNewConversation={startNewConversation}
+      getContinuedChatHistory={getContinuedChatHistory}
       studioPhrase={studioPhrase}
       studioPhraseMastery={studioPhraseMastery}
       styles={styles}
