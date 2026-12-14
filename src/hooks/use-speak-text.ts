@@ -15,7 +15,7 @@ type SpeakOptions = [
   normalizeGeneratedChatReply?: boolean,
 ];
 
-export function useSpeakText() {
+export function useSpeakText(approvedLessonName?: string | null) {
   const [audioError, setAudioError] = useState('');
   const mountedRef = useRef(true);
 
@@ -35,6 +35,19 @@ export function useSpeakText() {
   const speak = useCallback(async (text: string, ...options: SpeakOptions): Promise<boolean> => {
     setAudioError('');
     try {
+      if (approvedLessonName !== undefined) {
+        // Saved introductions can end in a danda, a period or no punctuation.
+        // Match the name itself exactly so approval cannot carry to a different name.
+        const line = text.trim().replace(/[।.!?…]+$/u, '').trimEnd();
+        const name = (/^मेरा नाम (.+) है$/u.exec(line) ?? /^mera naam (.+) hai$/iu.exec(line))?.[1];
+        if (name && name === approvedLessonName) {
+          return await speakText({ lessonName: name }, ...options);
+        }
+        if (name && name.length <= 40 && name !== 'क्रिस' && name !== 'एक कमरा'
+          && !/\s(?:है|hai)\s/iu.test(name)) {
+          return await speakText('मेरा नाम ... है।', ...options);
+        }
+      }
       return await speakText(text, ...options);
     } catch (error) {
       if (mountedRef.current && !options[0]?.aborted) {
@@ -42,7 +55,7 @@ export function useSpeakText() {
       }
       return false;
     }
-  }, []);
+  }, [approvedLessonName]);
 
   return { audioError, clearAudioError, speak };
 }

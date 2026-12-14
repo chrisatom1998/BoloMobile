@@ -57,7 +57,7 @@ export default function PhrasesScreen() {
   const largeTextLayout = useLargeTextLayout();
   const insets = useSafeAreaInsets();
   const { aiConsent, learnerProfile, phraseReviews, phrases, removePhrase, updateLearnerProfile, sceneProgress: savedSceneProgress } = useAppState();
-  const { audioError, clearAudioError, speak } = useSpeakText();
+  const { audioError, clearAudioError, speak } = useSpeakText(aiConsent && learnerProfile?.ashaNamePlayback ? learnerProfile.displayName : null);
   const [audioPhrase, setAudioPhrase] = useState('');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('All');

@@ -482,3 +482,11 @@ describe('corrections on a learner voice line', () => {
     ]);
   });
 });
+
+it('keeps the explicit name playback choice and never infers it from a saved name', () => {
+  for (const ashaNamePlayback of [true, false]) {
+    expect(sanitizeLearnerProfile(JSON.stringify({ displayName: 'Priya', ashaNamePlayback })).ashaNamePlayback).toBe(ashaNamePlayback);
+  }
+  expect(sanitizeLearnerProfile(JSON.stringify({ displayName: 'Priya' })).ashaNamePlayback).toBeUndefined();
+  expect(sanitizeLearnerProfile(JSON.stringify({ displayName: 'Priya', ashaNamePlayback: 'true' })).ashaNamePlayback).toBeUndefined();
+});
