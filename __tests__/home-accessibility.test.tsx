@@ -1,8 +1,8 @@
 // Keep built-in journey fixtures independent of locally imported lessons.
 jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
 
-import { render } from '@testing-library/react-native';
-import { Platform, StyleSheet } from 'react-native';
+import { render, within } from '@testing-library/react-native';
+import { Dimensions, Platform, StyleSheet } from 'react-native';
 
 import { layout, spacing } from '../src/theme';
 
@@ -46,7 +46,13 @@ jest.mock('@/state/asha-voice-session', () => ({
 import HomeScreen from '../src/app/(tabs)/index';
 
 describe('home accessibility', () => {
+  beforeEach(() => {
+    const phone = { ...Dimensions.get('window'), width: 393, height: 852, fontScale: 1 };
+    jest.spyOn(Dimensions, 'get').mockReturnValue(phone);
+  });
+
   afterEach(() => {
+    jest.restoreAllMocks();
     mockFirstRun = false;
     mockLargeText = false;
   });
@@ -91,12 +97,13 @@ describe('home accessibility', () => {
     }
   });
 
-  it('reserves viewport space for the floating Asha control at large text sizes', async () => {
+  it('places Asha in the toolbar without shrinking the lesson at large text sizes', async () => {
     mockLargeText = true;
     const view = await render(<HomeScreen />);
     const listStyle = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style);
-    const bubbleStyle = StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style);
-    expect(listStyle.marginBottom).toBeGreaterThanOrEqual(bubbleStyle.bottom + bubbleStyle.height);
+    const shortcut = within(view.getByTestId('today-topbar')).getByTestId('today-talk-with-asha');
+    expect(StyleSheet.flatten(shortcut.props.style)).toMatchObject({ width: layout.touchTarget, height: layout.touchTarget });
+    expect(listStyle.marginBottom ?? 0).toBe(0);
   });
 
   it('keeps the iOS top padding at the list token with no tab bar inset', async () => {
@@ -123,14 +130,14 @@ describe('home accessibility', () => {
     }
   });
 
-  it('avoids counting the iOS tab bar twice when it is already in the safe area', async () => {
+  it.each([49, 83])('avoids counting the %ipt iOS tab bar twice when it is already in the safe area', async (bottom) => {
     const previous = mockSafeAreaInsets;
-    mockSafeAreaInsets = { ...previous, bottom: 83 };
+    mockSafeAreaInsets = { ...previous, bottom };
     try {
       const view = await render(<HomeScreen />);
       const bubble = StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style);
-      expect(bubble.bottom).toBeGreaterThanOrEqual(83);
-      expect(bubble.bottom).toBeLessThanOrEqual(83 + spacing.xxl);
+      expect(bubble.bottom).toBeGreaterThanOrEqual(bottom);
+      expect(bubble.bottom).toBeLessThanOrEqual(bottom + spacing.xxl);
     } finally {
       mockSafeAreaInsets = previous;
     }

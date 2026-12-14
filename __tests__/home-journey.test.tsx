@@ -4,6 +4,7 @@ import { Dimensions, StyleSheet } from 'react-native';
 import HomeScreen from '../src/app/(tabs)/index';
 import { lessonPlans } from '../src/data/lesson-plans';
 import { getScene } from '../src/data/scenes';
+import { FLOATING_ASHA_BUBBLE_SIZE } from '../src/lib/floating-asha';
 import { lessonArt } from '../src/lib/lesson-art';
 import { dateKey } from '../src/lib/storage';
 import type { SceneAttempt } from '../src/state/app-state-types';
@@ -210,28 +211,41 @@ describe('HomeScreen primary journey', () => {
     expect(view.getByTestId('today-goal-value').props.children).toBe('10+ min today');
   });
 
-  it('keeps Asha one tap away as a floating portrait button', async () => {
-    const view = await render(<HomeScreen />);
+  it('keeps Asha one tap away as a floating portrait button when the display has room', async () => {
+    const phone = { ...Dimensions.get('window'), width: 393, height: 852, fontScale: 1 };
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(phone);
+    try {
+      const view = await render(<HomeScreen />);
+      const bubble = view.getByTestId('today-talk-with-asha');
+      expect(bubble.props.accessibilityRole).toBe('button');
+      expect(bubble.props.accessibilityLabel).toBe('Talk with Asha');
+      expect(StyleSheet.flatten(bubble.props.style)).toMatchObject({ position: 'absolute', right: spacing.gutter });
+      expect(view.getByTestId('today-asha-portrait', { includeHiddenElements: true })).toBeTruthy();
 
-    const bubble = view.getByTestId('today-talk-with-asha');
-    expect(bubble.props.accessibilityRole).toBe('button');
-    expect(bubble.props.accessibilityLabel).toBe('Talk with Asha');
-    expect(StyleSheet.flatten(bubble.props.style)).toMatchObject({ position: 'absolute', right: spacing.gutter });
-    expect(view.getByTestId('today-asha-portrait', { includeHiddenElements: true })).toBeTruthy();
-
-    await fireEvent.press(bubble);
-    expect(mockRouterPush).toHaveBeenCalledWith('/live');
-    expect(mockExpand).not.toHaveBeenCalled();
+      await fireEvent.press(bubble);
+      expect(mockRouterPush).toHaveBeenCalledWith('/live');
+      expect(mockExpand).not.toHaveBeenCalled();
+    } finally {
+      dimensions.mockRestore();
+    }
   });
 
-  it('steps aside for the shared session’s own bubble while a live session is minimized', async () => {
+  it.each([[375, 667], [393, 852]])('leaves room for the minimized call at %i by %i points', async (width, height) => {
     mockAshaSession.available = true;
     mockAshaSession.minimized = true;
     mockAshaSession.status = 'ready';
-    const view = await render(<HomeScreen />);
-
-    expect(view.queryByTestId('today-talk-with-asha')).toBeNull();
-    expect(StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style).marginBottom ?? 0).toBe(0);
+    const phone = { ...Dimensions.get('window'), width, height, fontScale: 1 };
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(phone);
+    try {
+      const view = await render(<HomeScreen />);
+      expect(view.queryByTestId('today-talk-with-asha')).toBeNull();
+      const list = view.getByTestId('today-guided-plan-list').props;
+      expect(StyleSheet.flatten(list.style).marginBottom ?? 0).toBe(0);
+      expect(StyleSheet.flatten(list.contentContainerStyle).paddingBottom)
+        .toBeGreaterThanOrEqual(64 + spacing.xxl + FLOATING_ASHA_BUBBLE_SIZE);
+    } finally {
+      dimensions.mockRestore();
+    }
   });
 
   it('shows the current illustration once and connects the remaining lessons in plan order', async () => {
@@ -314,7 +328,7 @@ describe('HomeScreen primary journey', () => {
     expect(mockRouterPush).toHaveBeenCalledWith('/review');
   });
 
-  it.each([[360, 740], [393, 852], [430, 932]])('keeps the path clear of Asha at %i by %i points', async (width, height) => {
+  it.each([[320, 568], [375, 667], [360, 740], [393, 852], [430, 932]])('keeps the path clear of Asha at %i by %i points', async (width, height) => {
     mockAppState.reviewStreakDays = [dateKey()];
     const size = { ...Dimensions.get('window'), width, height, fontScale: 1 };
     const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(size);
@@ -325,7 +339,11 @@ describe('HomeScreen primary journey', () => {
       const list = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style);
       const bubble = StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style);
       if (height < 800) {
-        expect(list.marginBottom).toBeGreaterThanOrEqual(bubble.bottom + bubble.height);
+        expect(list.marginBottom ?? 0).toBe(0);
+        expect(bubble.position).not.toBe('absolute');
+        const button = within(view.getByTestId('today-topbar')).getByTestId('today-talk-with-asha');
+        await fireEvent.press(button);
+        expect(mockRouterPush).toHaveBeenCalledWith('/live');
       } else {
         const row = StyleSheet.flatten(view.getByTestId('today-path-lesson-2').props.style);
         expect(spacing.gutter + row.marginLeft + row.maxWidth + spacing.sm).toBeLessThanOrEqual(width - bubble.right - bubble.width);
