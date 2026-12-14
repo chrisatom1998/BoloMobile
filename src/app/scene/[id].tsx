@@ -26,7 +26,7 @@ import { lessonPlans } from '@/data/lesson-plans';
 import { getScene, type BeatMode } from '@/data/scenes';
 import { lessonChatOpener, setPendingLessonChat } from '@/lib/lesson-chat-handoff';
 import { buildLessonGap } from '@/lib/lesson-gap';
-import { beatPart, lessonMinutes, lessonPartLabels, lessonParts } from '@/lib/lesson-parts';
+import { beatPart, lessonCheckpoint, lessonMinutes, lessonPartLabels, lessonParts } from '@/lib/lesson-parts';
 import { lessonArt } from '@/lib/lesson-art';
 import { lessonPose } from '@/lib/lesson-pose';
 import { useForegroundTimer } from '@/hooks/use-foreground-timer';
@@ -60,7 +60,7 @@ export default function SceneRoute() {
 }
 
 function SceneScreen() {
-  const { id } = useLocalSearchParams<{ id: string | string[] }>();
+  const { id, entry } = useLocalSearchParams<{ id: string | string[]; entry?: string }>();
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useStyles();
@@ -116,19 +116,14 @@ function SceneScreen() {
   const { audioError, clearAudioError, speak } = useSpeakText(approvedName);
   const savedProgress = scene ? sceneProgress?.[scene.id] : undefined;
   const [legacyCheckpoint, setLegacyCheckpoint] = useState(() => !savedProgress?.attempt && (savedProgress?.lastBeatIndex ?? 0) > 0);
-  const savedPosition = savedProgress?.lastBeatIndex ?? 0;
-  const checkpointMatchesLesson = Boolean(scene && savedProgress?.attempt
-    && Number.isInteger(savedPosition) && savedPosition >= 0 && savedPosition < scene.beats.length
-    && Number.isInteger(savedProgress.attempt.total)
-    && savedProgress.attempt.total >= savedPosition && savedProgress.attempt.total <= savedPosition + 1
-    // A planned lesson saved before its turns were rebuilt has no turn count, and its position means something else now.
-    && (savedProgress.attempt.turns === undefined ? !scene.id.startsWith('plan-') : savedProgress.attempt.turns === scene.beats.length));
-  const [incompatibleCheckpoint, setIncompatibleCheckpoint] = useState(() => Boolean(savedProgress?.attempt) && !checkpointMatchesLesson);
-  const [initialAttempt] = useState(() => checkpointMatchesLesson ? savedProgress?.attempt : undefined);
-  const [initialBeatIndex, setInitialBeatIndex] = useState(() => scene && initialAttempt && (savedProgress?.lastBeatIndex ?? 0) < scene.beats.length ? savedProgress?.lastBeatIndex ?? 0 : 0);
+  const [checkpoint, setCheckpoint] = useState(() => lessonCheckpoint(scene, savedProgress));
+  const [incompatibleCheckpoint, setIncompatibleCheckpoint] = useState(() => Boolean(savedProgress?.attempt) && !checkpoint);
+  const initialAttempt = checkpoint?.attempt;
+  const initialBeatIndex = checkpoint?.index ?? 0;
   const [beatIndex, setBeatIndex] = useState(initialBeatIndex);
-  // A fresh lesson opens on its "before you start" page. Picking a saved lesson back up goes straight to its turn.
-  const [introOpen, setIntroOpen] = useState(() => !(initialAttempt && (initialBeatIndex > 0 || initialAttempt.total > 0)));
+  // Today offers separate Start and Preview controls. Other entrances keep the usual intro/resume choice.
+  const resuming = Boolean(initialAttempt && (initialBeatIndex > 0 || initialAttempt.total > 0));
+  const [introOpen, setIntroOpen] = useState(() => entry === 'preview' || (entry !== 'start' && !resuming));
   const currentUsesName = sourceScene?.beats[beatIndex]?.choices.some((choice) => choice.correct && /मेरा नाम (?:\.\.\.|…)/u.test(choice.hi)) ?? false;
   const needsName = currentUsesName && (!practiceName.trim() || (aiConsent && namePlayback === undefined));
   const [attemptId] = useState(() => randomUUID());
@@ -489,7 +484,7 @@ function SceneScreen() {
     clearAudioError();
     // Time on the page before the lesson is not practice time, including an earlier look that was closed again.
     resetTimer();
-    elapsedBeforeResumeRef.current = 0;
+    // Keep any time accrued before opening Preview on an unfinished lesson.
     introOpenRef.current = false;
     setIntroOpen(false);
   }
@@ -562,7 +557,7 @@ function SceneScreen() {
     setLegacyCheckpoint(false);
     setIncompatibleCheckpoint(false);
     autoPlayedBeatRef.current = null;
-    setInitialBeatIndex(0);
+    setCheckpoint(undefined);
     setBeatIndex(0);
     setCorrectCount(0);
     setAnswerCount(0);
@@ -697,6 +692,7 @@ function SceneScreen() {
           onClose={closeLesson}
           onPlay={(hi) => play(hi)}
           onStart={startLesson}
+          resuming={resuming}
           parts={lessonParts(activeScene.beats)}
           phrases={practicedPhrases.map((phrase) => ({ hi: phrase.hi, latin: phrase.latin, en: phrase.en, isNew: phrase.hi === newPhrase }))}
           pose={lessonPose(activeScene.id)}
