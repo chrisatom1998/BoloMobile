@@ -14,6 +14,7 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush }),
 }));
 
+jest.mock('@/lib/voice', () => ({ isRealtimeVoiceSessionActive: () => false }));
 jest.mock('@/lib/offline-voice-player', () => ({ playOfflineSpeech: jest.fn(async () => true) }));
 
 jest.mock('lucide-react-native', () => ({

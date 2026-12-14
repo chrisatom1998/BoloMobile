@@ -19,6 +19,7 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => mockSafeAreaInsets,
 }));
 
+jest.mock('@/lib/voice', () => ({ isRealtimeVoiceSessionActive: () => false }));
 jest.mock('@/lib/offline-voice-player', () => ({
   playOfflineSpeech: jest.fn(async () => true),
 }));

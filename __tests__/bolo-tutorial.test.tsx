@@ -2,6 +2,9 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react-
 import { AccessibilityInfo, Dimensions, Platform, ScrollView, StyleSheet } from 'react-native';
 
 const mockPlayOfflineSpeech = jest.fn();
+const mockRealtimeActive = jest.fn();
+
+jest.mock('@/lib/voice', () => ({ isRealtimeVoiceSessionActive: () => mockRealtimeActive() }));
 
 jest.mock('lucide-react-native', () => ({
   AudioLines: () => null, BookOpen: () => null, ChartColumn: () => null, Check: () => null, ChevronLeft: () => null,
@@ -51,6 +54,7 @@ describe('BoloTutorial', () => {
 
   beforeEach(() => {
     mockPlayOfflineSpeech.mockResolvedValue(true);
+    mockRealtimeActive.mockReturnValue(false);
     fetchMock = jest.fn();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
@@ -85,15 +89,27 @@ describe('BoloTutorial', () => {
 
     await fireEvent.press(view.getByTestId('scene-listen'));
     await waitFor(() => expect(view.getByTestId('tutorial-audio-status')).toHaveTextContent('Tap 0.75× to hear it more slowly.'));
-    expect(mockPlayOfflineSpeech).toHaveBeenLastCalledWith(THANKS, expect.any(AbortSignal), 1);
+    expect(mockPlayOfflineSpeech).toHaveBeenLastCalledWith(THANKS, expect.any(AbortSignal), 1, 'playback');
 
     await fireEvent.press(view.getByTestId('scene-listen-slow'));
     await waitFor(() => expect(mockPlayOfflineSpeech).toHaveBeenCalledTimes(2));
-    expect(mockPlayOfflineSpeech).toHaveBeenLastCalledWith(THANKS, expect.any(AbortSignal), 0.75);
+    expect(mockPlayOfflineSpeech).toHaveBeenLastCalledWith(THANKS, expect.any(AbortSignal), 0.75, 'playback');
 
     expect(view.queryByTestId('scene-asha-translation')).toBeNull();
     await fireEvent.press(view.getByTestId('scene-translate'));
     expect(view.getByTestId('scene-asha-translation')).toHaveTextContent('Thank you very much.');
+  });
+
+  it('keeps a minimized call recording at both playback speeds and checks again after End', async () => {
+    const { view } = await open();
+    mockRealtimeActive.mockReturnValue(true);
+    await fireEvent.press(view.getByTestId('scene-listen'));
+    expect(mockPlayOfflineSpeech).toHaveBeenLastCalledWith(THANKS, expect.any(AbortSignal), 1, 'realtimePlayback');
+    await fireEvent.press(view.getByTestId('scene-listen-slow'));
+    expect(mockPlayOfflineSpeech).toHaveBeenLastCalledWith(THANKS, expect.any(AbortSignal), 0.75, 'realtimePlayback');
+    mockRealtimeActive.mockReturnValue(false);
+    await fireEvent.press(view.getByTestId('scene-listen'));
+    expect(mockPlayOfflineSpeech).toHaveBeenLastCalledWith(THANKS, expect.any(AbortSignal), 1, 'playback');
   });
 
   it('cancels the first clip when another one starts and ignores its late result', async () => {

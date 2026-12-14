@@ -7,6 +7,7 @@ import { AshaPoseImage } from '@/components/asha-pose-image';
 import { AshaStage } from '@/components/lesson/asha-stage';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { playOfflineSpeech } from '@/lib/offline-voice-player';
+import { isRealtimeVoiceSessionActive } from '@/lib/voice';
 import type { ScriptPreference } from '@/state/app-state-types';
 import { createButtonStyles, hindiType, layout, lift, makeStyles, maxContentWidth, radius, spacing, type NamedStyles, type, useTheme } from '@/theme';
 
@@ -93,7 +94,9 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
     audioRef.current = controller;
     setAudio('playing');
     try {
-      const played = await playOfflineSpeech(THANKS.hi, controller.signal, rate);
+      // A minimized call still owns the microphone while Settings is open.
+      const mode = isRealtimeVoiceSessionActive() ? 'realtimePlayback' : 'playback';
+      const played = await playOfflineSpeech(THANKS.hi, controller.signal, rate, mode);
       // Aborted means the learner moved on, replayed or left; the newer state is not ours to overwrite.
       if (controller.signal.aborted) return;
       setAudio(!played ? 'unavailable' : rate === SLOW_RATE ? 'playedSlow' : 'played');
