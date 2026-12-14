@@ -48,6 +48,8 @@ type Options = {
   enabled?: boolean;
   responseLanguage?: AshaResponseLanguage;
   history?: { role: 'you' | 'asha'; text: string }[];
+  /** Read once per connection, after `onConnectionStart`; wins over `history` when it returns rows. */
+  getHistory?: () => { role: 'you' | 'asha'; text: string }[] | undefined;
   liveSession?: () => LiveSessionSetup | null;
   /** Live Translate shows the reply as text only, so the session's voice is never played. */
   muteAssistantAudio?: boolean;
@@ -273,7 +275,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
             clientId,
             offerSdp,
             responseLanguage,
-            history: callbacksRef.current.history,
+            history: callbacksRef.current.getHistory?.() ?? callbacksRef.current.history,
             ...(setup?.mode ? { mode: setup.mode } : {}),
             ...(setup?.context ? { context: setup.context } : {}),
             ...(executor ? { clientTools: true, inlineCorrections: Boolean(setup?.toolEnvironment?.showCorrection) } : {}),

@@ -28,6 +28,7 @@ type Props = {
   liveSession?: () => LiveSessionSetup | null;
   /** Awaited once before a new connection; not called when muting or unmuting. */
   onConnectionStart?: (signal: AbortSignal) => void | Promise<void>;
+  getHistory?: () => Pick<ChatMessage, 'role' | 'text'>[] | undefined;
   onTranscriptSnapshot?: (rows: LiveTranscriptRow[]) => void;
   compact?: boolean;
   disabled?: boolean;
@@ -193,8 +194,8 @@ function isCanceledCommand(cause: unknown): boolean {
 }
 
 function OwnedRealtimeVoiceButton(props: Props) {
-  const { clientId, enabled = true, history, liveSession, onConnectionStart, onError, onSessionEvent, onTranscriptChange, onTranscriptSnapshot, responseLanguage = 'en' } = props;
-  const voice = useRealtimeConversation({ clientId, enabled, history, liveSession, onConnectionStart, onError, onSessionEvent, onTranscriptChange, onTranscriptSnapshot, responseLanguage });
+  const { clientId, enabled = true, getHistory, history, liveSession, onConnectionStart, onError, onSessionEvent, onTranscriptChange, onTranscriptSnapshot, responseLanguage = 'en' } = props;
+  const voice = useRealtimeConversation({ clientId, enabled, getHistory, history, liveSession, onConnectionStart, onError, onSessionEvent, onTranscriptChange, onTranscriptSnapshot, responseLanguage });
   return <RealtimeVoiceButtonView {...props} owned voice={voice} />;
 }
 

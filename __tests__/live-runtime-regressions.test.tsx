@@ -113,6 +113,7 @@ jest.mock('@/components/ai-consent-gate', () => {
 
 const mockVoiceButtonProps: {
   compact?: boolean;
+  getHistory?: () => unknown;
   history?: unknown;
   onConnectionStart?: (signal: AbortSignal) => void | Promise<void>;
 } = {};
@@ -126,6 +127,7 @@ jest.mock('@/components/realtime-voice-button', () => {
       compact,
       disabled,
       unavailable,
+      getHistory,
       history,
       onConnectionStart,
       onDisconnectReady,
@@ -142,6 +144,7 @@ jest.mock('@/components/realtime-voice-button', () => {
       compact?: boolean;
       disabled?: boolean;
       unavailable?: boolean;
+      getHistory?: () => unknown;
       history?: unknown;
       onConnectionStart?: (signal: AbortSignal) => void | Promise<void>;
       onDisconnectReady?: (disconnect: ((reason?: string) => void) | null) => void;
@@ -155,6 +158,7 @@ jest.mock('@/components/realtime-voice-button', () => {
       responseLanguage: 'en' | 'hi';
     }) => {
       mockVoiceButtonProps.compact = compact;
+      mockVoiceButtonProps.getHistory = getHistory;
       mockVoiceButtonProps.history = history;
       mockVoiceButtonProps.onConnectionStart = onConnectionStart;
       const onTurnComplete = (turn: { transcript: string; reply: string; language: 'en' | 'hi' }) => onTranscriptSnapshot?.([
@@ -2097,6 +2101,43 @@ describe('offline capture and queued reports', () => {
     expect(chatArchive.archiveAshaChat).toHaveBeenCalledTimes(1);
     expect(chatArchive.archiveAshaChat.mock.calls[0]?.[0]).toEqual(expect.arrayContaining([expect.objectContaining({ role: 'asha', text: 'Hello there.' })]));
     expect(chatArchive.archiveAshaChat.mock.invocationCallOrder[0]).toBeLessThan(appState.__clearChatHistoryMock.mock.invocationCallOrder.at(-1) ?? 0);
+    await view.unmount();
+  });
+
+  it('continues the chat on screen when a call starts from the Chat mic, and sends it as context', async () => {
+    chatArchive.archiveAshaChat.mockClear();
+    appState.__clearChatHistoryMock.mockClear();
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
+    await fireEvent.press(view.getByTestId('composer-mic-toggle'));
+    await act(async () => {
+      await mockVoiceButtonProps.onConnectionStart?.(new AbortController().signal);
+    });
+    expect(chatArchive.archiveAshaChat).not.toHaveBeenCalled();
+    expect(appState.__clearChatHistoryMock).not.toHaveBeenCalled();
+    expect(view.getByLabelText('Asha: Hello there.')).toBeTruthy();
+    expect(mockVoiceButtonProps.getHistory?.()).toEqual(expect.arrayContaining([{ role: 'asha', text: 'Hello there.' }]));
+
+    // A later call started some other way (the Voice tab) still begins fresh.
+    await act(async () => {
+      await mockVoiceButtonProps.onConnectionStart?.(new AbortController().signal);
+    });
+    expect(chatArchive.archiveAshaChat).toHaveBeenCalledTimes(1);
+    expect(mockVoiceButtonProps.getHistory?.()).toBeUndefined();
+    await view.unmount();
+  });
+
+  it('drops the Chat mic continuation when the microphone is denied, so a later Voice call starts fresh', async () => {
+    chatArchive.archiveAshaChat.mockClear();
+    const view = await renderChat();
+    await fireVoiceMock(view, 'Create Asha reply');
+    await fireEvent.press(view.getByTestId('composer-mic-toggle'));
+    await fireVoiceMock(view, 'Show microphone denied');
+    await act(async () => {
+      await mockVoiceButtonProps.onConnectionStart?.(new AbortController().signal);
+    });
+    expect(chatArchive.archiveAshaChat).toHaveBeenCalledTimes(1);
+    expect(mockVoiceButtonProps.getHistory?.()).toBeUndefined();
     await view.unmount();
   });
 
