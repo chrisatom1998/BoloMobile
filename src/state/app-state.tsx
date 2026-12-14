@@ -244,6 +244,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   // outside React's state setter so a render retry cannot write twice.
   const stateRef = useRef<PersistedState>(initialState);
   const persistenceTailRef = useRef<Promise<void>>(Promise.resolve());
+  const lessonMigrationPendingRef = useRef(false);
   const clearingAllDataRef = useRef(false);
   const restoreInFlightRef = useRef<Promise<boolean> | null>(null);
   const liveSnapshotWriteQueuedRef = useRef(false);
@@ -258,6 +259,16 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     const result = persistenceTailRef.current.then(operation);
     persistenceTailRef.current = result.then(() => undefined, () => undefined);
     return result;
+  }, []);
+
+  // A checkpoint normally writes only the lesson. Until migration succeeds,
+  // save both halves together, using the latest edit if the first write failed.
+  const persistEdit = useCallback(async (next: PersistedState, keys: PersistedKey[]) => {
+    const updatesLesson = keys.includes('sceneProgress') || keys.includes('phraseReviews');
+    if (!lessonMigrationPendingRef.current || !updatesLesson) return persistState(next, keys);
+    const paired = new Set<PersistedKey>([...keys, 'phraseReviews', 'sceneProgress']);
+    await writeRestoredEntries(await secureStoredEntries(storageEntries(next, [...paired])));
+    lessonMigrationPendingRef.current = false;
   }, []);
 
   useEffect(() => {
@@ -290,10 +301,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         };
         if (active) {
           if (migrated) {
-            // A later checkpoint saves only scene progress. Persist the renamed
-            // schedule with its scene before that checkpoint can split the pair.
-            const entries = storageEntries(next, ['phraseReviews', 'sceneProgress']);
-            void enqueuePersistence(() => writeRestoredEntries(entries)).catch((error: unknown) => {
+            lessonMigrationPendingRef.current = true;
+            void enqueuePersistence(() => persistEdit(next, ['phraseReviews', 'sceneProgress'])).catch((error: unknown) => {
               console.warn('Bolo could not save the updated lesson review schedule.', error);
               observe('runtime_error');
             });
@@ -321,7 +330,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     return () => {
       active = false;
     };
-  }, [enqueuePersistence, replaceState]);
+  }, [enqueuePersistence, persistEdit, replaceState]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -414,12 +423,12 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     const previous = { ...current, practice: currentPractice(current) };
     const next = updater(previous);
     replaceState(next);
-    return enqueuePersistence(() => persistState(next, keys)).then(() => true, (error: unknown) => {
+    return enqueuePersistence(() => persistEdit(next, keys)).then(() => true, (error: unknown) => {
       reportPersistenceFailure(error, failureMessage);
       replaceState(restoreFailedPersistedState(stateRef.current, previous, next, keys));
       return false;
     });
-  }, [enqueuePersistence, replaceState]);
+  }, [enqueuePersistence, persistEdit, replaceState]);
 
   const setGoal = useCallback((goal: 5 | 10 | 15) => {
     commit((current) => ({ ...current, goal }), ['goal']);
@@ -680,6 +689,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       if (clearingAllDataRef.current) return false;
       // Only learning fields are replaced. Keep independent changes to consent,
       // chat or reminder settings that arrived during the write.
+      lessonMigrationPendingRef.current = false;
       replaceState({ ...stateRef.current, ...restored });
       return true;
     }).catch((error: unknown) => {
@@ -741,6 +751,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       clearAiVoicePlaybackCache();
       // Storage now holds the defaults; update in-memory state before anything
       // else can fail so the two never diverge.
+      lessonMigrationPendingRef.current = false;
       replaceState(next);
     } catch (error) {
       console.warn('Bolo could not clear local data.', error);

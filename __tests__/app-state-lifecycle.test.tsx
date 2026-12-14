@@ -294,24 +294,37 @@ describe('unfinished lesson persistence', () => {
     }
   });
 
-  it('migrates a personalized miss to the original introduction and retires its schedule after recall', async () => {
+  it.each(['successful', 'failed'])('keeps the introduction schedule across a checkpoint after a %s migration write', async (outcome) => {
     const id = 'plan-essentials-02';
     const name = 'मेरा नाम Priya है।';
     const template = 'मेरा नाम ... है।';
     asyncStorage.__store.set(storageKeys.sceneProgress, JSON.stringify({ [id]: { completions: 1, weakPhrases: [name] } }));
     asyncStorage.__store.set(storageKeys.phraseReviews, JSON.stringify({ [name]: { mastery: 1, dueAt: dateKey(), totalReviews: 2 } }));
+    if (outcome === 'failed') {
+      asyncStorage.multiSet.mockImplementationOnce(async (entries: [string, string][]) => {
+        // Native storage may have written one key before reporting failure.
+        const [key, value] = entries[0]!;
+        asyncStorage.__store.set(key, value);
+        throw new Error('storage unavailable');
+      });
+    }
     const view = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
     await waitFor(() => expect(view.getByTestId('status').props.children).toBe('Ready'));
     expect(latestState.duePhrases.map((phrase) => phrase.hi)).toEqual([template]);
     expect(latestState.phraseReviews[template]).toMatchObject({ mastery: 1, totalReviews: 2 });
     expect(latestState.phraseReviews[name]).toBeUndefined();
-    // Saving an unrelated lesson writes scene progress without phrase reviews.
-    // Both sides of the migrated schedule must still agree on the next launch.
+    if (outcome === 'failed') {
+      await waitFor(() => expect(observeMock).toHaveBeenCalledWith('runtime_error'));
+      expect(JSON.parse(asyncStorage.__store.get(storageKeys.phraseReviews)!)[name]).toMatchObject({ totalReviews: 2 });
+    }
+    // An unrelated checkpoint normally writes only scene progress. It must
+    // retry a failed migration without losing the new checkpoint or schedule.
     await act(async () => latestState.checkpointScene('chai', 1));
     await waitFor(() => expect(JSON.parse(asyncStorage.__store.get(storageKeys.sceneProgress)!).chai.lastBeatIndex).toBe(1));
     await view.unmount();
     const resumed = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
     await waitFor(() => expect(resumed.getByTestId('status').props.children).toBe('Ready'));
+    expect(latestState.sceneProgress.chai?.lastBeatIndex).toBe(1);
     expect(latestState.phraseReviews[template]).toMatchObject({ mastery: 1, totalReviews: 2 });
     expect(latestState.phraseReviews[name]).toBeUndefined();
     await act(async () => latestState.reviewPhrase(template, true));
