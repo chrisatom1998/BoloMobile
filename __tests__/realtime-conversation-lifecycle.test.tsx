@@ -300,6 +300,32 @@ describe('GPT-Live conversation lifecycle', () => {
     await unmount();
   });
 
+  it('clears streaming captions without reconnecting and accepts fresh timestamps on a new call', async () => {
+    const onTranscriptSnapshot = jest.fn();
+    const { result, unmount } = await mount({ onTranscriptSnapshot, muteAssistantAudio: true });
+    await act(async () => { await result.current.connect(); });
+    const oldOutput = { type: 'session.output_transcript.delta', delta: 'Tea', start_ms: 500, end_ms: 900 };
+    await act(async () => {
+      emit({ type: 'session.input_transcript.delta', delta: 'चाय', start_ms: 0, end_ms: 400 });
+      emit(oldOutput);
+      result.current.clearTranscript();
+      onTranscriptSnapshot.mockClear();
+      emit({ type: 'session.input_transcript.delta', delta: 'पानी', start_ms: 1400, end_ms: 1700 });
+      emit({ type: 'session.output_transcript.delta', delta: ', please', start_ms: 900, end_ms: 1200 });
+      emit({ type: 'session.output_transcript.delta', delta: 'Water', start_ms: 1900, end_ms: 2100 });
+    });
+    expect(onTranscriptSnapshot).toHaveBeenCalledTimes(2);
+    expect(onTranscriptSnapshot).toHaveBeenLastCalledWith([
+      expect.objectContaining({ text: 'पानी' }), expect.objectContaining({ text: 'Water' }),
+    ]);
+    expect(createPeerMock).toHaveBeenCalledTimes(1);
+    expect(peer.close).not.toHaveBeenCalled();
+    await act(async () => { result.current.disconnect(); });
+    await act(async () => { await result.current.connect(); emit(oldOutput); });
+    expect(onTranscriptSnapshot).toHaveBeenLastCalledWith([expect.objectContaining({ text: 'Tea' })]);
+    await unmount();
+  });
+
   it('rejects a correlated microphone error without enabling capture', async () => {
     const { result, unmount } = await mount();
     let failure!: Promise<unknown>;
