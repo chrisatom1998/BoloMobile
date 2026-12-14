@@ -50,11 +50,17 @@ function byWeight(list: readonly GapWord[]) {
  * Returns null when the turn cannot make three different tiles (for example when a wrong answer
  * shares every word with the reply), so the caller can fall back to the plain choice turn.
  */
-export function buildLessonGap(choices: readonly (Phrase & { correct: boolean })[]): LessonGap | null {
+export function buildLessonGap(choices: readonly (Phrase & { correct: boolean })[], repetition = 0): LessonGap | null {
   const target = choices.find((choice) => choice.correct);
   if (!target) return null;
   const targetWords = words(target);
-  const word = byWeight(targetWords)[0];
+  // Keep the original longest word on the first pass. Rotate only through
+  // distinct words that can actually be hidden in both writing systems.
+  const candidates = byWeight(targetWords).filter((candidate, index, ordered) =>
+    ordered.findIndex((item) => item.hi === candidate.hi) === index
+    && splitAtWord(target.latin, candidate.latin));
+  if (!candidates.length) return null;
+  const word = candidates[repetition % candidates.length];
   if (!word) return null;
   const taken = new Set(targetWords.map((candidate) => candidate.hi));
   const options: GapWord[] = [];

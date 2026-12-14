@@ -15,6 +15,7 @@ import { observe } from '@/lib/observability';
 import { applyRestoredReminder, cancelOtherPracticeReminders, cancelPracticeReminder, clearAllPracticeReminders, NotificationPermissionError, schedulePracticeReminder, supportsPracticeReminders } from '@/lib/practice-reminder';
 import { parseProgressBackup, progressBackupFileName, serializeProgressBackup, type ProgressBackup } from '@/lib/progress-backup';
 import { pickProgressBackupText, ProgressBackupFileError, shareProgressBackup } from '@/lib/progress-backup-file';
+import { pronunciationForBackup } from '@/lib/pronunciation-progress-store';
 import { DEFAULT_MOTION_PREFERENCE, defaultLearnerProfile, defaultReminderSettings } from '@/lib/storage';
 import { syncOutbox } from '@/lib/sync-outbox';
 import { deleteMobileData } from '@/services/bolo-api';
@@ -155,7 +156,7 @@ export default function SettingsScreen() {
   }
 
   async function performDeletion() {
-    if (deletionInFlightRef.current) return;
+    if (deletionInFlightRef.current || backupInFlightRef.current) return;
     deletionInFlightRef.current = true;
     setDeleting(true);
     const controller = new AbortController();
@@ -216,6 +217,7 @@ export default function SettingsScreen() {
   }
 
   function confirmDeletion() {
+    if (backupInFlightRef.current || deletionInFlightRef.current) return;
     showAppAlert(
       'Delete your Bolo data?',
       'This permanently deletes reports tied to this installation, recent Asha chat history, saved phrases, practice progress, your consent choice, and the current random app identifier. Data on this device is deleted even if Bolo can’t reach the server.',
@@ -296,11 +298,15 @@ export default function SettingsScreen() {
   }
 
   async function exportProgress() {
-    if (backupInFlightRef.current) return;
+    if (backupInFlightRef.current || deletionInFlightRef.current) return;
     backupInFlightRef.current = true;
     setBackupBusy('export');
     try {
-      await shareProgressBackup(serializeProgressBackup({ ...state, reminder }), progressBackupFileName());
+      const pronunciationProgress = await pronunciationForBackup().catch(() => {
+        throw new ProgressBackupFileError('Bolo could not read your pronunciation scores. Try again in a moment.');
+      });
+      if (!mountedRef.current) return;
+      await shareProgressBackup(serializeProgressBackup({ ...state, reminder, pronunciationProgress }), progressBackupFileName());
     } catch (error) {
       if (mountedRef.current) {
         showAppAlert('Could not export progress', backupErrorMessage(error, 'Bolo could not open the share sheet. Try again in a moment.'));
@@ -312,7 +318,7 @@ export default function SettingsScreen() {
   }
 
   async function chooseBackup() {
-    if (backupInFlightRef.current) return;
+    if (backupInFlightRef.current || deletionInFlightRef.current) return;
     backupInFlightRef.current = true;
     setBackupBusy('restore');
     let backup: ProgressBackup | null = null;
@@ -341,7 +347,7 @@ export default function SettingsScreen() {
     const exported = new Date(backup.exportedAt).toLocaleDateString();
     showAppAlert(
       'Replace progress on this device?',
-      `Restoring the backup from ${exported} replaces the saved phrases, reviews, lesson progress, streaks, goal, and learning preferences on this device. Your AI consent choice and Asha chat history are not changed.`,
+      `Restoring the backup from ${exported} replaces the saved phrases, reviews, lesson progress, ${backup.data.pronunciationProgress ? 'pronunciation scores, ' : ''}streaks, goal, and learning preferences on this device. Your AI consent choice and Asha chat history are not changed.`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Restore', style: 'destructive', onPress: () => void performRestore(backup) },
@@ -366,7 +372,7 @@ export default function SettingsScreen() {
   }
 
   async function performRestore(backup: ProgressBackup) {
-    if (backupInFlightRef.current) return;
+    if (backupInFlightRef.current || deletionInFlightRef.current) return;
     backupInFlightRef.current = true;
     setBackupBusy('restore');
     try {

@@ -297,6 +297,8 @@ function sanitizeSceneProgressEntry(value: unknown): SceneProgress | null {
   if (!value || typeof value !== 'object') return null;
   const progress = value as Partial<SceneProgress>;
   const integer = (input: unknown, maximum: number) => Number.isInteger(input) ? Math.min(maximum, Math.max(0, input as number)) : 0;
+  const indices = (beats: number[]) => [...new Set(beats.filter((index) =>
+    Number.isInteger(index) && index >= 0 && index <= (progress.lastBeatIndex ?? 0) && index < 100))];
   return {
     ...(progress.attempt && Number.isInteger(progress.lastBeatIndex) && (progress.lastBeatIndex ?? -1) >= 0 && typeof progress.attempt.id === 'string' && progress.attempt.id.length > 0 && progress.attempt.id.length <= 100 ? {
       attempt: {
@@ -304,6 +306,8 @@ function sanitizeSceneProgressEntry(value: unknown): SceneProgress | null {
         score: integer(progress.attempt.score, 100_000),
         correct: Math.min(integer(progress.attempt.correct, 100), integer(progress.attempt.total, 100)),
         total: integer(progress.attempt.total, 100),
+        ...(Array.isArray(progress.attempt.skippedBeats) ? { skippedBeats: indices(progress.attempt.skippedBeats) } : {}),
+        ...(Array.isArray(progress.attempt.missedBeats) ? { missedBeats: indices(progress.attempt.missedBeats) } : {}),
         seconds: integer(progress.attempt.seconds, 86_400),
         answeredBeatIndex: Number.isInteger(progress.attempt.answeredBeatIndex) ? integer(progress.attempt.answeredBeatIndex, 100) : null,
         ...(Number.isInteger(progress.attempt.turns) ? { turns: integer(progress.attempt.turns, 100) } : {}),
@@ -352,16 +356,19 @@ function sanitizePhraseReviewEntry(value: unknown): PhraseReview | null {
   };
 }
 
-export function sanitizePhraseReviews(value: string | null): Record<string, PhraseReview> {
+export function sanitizePhraseReviews(value: string | null, active: ReadonlySet<string> = new Set()): Record<string, PhraseReview> {
   const parsed = parseJson(value);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-  // Keep the LAST 200 entries: JSON round-trips preserve insertion order, so the
-  // newest reviews sit at the end and are the ones worth preserving.
-  return Object.fromEntries(Object.entries(parsed).flatMap(([phrase, entry]) => {
+  // Retain active bookmarks and lesson schedules separately from the legacy history cap.
+  const entries = Object.entries(parsed).flatMap(([phrase, entry]): [string, PhraseReview][] => {
     if (!phrase.trim() || phrase.length > 300) return [];
     const review = sanitizePhraseReviewEntry(entry);
     return review ? [[phrase, review]] : [];
-  }).slice(-200));
+  });
+  return Object.fromEntries([
+    ...entries.filter(([hi]) => active.has(hi)),
+    ...entries.filter(([hi]) => !active.has(hi)).slice(-200),
+  ]);
 }
 
 export function sanitizePracticeHistory(value: string | null): PracticeDay[] {

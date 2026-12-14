@@ -2,6 +2,10 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
 const mockUseAppState = jest.fn();
+const mockReadScores = jest.fn();
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true, default: { getItem: (key: string) => mockReadScores(key) },
+}));
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ bottom: 0, left: 0, right: 0, top: 0 }),
@@ -61,6 +65,8 @@ import SettingsScreen from '../src/app/settings';
 import { showAppAlert } from '../src/lib/app-alert';
 import { applyRestoredReminder, cancelPracticeReminder, schedulePracticeReminder } from '../src/lib/practice-reminder';
 import { parseProgressBackup, serializeProgressBackup } from '../src/lib/progress-backup';
+import { PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress } from '../src/lib/pronunciation-progress';
+import { resetPronunciationProgressStoreForTests } from '../src/lib/pronunciation-progress-store';
 import { pickProgressBackupText, ProgressBackupFileError, shareProgressBackup } from '../src/lib/progress-backup-file';
 import { createAiConsentRecord, dateKey, defaultLearnerProfile } from '../src/lib/storage';
 
@@ -104,6 +110,8 @@ describe('SettingsScreen progress backup', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    resetPronunciationProgressStoreForTests();
+    mockReadScores.mockResolvedValue(null);
     restoreProgress = jest.fn(async () => true);
     setReminder = jest.fn(async () => true);
     mockUseAppState.mockReturnValue({
@@ -135,6 +143,8 @@ describe('SettingsScreen progress backup', () => {
   });
 
   it('exports only learning progress through the share sheet', async () => {
+    const scores = { g1: { best: 84, kind: 'auto' as const, attempts: 3, last: 1000, lastScore: 72 } };
+    mockReadScores.mockResolvedValueOnce(serializePronunciationProgress(scores));
     const view = await render(<SettingsScreen />);
 
     await fireEvent.press(view.getByRole('button', { name: 'Export progress' }));
@@ -143,12 +153,23 @@ describe('SettingsScreen progress backup', () => {
     const [contents, fileName] = shareMock.mock.calls[0]!;
     expect(fileName).toMatch(/^bolo-progress-\d{4}-\d{2}-\d{2}\.json$/u);
     const parsed = parseProgressBackup(contents);
+    expect(mockReadScores).toHaveBeenCalledWith(PRONUNCIATION_PROGRESS_KEY);
+    expect(parsed.ok && parsed.backup.data.pronunciationProgress).toEqual(scores);
     expect(parsed.ok && parsed.backup.data.phrases).toEqual(learningState().phrases);
     expect(parsed.ok && parsed.backup.data.reminder).toEqual({ enabled: true, hour: 9, minute: 0 });
     for (const secret of ['client-12345678', 'Secret chat', 'device-notification', 'acceptedAt']) {
       expect(contents).not.toContain(secret);
     }
     expect(showAppAlertMock).not.toHaveBeenCalled();
+  });
+
+  it('does not share a partial backup on a score read error', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockReadScores.mockRejectedValueOnce(new Error('locked'));
+    const view = await render(<SettingsScreen />);
+    await fireEvent.press(view.getByRole('button', { name: 'Export progress' }));
+    await waitFor(() => expect(showAppAlertMock).toHaveBeenCalledWith('Could not export progress', expect.stringContaining('pronunciation scores')));
+    expect(shareMock).not.toHaveBeenCalled();
   });
 
   it('explains export failures with a friendly message', async () => {
@@ -208,6 +229,16 @@ describe('SettingsScreen progress backup', () => {
     expect(restoreProgress).not.toHaveBeenCalled();
   });
 
+  it('confirms score replacement and forwards the scores with the rest of the backup', async () => {
+    const scores = { g1: { best: 84, kind: 'auto' as const, attempts: 3, last: 1000, lastScore: 72 } };
+    pickMock.mockResolvedValueOnce(serializeProgressBackup({ ...learningState(), reminder: deviceReminder, pronunciationProgress: scores }));
+    const view = await render(<SettingsScreen />);
+    await fireEvent.press(view.getByRole('button', { name: 'Restore from backup' }));
+    await waitFor(() => expect(showAppAlertMock).toHaveBeenCalledWith('Replace progress on this device?', expect.stringContaining('pronunciation scores'), expect.any(Array)));
+    await act(async () => actionsFor('Replace progress on this device?').find(({ text }) => text === 'Restore')?.onPress?.());
+    expect(restoreProgress).toHaveBeenCalledWith(expect.objectContaining({ pronunciationProgress: scores }));
+  });
+
   it('restores progress, then reschedules the reminder through the existing reminder flow', async () => {
     pickMock.mockResolvedValueOnce(backupText());
     const view = await render(<SettingsScreen />);
@@ -219,6 +250,7 @@ describe('SettingsScreen progress backup', () => {
     await waitFor(() => expect(showAppAlertMock).toHaveBeenCalledWith('Progress restored', expect.stringContaining('now on this device')));
     const restored = restoreProgress.mock.calls[0]![0] as Record<string, unknown>;
     expect(restored.goal).toBe(5);
+    expect(restored).not.toHaveProperty('pronunciationProgress');
     expect(restored).not.toHaveProperty('reminder');
     expect(restored).not.toHaveProperty('clientId');
     expect(applyReminderMock).toHaveBeenCalledWith(deviceReminder, { enabled: true, hour: 20, minute: 15 });

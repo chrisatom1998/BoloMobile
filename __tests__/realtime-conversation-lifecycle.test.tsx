@@ -72,6 +72,18 @@ describe('GPT-Live conversation lifecycle', () => {
     await unmount();
   });
 
+  it('continues an existing chat instead of starting a new automatic review lesson', async () => {
+    const history = [{ role: 'you' as const, text: 'Hello' }];
+    const { result, unmount } = await mount({
+      getHistory: () => history,
+      liveSession: () => ({ mode: 'lesson', continuationMode: 'beginner' }),
+    });
+    await act(async () => { await result.current.connect(); });
+    await peerOptions.exchangeSdp('offer', new AbortController().signal);
+    expect(createLiveCall).toHaveBeenCalledWith(expect.objectContaining({ history, mode: 'beginner' }), expect.anything());
+    await unmount();
+  });
+
   it('awaits the fresh-chat boundary before permissions, peer creation, and any queued captions', async () => {
     let finishReset!: () => void;
     const onConnectionStart = jest.fn(() => new Promise<void>((resolve) => { finishReset = resolve; }));

@@ -205,6 +205,29 @@ describe('pronunciation progress store', () => {
     });
   });
 
+  it('replays a score made during restore and lets deletion win over a delayed restore', async () => {
+    let release = () => {};
+    const write = () => new Promise<void>((resolve) => { release = resolve; });
+    const scores = { g1: { best: 75, kind: 'self' as const, lastScore: 75, attempts: 2, last: 100 } };
+    await store.hydratePronunciationProgress();
+    const restore = store.restorePronunciationProgress(scores, write);
+    // The mark can arrive before the queued write has even started.
+    store.recordPronunciationScore('g1', 50, 'auto', null, 200);
+    await settle();
+    release();
+    await restore;
+    await settle();
+    expect(store.getPronunciationProgress().g1).toMatchObject({ best: 75, attempts: 3, lastScore: 50 });
+    const secondRestore = store.restorePronunciationProgress(scores, write);
+    await settle();
+    const deletion = store.deletePronunciationProgress();
+    release();
+    await expect(secondRestore).rejects.toThrow('cancelled');
+    await deletion;
+    expect(store.getPronunciationProgress()).toEqual({});
+    expect(asyncStorage.__store.has(PRONUNCIATION_PROGRESS_KEY)).toBe(false);
+  });
+
   it('coalesces several marks into one follow-up write', async () => {
     store.recordPronunciationScore('g1', 50, 'self', null, 1);
     store.recordPronunciationScore('g2', 60, 'self', null, 2);
@@ -248,11 +271,27 @@ describe('pronunciation progress store', () => {
     expect(warn).toHaveBeenCalled();
   });
 
-  it('starts empty when stored progress cannot be read', async () => {
+  it('retries failed hydration and merges new scores instead of overwriting unread records', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    asyncStorage.getItem.mockRejectedValueOnce(new Error('locked'));
-    await store.hydratePronunciationProgress();
+    asyncStorage.getItem.mockRejectedValueOnce(new Error('locked')).mockRejectedValueOnce(new Error('still locked'));
+    await expect(store.pronunciationForBackup()).rejects.toThrow('unavailable');
     expect(store.getPronunciationProgress()).toEqual({});
+    store.recordPronunciationScore('g1', 60, 'auto', null, 100);
+    await settle();
+    expect(asyncStorage.setItem).not.toHaveBeenCalled();
+    asyncStorage.__store.set(PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress({
+      g1: { best: 80, kind: 'self', attempts: 2, last: 90, lastScore: 75 },
+    }));
+    const saved = await store.pronunciationForBackup();
+    expect(saved.g1).toMatchObject({ best: 80, attempts: 3, lastScore: 60 });
+    await settle();
+    expect(asyncStorage.setItem).toHaveBeenCalled();
     expect(warn).toHaveBeenCalled();
+  });
+
+  it('refuses to turn a damaged score store into a valid empty backup', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    asyncStorage.__store.set(PRONUNCIATION_PROGRESS_KEY, 'broken JSON');
+    await expect(store.pronunciationForBackup()).rejects.toThrow('unavailable');
   });
 });

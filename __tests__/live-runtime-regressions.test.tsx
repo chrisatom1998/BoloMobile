@@ -3562,6 +3562,20 @@ describe('lesson chat handoff', () => {
     await view.unmount();
   });
 
+  it('drops a delayed lesson opener when the learner has already left the tab', async () => {
+    const cleared = deferred<boolean>();
+    api.sendMobileChat.mockClear();
+    appState.__clearChatHistoryMock.mockReturnValueOnce(cleared.promise);
+    handoff.setPendingLessonChat(handoff.lessonChatOpener('Tea', [], { hi: 'एक चाय दीजिए।', en: 'One tea, please.', latin: 'Ek chai dijiye.' }));
+    const view = await render(<LiveScreen />);
+    await act(async () => { mockBlurScreen(); });
+    await act(async () => { cleared.resolve(true); });
+    await flushMicrotasks();
+    expect(api.sendMobileChat).not.toHaveBeenCalled();
+    expect(handoff.takePendingLessonChat()).toBeNull();
+    await view.unmount();
+  });
+
   it('keeps the opener inside the chat limit and sends nothing when none is waiting', async () => {
     const many = Array.from({ length: 40 }, (_, index) => ({ hi: `वाक्यांश ${index}।`, latin: `Vaakyaansh ${index}.`, en: `Phrase number ${index}.` }));
     const long = handoff.lessonChatOpener('A long lesson', many);

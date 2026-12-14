@@ -1,5 +1,6 @@
 import { lessonPlans } from '@/data/lesson-plans';
 import { scenes, type Scene, type SceneCategory } from '@/data/scenes';
+import { dueLessonTargets, lessonReviewKey, lessonTargets } from '@/lib/lesson-review';
 import { dateKey, previousDate } from '@/lib/storage';
 import type { LearnerProfile, PhraseReview, PracticeDay, SavedPhrase, SceneProgress } from '@/state/app-state-types';
 
@@ -31,8 +32,6 @@ export function recommendedScenes(profile: LearnerProfile, progress: Record<stri
   }).slice(0, limit);
 }
 
-export const reviewIntervals = [0, 1, 3, 7, 14, 30];
-
 export function reviewCardMode(mastery: number, index: number, canListen: boolean): 'speak-first' | 'listen-first' {
   return mastery >= 3 && canListen && index % 2 === 1 ? 'listen-first' : 'speak-first';
 }
@@ -41,10 +40,17 @@ export function duePhraseList(phrases: SavedPhrase[], reviews: Record<string, Ph
   return phrases.filter((phrase) => (reviews[phrase.hi]?.dueAt ?? today) <= today);
 }
 
-export function dueSavedPhrases(phrases: SavedPhrase[], reviews: Record<string, PhraseReview>, limit = 5) {
-  return duePhraseList(phrases, reviews)
+export function dueSavedPhrases(phrases: SavedPhrase[], reviews: Record<string, PhraseReview>, limit = 5, today = dateKey()) {
+  return duePhraseList(phrases, reviews, today)
     .sort((a, b) => (reviews[a.hi]?.mastery ?? 0) - (reviews[b.hi]?.mastery ?? 0))
     .slice(0, limit);
+}
+
+/** One ordered queue for Today, Phrases, the widget and the review session. */
+export function dueReviewPhrases(phrases: SavedPhrase[], reviews: Record<string, PhraseReview>, progress: Record<string, SceneProgress> = {}, today = dateKey()) {
+  const targets = lessonTargets(progress);
+  const missed = dueLessonTargets(progress, reviews, today, targets).map(({ phrase }) => phrase);
+  return [...missed, ...dueSavedPhrases(phrases, reviews, Infinity, today).filter((phrase) => !targets.has(lessonReviewKey(phrase.hi, targets)))];
 }
 
 export function weeklyPractice(history: PracticeDay[], today = dateKey()) {

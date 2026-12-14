@@ -1,5 +1,6 @@
-import { dueSavedPhrases, learningAccuracy, milestoneProgress, recommendedScenes, reviewCardMode, weeklyPractice } from '../src/lib/learning';
-import { defaultLearnerProfile } from '../src/lib/storage';
+import { scenes } from '../src/data/scenes';
+import { dueReviewPhrases, dueSavedPhrases, learningAccuracy, milestoneProgress, recommendedScenes, reviewCardMode, weeklyPractice } from '../src/lib/learning';
+import { defaultLearnerProfile, defaultPhraseReview } from '../src/lib/storage';
 import type { PhraseReview, SavedPhrase, SceneProgress } from '../src/state/app-state-types';
 
 function expectDefined<T>(value: T | undefined): T {
@@ -17,6 +18,30 @@ const progress = (overrides: Partial<SceneProgress> = {}): SceneProgress => ({
   lastBeatIndex: 0,
   weakPhrases: [],
   ...overrides,
+});
+
+describe('lesson review queue', () => {
+  it('limits unscheduled older misses and puts scheduled work first', () => {
+    const older: Record<string, SceneProgress> = {};
+    for (const scene of scenes.slice(0, 8)) {
+      const weakPhrases = scene.beats.flatMap((beat) => beat.choices.filter((choice) => choice.correct).map((choice) => choice.hi));
+      older[scene.id] = progress({ completions: 1, weakPhrases });
+    }
+    const today = '2026-12-13';
+    expect(dueReviewPhrases([], {}, older, today)).toHaveLength(3);
+    const hi = older[scenes[7]!.id]!.weakPhrases[0]!;
+    const due = dueReviewPhrases([], { [hi]: defaultPhraseReview(today) }, older, today);
+    expect(due).toHaveLength(4);
+    expect(due[0]?.hi).toBe(hi);
+  });
+
+  it('uses one neutral introduction for a personalized bookmark and a lesson miss', () => {
+    const hi = 'मेरा नाम ... है।';
+    const entry = progress({ completions: 1, weakPhrases: [hi] });
+    const bookmark = { hi: 'मेरा नाम Priya है।', en: 'My name is Priya.', latin: 'Mera naam Priya hai.' };
+    const due = dueReviewPhrases([bookmark], {}, { 'plan-essentials-02': entry });
+    expect(due.map((phrase) => phrase.hi)).toEqual([hi]);
+  });
 });
 
 describe('review card mode', () => {

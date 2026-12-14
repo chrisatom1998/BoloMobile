@@ -19,7 +19,7 @@ import { useCalendarDay } from '@/hooks/use-calendar-day';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { useMotionPreference } from '@/hooks/use-motion-preference';
 import { displayHindiTranscript, learnerPhraseLatin } from '@/lib/learner-phrase-display';
-import { dueSavedPhrases } from '@/lib/learning';
+import { dueReviewPhrases } from '@/lib/learning';
 import { DEFAULT_MOTION_PREFERENCE } from '@/lib/storage';
 import { buildTodayPlan, completedLessonIds, isFirstRun, type TodayStep } from '@/lib/today-plan';
 import { useAppState } from '@/state/app-state';
@@ -90,12 +90,11 @@ export default function HomeScreen() {
   // Past the goal the caption shows "15+" rather than a lopsided "911 of 15 min".
   const goalExceeded = minutesToday > goal;
   const minutesLine = goalExceeded ? `${goal}+ min today` : `${minutesToday} of ${goal} min today`;
-  // Every due phrase counts here, not the 5-phrase review-session cap from duePhrases.
   // `calendarDay` re-runs these after midnight: this tab stays mounted, and
   // phrases can fall due overnight without their references changing.
   const calendarDay = useCalendarDay();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay invalidates the clock-based due check.
-  const duePhraseList = useMemo(() => dueSavedPhrases(phrases, phraseReviews ?? {}, Infinity), [phraseReviews, phrases, calendarDay]);
+  const duePhraseList = useMemo(() => dueReviewPhrases(phrases, phraseReviews ?? {}, sceneProgress), [phraseReviews, phrases, sceneProgress, calendarDay]);
   const dueCount = duePhraseList.length;
   const showLatinPreview = learnerProfile?.scriptPreference === 'latin';
   const reviewPreview = useMemo(() => duePhraseList.slice(0, reviewPreviewLimit).map((phrase) => ({

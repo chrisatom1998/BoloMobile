@@ -30,6 +30,8 @@ jest.mock('@/lib/practice-widget', () => ({ updatePracticeWidget: jest.fn() }));
 jest.mock('@/lib/practice-reminder', () => ({ cancelPracticeReminder: jest.fn() }));
 
 import { showAppAlert } from '../src/lib/app-alert';
+import { PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress } from '../src/lib/pronunciation-progress';
+import { getPronunciationProgress, pronunciationForBackup, resetPronunciationProgressStoreForTests } from '../src/lib/pronunciation-progress-store';
 import { parseProgressBackup, serializeProgressBackup, type RestorableProgress } from '../src/lib/progress-backup';
 import { createAiConsentRecord, dateKey, defaultLearnerProfile, storageKeys } from '../src/lib/storage';
 import { AppStateProvider, useAppState } from '../src/state/app-state';
@@ -109,6 +111,48 @@ describe('AppStateProvider restoreProgress', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     asyncStorage.__store.clear();
+    resetPronunciationProgressStoreForTests();
+  });
+
+  it('writes the score store in the same batch, refreshes the scorer and survives a restart', async () => {
+    seedDevice();
+    const pronunciationProgress = { g1: { best: 80, kind: 'auto' as const, attempts: 3, last: 3500, lastScore: 45 } };
+    const view = await render(<AppStateProvider><Harness progress={{ ...backupProgress(), pronunciationProgress }} /></AppStateProvider>);
+    await waitFor(() => expect(readSnapshot(view).clientId).toBe('client-device-12345'));
+    await fireEvent.press(view.getByLabelText('Restore'));
+    await waitFor(() => expect(view.getByTestId('result').props.children).toBe('saved'));
+    expect(asyncStorage.multiSet.mock.lastCall?.[0]).toEqual(expect.arrayContaining([
+      [storageKeys.goal, '5'],
+      [PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress(pronunciationProgress)],
+    ]));
+    expect(getPronunciationProgress()).toEqual(pronunciationProgress);
+    resetPronunciationProgressStoreForTests();
+    await expect(pronunciationForBackup()).resolves.toEqual(pronunciationProgress);
+  });
+
+  it('preserves existing score data with legacy backups and after a failed restore', async () => {
+    seedDevice();
+    const scores = { g2: { best: 75, kind: 'self' as const, attempts: 1, last: 1000, lastScore: 75 } };
+    asyncStorage.__store.set(PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress(scores));
+    const progress = backupProgress();
+    const view = await render(<AppStateProvider><Harness progress={progress} /></AppStateProvider>);
+    await waitFor(() => expect(readSnapshot(view).clientId).toBe('client-device-12345'));
+    await fireEvent.press(view.getByLabelText('Restore'));
+    await waitFor(() => expect(view.getByTestId('result').props.children).toBe('saved'));
+    await expect(pronunciationForBackup()).resolves.toEqual(scores);
+    await view.rerender(<AppStateProvider><Harness progress={{ ...progress, goal: 10, pronunciationProgress: {} }} /></AppStateProvider>);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    asyncStorage.multiSet.mockImplementationOnce(async (entries: [string, string][]) => {
+      for (const [key, value] of entries.slice(0, 5)) asyncStorage.__store.set(key, value);
+      asyncStorage.__store.set(PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress({}));
+      throw new Error('disk full');
+    });
+    await fireEvent.press(view.getByLabelText('Restore'));
+    await waitFor(() => expect(view.getByTestId('result').props.children).toBe('failed'));
+    expect(readSnapshot(view).goal).toBe(5);
+    expect(asyncStorage.__store.get(storageKeys.goal)).toBe('5');
+    expect(getPronunciationProgress()).toEqual(scores);
+    expect(asyncStorage.__store.get(PRONUNCIATION_PROGRESS_KEY)).toBe(serializePronunciationProgress(scores));
   });
 
   it('replaces and persists learning progress without touching identity, consent, chat, or reminders', async () => {

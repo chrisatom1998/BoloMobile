@@ -29,7 +29,7 @@ jest.mock('@/lib/observability', () => ({ clearObservability: jest.fn(async () =
 
 import { showAppAlert } from '../src/lib/app-alert';
 import { observe } from '../src/lib/observability';
-import { AI_CONSENT_VERSION, createAiConsentRecord, dateKey, storageKeys } from '../src/lib/storage';
+import { AI_CONSENT_VERSION, createAiConsentRecord, dateKey, nextDate, storageKeys } from '../src/lib/storage';
 import { AppStateProvider, useAppState, useAppStateValue } from '../src/state/app-state';
 
 const asyncStorage = jest.requireMock('@react-native-async-storage/async-storage').default as {
@@ -216,6 +216,103 @@ describe('unfinished lesson persistence', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     asyncStorage.__store.clear();
+  });
+
+  it('prioritizes a missed phrase without bookmarking it, spaces recall and retires it after two successes', async () => {
+    const hi = 'एक चाय दीजिए।';
+    const other = { hi: 'नमस्ते', en: 'Hello', latin: 'Namaste' };
+    asyncStorage.__store.set(storageKeys.phrases, JSON.stringify([other]));
+    const first = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+    await waitFor(() => expect(first.getByTestId('status').props.children).toBe('Ready'));
+    const completion = { attemptId: 'one', score: 50, total: 2, correct: 1, weakPhrases: [hi] };
+    await act(async () => latestState.markSceneComplete('chai', 60, completion));
+    expect(latestState.duePhrases.map((phrase) => phrase.hi)).toEqual([hi, other.hi]);
+    expect(latestState.phrases).toEqual([other]);
+    await act(async () => latestState.reviewPhrase(hi, false));
+    expect(latestState.duePhrases[0]?.hi).toBe(hi);
+    await act(async () => latestState.reviewPhrase(hi, true));
+    expect(latestState.duePhrases).toEqual([other]);
+    expect(latestState.phraseReviews[hi]).toMatchObject({ mastery: 1, dueAt: nextDate(dateKey()), totalReviews: 2 });
+    expect(latestState.practiceHistory.at(-1)).toMatchObject({ reviews: 2, correct: 2, answers: 4 });
+    await first.unmount();
+
+    // Reopen the next day. A second unassisted recall retires the temporary card.
+    jest.useFakeTimers({ now: new Date(nextDate(dateKey()) + 'T12:00:00') });
+    try {
+      const view = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+      await waitFor(() => expect(view.getByTestId('status').props.children).toBe('Ready'));
+      expect(latestState.duePhrases.map((phrase) => phrase.hi)).toEqual([hi, other.hi]);
+      await act(async () => latestState.reviewPhrase(hi, true));
+      expect(latestState.sceneProgress.chai?.weakPhrases).toEqual([]);
+      expect(latestState.phraseReviews[hi]).toBeUndefined();
+      expect(latestState.duePhrases).toEqual([other]);
+      await act(async () => latestState.markSceneComplete('chai', 60, { ...completion, attemptId: 'two' }));
+      expect(latestState.duePhrases[0]?.hi).toBe(hi);
+      await view.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps one schedule when bookmarked, fixed in the lesson, and unbookmarked again', async () => {
+    const hi = 'एक चाय दीजिए।';
+    const view = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+    await waitFor(() => expect(view.getByTestId('status').props.children).toBe('Ready'));
+    await act(async () => { await latestState.togglePhrase({ hi, latin: 'Ek chai dijiye.', en: 'One tea, please.' }); });
+    expect(latestState.duePhrases).toEqual([]);
+    await act(async () => latestState.markSceneComplete('chai', 60, { score: 50, total: 2, correct: 1, weakPhrases: [hi] }));
+    expect(latestState.duePhrases).toHaveLength(1);
+    await act(async () => latestState.fixLessonPhrase(hi));
+    await act(async () => latestState.removePhrase(hi));
+    expect(latestState.duePhrases).toEqual([]);
+    expect(latestState.phraseReviews[hi]?.dueAt).toBe(nextDate(dateKey()));
+    expect(latestState.practiceHistory.at(-1)).toMatchObject({ answers: 2, correct: 1, reviews: 0, seconds: 60 });
+    await act(async () => latestState.reviewPhrase('unknown', true));
+    expect(latestState.phraseReviews.unknown).toBeUndefined();
+  });
+
+  it('requires a later recall to retire a fixed miss and keeps a bookmark on its normal schedule', async () => {
+    const hi = 'एक चाय दीजिए।';
+    jest.useFakeTimers({ now: new Date('2026-07-20T12:00:00') });
+    try {
+      const view = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+      await waitFor(() => expect(view.getByTestId('status').props.children).toBe('Ready'));
+      await act(async () => { await latestState.togglePhrase({ hi, latin: 'Ek chai dijiye.', en: 'One tea, please.' }); });
+      await act(async () => latestState.markSceneComplete('chai', 60, { score: 50, total: 2, correct: 1, weakPhrases: [hi] }));
+      await act(async () => latestState.fixLessonPhrase(hi));
+      await act(async () => latestState.reviewPhrase(hi, true));
+      expect(latestState.sceneProgress.chai?.weakPhrases).toEqual([hi]);
+      expect(latestState.phraseReviews[hi]?.mastery).toBe(1);
+      jest.setSystemTime(new Date('2026-07-21T12:00:00'));
+      await act(async () => latestState.markSceneComplete('chai', 60, { score: 100, total: 2, correct: 2, weakPhrases: [] }));
+      expect(latestState.sceneProgress.chai?.weakPhrases).toEqual([]);
+      expect(latestState.phraseReviews[hi]).toMatchObject({ mastery: 2, intervalDays: 3, dueAt: '2026-07-24' });
+      expect(latestState.duePhrases).toEqual([]);
+      await view.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('preserves an optional skip on restart and stores accuracy from only the two graded turns', async () => {
+    const id = 'plan-essentials-01';
+    const attempt = { id: 'skip-one', score: 50, correct: 1, total: 1, seconds: 21, weakPhrases: [], skippedBeats: [1], answeredBeatIndex: null, turns: 3 };
+    const first = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+    await waitFor(() => expect(first.getByTestId('status').props.children).toBe('Ready'));
+    await act(async () => latestState.checkpointScene(id, 2, attempt));
+    await waitFor(() => expect(JSON.parse(asyncStorage.__store.get(storageKeys.sceneProgress)!)[id].attempt).toEqual(attempt));
+    await first.unmount();
+    const resumed = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+    await waitFor(() => expect(resumed.getByTestId('status').props.children).toBe('Ready'));
+    expect(latestState.sceneProgress[id]?.attempt).toEqual(attempt);
+    await act(async () => latestState.markSceneComplete(id, 42, { attemptId: attempt.id, score: 100, total: 2, correct: 2, weakPhrases: [] }));
+    await waitFor(() => expect(JSON.parse(asyncStorage.__store.get(storageKeys.sceneProgress)!)[id].completions).toBe(1));
+    await resumed.unmount();
+    const reopened = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+    await waitFor(() => expect(reopened.getByTestId('status').props.children).toBe('Ready'));
+    expect(latestState.sceneProgress[id]).toMatchObject({ bestAccuracy: 100, totalCorrect: 2, totalAnswers: 2, weakPhrases: [] });
+    expect(latestState.practiceHistory.at(-1)).toMatchObject({ correct: 2, answers: 2 });
+    expect(latestState.duePhrases).toEqual([]);
   });
 
   it('rehydrates the whole attempt, completes it once and ignores a late checkpoint or repeated completion', async () => {

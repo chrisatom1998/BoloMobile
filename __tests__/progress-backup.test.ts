@@ -55,6 +55,33 @@ function backupJson(mutate: (backup: Record<string, any>) => void = () => undefi
 }
 
 describe('progress backup', () => {
+  it('takes pronunciation results, daily history and unbookmarked review schedules to the next phone', () => {
+    const state = fullState();
+    const hi = 'एक चाय दीजिए।';
+    state.sceneProgress.chai!.weakPhrases = [hi];
+    state.phraseReviews[hi] = { ...state.phraseReviews['नमस्ते']!, mastery: 1 };
+    const record = { best: 96, kind: 'self' as const, lastScore: 80, attempts: 4, last: 1780000000000 };
+    const scores = { g1: { ...record, audio: 'sensitive clip', transcript: 'private transcript' } };
+    const encoded = serializeProgressBackup({ ...state, pronunciationProgress: scores });
+    expect(encoded).not.toMatch(/sensitive clip|private transcript/u);
+    const result = parseProgressBackup(encoded);
+    expect(result.ok && result.backup.data).toMatchObject({
+      pronunciationProgress: { g1: record },
+      phraseReviews: { [hi]: state.phraseReviews[hi] },
+      practiceHistory: state.practiceHistory,
+    });
+    expect(parseProgressBackup(backupJson((backup) => { backup.data.pronunciationProgress = { g1: 'invalid' }; })).ok).toBe(false);
+    expect(parseProgressBackup(backupJson((backup) => { backup.data.pronunciationProgress = []; })).ok).toBe(false);
+  });
+
+  it('reads recognized scores from a newer catalog without clearing scores for unrecognized phrases', () => {
+    const record = { best: 96, kind: 'self', lastScore: 80, attempts: 4, last: 1780000000000 };
+    const mixed = parseProgressBackup(backupJson((backup) => { backup.data.pronunciationProgress = { g1: record, future: record }; }));
+    expect(mixed.ok && mixed.backup.data.pronunciationProgress).toEqual({ g1: record });
+    const future = parseProgressBackup(backupJson((backup) => { backup.data.pronunciationProgress = { future: record }; }));
+    expect(future.ok && future.backup.data.pronunciationProgress).toBeUndefined();
+  });
+
   it('never exports or restores permission to speak a name', () => {
     const state = fullState();
     state.learnerProfile.ashaNamePlayback = true;

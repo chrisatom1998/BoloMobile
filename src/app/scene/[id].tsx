@@ -25,6 +25,7 @@ import { buildAlternateFeedback } from '@/data/lesson-feedback';
 import { lessonPlans } from '@/data/lesson-plans';
 import { getScene, type BeatMode } from '@/data/scenes';
 import { lessonChatOpener, setPendingLessonChat } from '@/lib/lesson-chat-handoff';
+import { dueLessonTargets } from '@/lib/lesson-review';
 import { buildLessonGap } from '@/lib/lesson-gap';
 import { beatPart, lessonMinutes, lessonPartLabels, lessonParts } from '@/lib/lesson-parts';
 import { lessonArt } from '@/lib/lesson-art';
@@ -69,7 +70,7 @@ function SceneScreen() {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const sceneId = Array.isArray(id) ? id[0] : id;
-  const { addPracticeSeconds, aiConsent, checkpointScene, clientId, learnerProfile, updateLearnerProfile, markSceneComplete, motionPreference = DEFAULT_MOTION_PREFERENCE, phrases, reminder: storedReminder, sceneProgress, setReminder, togglePhrase } = useAppState();
+  const { addPracticeSeconds, aiConsent, checkpointScene, clientId, fixLessonPhrase, learnerProfile, updateLearnerProfile, markSceneComplete, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews, phrases, reminder: storedReminder, sceneProgress, setReminder, togglePhrase } = useAppState();
   const reminder = storedReminder ?? defaultReminderSettings();
   const scriptPreference = learnerProfile?.scriptPreference ?? 'both';
   const [practiceName, setPracticeName] = useState(learnerProfile?.displayName ?? '');
@@ -115,12 +116,17 @@ function SceneScreen() {
   const { elapsedSeconds, reset: resetTimer, touch: touchTimer } = useForegroundTimer();
   const { audioError, clearAudioError, speak } = useSpeakText(approvedName);
   const savedProgress = scene ? sceneProgress?.[scene.id] : undefined;
+  // Keep the same blank during retries and the optional fix round, even after
+  // saving a completion. Only a fresh run advances to the next word.
+  const [repetition, setRepetition] = useState(() => savedProgress?.completions ?? 0);
   const [legacyCheckpoint, setLegacyCheckpoint] = useState(() => !savedProgress?.attempt && (savedProgress?.lastBeatIndex ?? 0) > 0);
   const savedPosition = savedProgress?.lastBeatIndex ?? 0;
+  const visited = (savedProgress?.attempt?.total ?? 0) + (savedProgress?.attempt?.skippedBeats?.length ?? 0);
   const checkpointMatchesLesson = Boolean(scene && savedProgress?.attempt
     && Number.isInteger(savedPosition) && savedPosition >= 0 && savedPosition < scene.beats.length
     && Number.isInteger(savedProgress.attempt.total)
-    && savedProgress.attempt.total >= savedPosition && savedProgress.attempt.total <= savedPosition + 1
+    && visited >= savedPosition && visited <= savedPosition + 1
+    && (savedProgress.attempt.skippedBeats ?? []).every((index) => index < visited && scene.beats[index]?.mode === 'sayAloud')
     // A planned lesson saved before its turns were rebuilt has no turn count, and its position means something else now.
     && (savedProgress.attempt.turns === undefined ? !scene.id.startsWith('plan-') : savedProgress.attempt.turns === scene.beats.length));
   const [incompatibleCheckpoint, setIncompatibleCheckpoint] = useState(() => Boolean(savedProgress?.attempt) && !checkpointMatchesLesson);
@@ -153,7 +159,8 @@ function SceneScreen() {
   const [answerShown, setAnswerShown] = useState(false);
   const [pronunciationBusy, setPronunciationBusy] = useState(false);
   // Phrases missed or skipped on the first try. The finish screen offers one short round on just these.
-  const [missedBeats, setMissedBeats] = useState<number[]>([]);
+  const [missedBeats, setMissedBeats] = useState<number[]>(() => initialAttempt?.missedBeats ?? []);
+  const [skippedBeats, setSkippedBeats] = useState<number[]>(() => initialAttempt?.skippedBeats ?? []);
   const [weakPhrases, setWeakPhrases] = useState<string[]>(() => initialAttempt?.weakPhrases ?? []);
   const [review, setReview] = useState<{ queue: number[]; position: number } | null>(null);
   // Missed phrases answered right in that round move over to "Got it" on the finish screen.
@@ -207,7 +214,7 @@ function SceneScreen() {
   // The missing word of a chat reply is worked out from the lesson's own text, before a name is filled in,
   // so the word tiles stay the same whatever the learner is called.
   const sourceBeat = sourceScene?.beats[beatIndex];
-  const gap = useMemo(() => (sourceBeat?.mode === 'chatGap' ? buildLessonGap(sourceBeat.choices) : null), [sourceBeat]);
+  const gap = useMemo(() => (sourceBeat?.mode === 'chatGap' ? buildLessonGap(sourceBeat.choices, repetition) : null), [sourceBeat, repetition]);
   const effectiveMode = useMemo<BeatMode>(() => {
     const declaredMode = currentBeat?.mode ?? 'choice';
     if (declaredMode === 'wordOrder' && currentTarget && !isWordOrderPracticeable(currentTarget.hi)) {
@@ -348,41 +355,62 @@ function SceneScreen() {
     else void speak(text, undefined, playbackRate);
   }
 
+  // A skipped speaking turn is available for optional practice, never a mistake.
+  const practiceAgain = new Set(weakPhrases);
+  for (const index of skippedBeats) {
+    const phrase = activeScene.beats[index]?.choices.find((choice) => choice.correct);
+    if (phrase) practiceAgain.add(phrase.hi);
+  }
+  const stillMissed = (hi: string) => practiceAgain.has(hi) && !fixedPhrases.includes(hi);
+  // Save only curriculum text for future review, even when this attempt used a name.
+  const lessonPhrase = (hi: string) => {
+    if (!usesName) return hi;
+    const index = activeScene.beats.findIndex((turn) => turn.choices.some((choice) => choice.correct && choice.hi === hi));
+    return sourceScene?.beats[index]?.choices.find((choice) => choice.correct)?.hi ?? hi;
+  };
+
   /** One turn per phrase still to fix: the turn it was missed on, else the first turn that practices it. */
   function buildReviewQueue() {
     const queue: number[] = [];
     const queued = new Set<string>();
     const add = (index: number) => {
       const hi = activeScene.beats[index]?.choices.find((choice) => choice.correct)?.hi;
-      if (!hi || queued.has(hi) || !weakPhrases.includes(hi) || fixedPhrases.includes(hi)) return;
+      if (!hi || queued.has(hi) || !stillMissed(hi)) return;
       queued.add(hi);
       queue.push(index);
     };
     missedBeats.forEach(add);
+    skippedBeats.forEach(add);
     activeScene.beats.forEach((_, index) => add(index));
     return queue;
   }
 
-  function recordAnswer(isCorrect: boolean) {
+  function recordAnswer(isCorrect: boolean, skip = false) {
     // The mistakes round is extra practice: it never changes the first-try score, but a phrase
     // answered right on its first go there counts as fixed, and the time still counts as active.
     if (review) {
       touchTimer();
-      if (isCorrect && !alreadyResolvedIncorrect) setFixedPhrases((fixed) => (fixed.includes(target.hi) ? fixed : [...fixed, target.hi]));
+      if (isCorrect && !alreadyResolvedIncorrect) {
+        setFixedPhrases((fixed) => (fixed.includes(target.hi) ? fixed : [...fixed, target.hi]));
+        if (weakPhrases.includes(target.hi)) fixLessonPhrase?.(lessonPhrase(target.hi));
+      }
       return;
     }
     if (attemptRef.current.answeredBeatIndex === beatIndex) return;
     touchTimer();
-    setStreak((count) => (isCorrect ? count + 1 : 0));
+    if (!skip) setStreak((count) => (isCorrect ? count + 1 : 0));
     const previous = attemptRef.current;
-    const attempt = { ...previous, score: previous.score + (isCorrect ? 50 : 0), correct: previous.correct + Number(isCorrect), total: previous.total + 1,
-      weakPhrases: isCorrect ? previous.weakPhrases : [...new Set([...previous.weakPhrases, target.hi])],
+    const attempt = { ...previous, score: previous.score + (isCorrect ? 50 : 0), correct: previous.correct + Number(isCorrect), total: previous.total + Number(!skip),
+      ...(skip ? { skippedBeats: [...(previous.skippedBeats ?? []), beatIndex] } : {}),
+      ...(!isCorrect && !skip ? { missedBeats: [...(previous.missedBeats ?? []), beatIndex] } : {}),
+      weakPhrases: isCorrect || skip ? previous.weakPhrases : [...new Set([...previous.weakPhrases, target.hi])],
       seconds: elapsedBeforeResumeRef.current + elapsedSeconds(), answeredBeatIndex: beatIndex, turns: activeScene.beats.length };
     attemptRef.current = attempt;
     setCorrectCount(attempt.correct);
     setAnswerCount(attempt.total);
     setWeakPhrases(attempt.weakPhrases);
-    if (!isCorrect) setMissedBeats((previous) => [...previous, beatIndex]);
+    if (skip) setSkippedBeats(attempt.skippedBeats ?? []);
+    else if (!isCorrect) setMissedBeats(attempt.missedBeats ?? []);
     checkpointScene?.(activeScene.id, beatIndex, attempt);
   }
 
@@ -440,7 +468,7 @@ function SceneScreen() {
     const isCorrect = result === 'correct';
     pickedRef.current = isCorrect ? 0 : -1;
     setSayDetail(detail);
-    recordAnswer(isCorrect);
+    recordAnswer(isCorrect, result === 'skipped');
     announceResult(isCorrect, resultTitle(isCorrect, detail));
     if (isCorrect) {
       hapticSuccess();
@@ -541,7 +569,7 @@ function SceneScreen() {
         score: attemptRef.current.score,
         correct: attemptRef.current.correct,
         total: attemptRef.current.total,
-        weakPhrases: attemptRef.current.weakPhrases,
+        weakPhrases: attemptRef.current.weakPhrases.map(lessonPhrase),
       });
       observe('scene_completed');
       setFinishedSeconds(elapsedBeforeResumeRef.current + elapsedSeconds());
@@ -556,6 +584,7 @@ function SceneScreen() {
   }
 
   function replay() {
+    if (completedRef.current) setRepetition((count) => count + 1);
     void stopSpeaking();
     clearAudioError();
     resetTimer();
@@ -567,6 +596,7 @@ function SceneScreen() {
     setCorrectCount(0);
     setAnswerCount(0);
     setMissedBeats([]);
+    setSkippedBeats([]);
     setWeakPhrases([]);
     setFixedPhrases([]);
     setStreak(0);
@@ -626,7 +656,6 @@ function SceneScreen() {
   const canPlayPhrase = (hi: string) => (aiConsent || hasOfflineSpeech(hi)) && !pronunciationBusy;
 
   if (done) {
-    const stillMissed = (hi: string) => weakPhrases.includes(hi) && !fixedPhrases.includes(hi);
     return (
       <>
         <Stack.Screen options={{ headerShown: false, title: activeScene.title }} />
@@ -641,7 +670,12 @@ function SceneScreen() {
           onChat={() => {
             void stopSpeaking();
             // Asha opens in chat with this lesson and its phrases as the first message.
-            setPendingLessonChat(lessonChatOpener(activeScene.title, practicedPhrases));
+            const reviewTarget = aiConsent ? dueLessonTargets(sceneProgress ?? {}, phraseReviews)[0] : undefined;
+            const phrasesForChat = practicedPhrases.filter((phrase) => {
+              const original = lessonPhrase(phrase.hi);
+              return original !== reviewTarget?.phrase.hi && (approvedName || original === phrase.hi);
+            });
+            setPendingLessonChat(lessonChatOpener(activeScene.title, phrasesForChat, reviewTarget?.phrase));
             router.push('/live' as Href);
           }}
           onClose={closeLesson}
@@ -650,6 +684,7 @@ function SceneScreen() {
           onPrimary={leaveCompletedScene}
           onReplay={replay}
           practiceAgain={practicedPhrases.filter((phrase) => stillMissed(phrase.hi))}
+          includesSkips={practicedPhrases.some(({ hi }) => stillMissed(hi) && !weakPhrases.includes(hi))}
           primaryLabel={completionAction}
           reminderOffer={reminderOffer === 'open' ? (
             <LessonReminderOffer
@@ -1176,7 +1211,9 @@ function SceneScreen() {
         </Text>
       </View>
 
-      {review ? <Text style={styles.resumeNotice} testID="scene-review-note">One more time: {review.queue.length === 1 ? 'the phrase' : 'the phrases'} you missed.</Text> : null}
+      {review ? <Text style={styles.resumeNotice} testID="scene-review-note">{review.queue.some((turn) => skippedBeats.includes(turn))
+        ? 'One more time for practice.'
+        : `One more time: ${review.queue.length === 1 ? 'the phrase' : 'the phrases'} you missed.`}</Text> : null}
       {incompatibleCheckpoint ? <Text style={styles.resumeNotice}>This saved lesson no longer matches its turns. Start again at turn 1 so your results stay accurate.</Text> : null}
       {legacyCheckpoint ? <Text style={styles.resumeNotice}>This older saved lesson has no answer history. Start again at turn 1 so your lesson results are complete.</Text> : null}
       {initialBeatIndex > 0 && beatIndex === initialBeatIndex && resolution === null && !review ? <FadingNotice style={styles.resumeNoticeQuiet}>Picking up where you left off.</FadingNotice> : null}

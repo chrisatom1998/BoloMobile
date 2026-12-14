@@ -39,6 +39,8 @@ export function isRealtimeCommandCanceledError(cause: unknown): cause is Realtim
 /** Startup-only session setup, read once when a live session connects. */
 export type LiveSessionSetup = {
   mode?: LiveCallMode;
+  /** Continuing an existing chat takes precedence over starting an automatic lesson. */
+  continuationMode?: LiveCallMode;
   context?: LiveCallContext;
   /** When present, the session requests Bolo tools and this client executes them. */
   toolEnvironment?: LiveToolEnvironment;
@@ -271,12 +273,14 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
       if (!current()) return;
       attemptPeer = await createRealtimePeerSession({
         exchangeSdp: async (offerSdp, signal) => {
+          const history = callbacksRef.current.getHistory?.() ?? callbacksRef.current.history;
+          const mode = history?.length && setup?.continuationMode ? setup.continuationMode : setup?.mode;
           const call = await createLiveCall({
             clientId,
             offerSdp,
             responseLanguage,
-            history: callbacksRef.current.getHistory?.() ?? callbacksRef.current.history,
-            ...(setup?.mode ? { mode: setup.mode } : {}),
+            history,
+            ...(mode ? { mode } : {}),
             ...(setup?.context ? { context: setup.context } : {}),
             ...(executor ? { clientTools: true, inlineCorrections: Boolean(setup?.toolEnvironment?.showCorrection) } : {}),
           }, signal);
