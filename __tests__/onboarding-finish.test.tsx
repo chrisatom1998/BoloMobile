@@ -150,6 +150,7 @@ describe('OnboardingScreen finish', () => {
     };
     try {
       const view = await render(<OnboardingScreen />);
+      expect(view.getByRole('button', { name: 'Listen to Namaste' })).toBeTruthy();
       expect(playOfflineSpeechMock).not.toHaveBeenCalled();
 
       playOfflineSpeechMock.mockRejectedValueOnce(new Error('Autoplay blocked'));
@@ -198,10 +199,16 @@ describe('OnboardingScreen finish', () => {
     await fireEvent.press(view.getByRole('radio', { name: 'Beginner, I know greetings and a few phrases.' }));
     await fireEvent.press(view.getByTestId('onboarding-continue'));
 
+    await fireEvent.press(view.getByText('How to practice with Asha'));
+    expect(view.getByText('Hear the phrase')).toBeTruthy();
     expect(view.getByRole('header', { name: 'Meet Asha' })).toBeTruthy();
     await fireEvent.press(view.getByTestId('onboarding-back'));
 
     expect(view.getByRole('header', { name: 'Where are you starting?' })).toBeTruthy();
     expect(view.getByRole('radio', { name: 'Beginner, I know greetings and a few phrases.' }).props.accessibilityState).toEqual({ checked: true });
+    await fireEvent.press(view.getByTestId('onboarding-back'));
+    expect(view.getByRole('header', { name: 'Hear this' })).toBeTruthy();
+    await fireEvent.press(view.getByTestId('onboarding-continue'));
+    expect(view.getByRole('radio', { name: 'Beginner, I know greetings and a few phrases.' }).props.accessibilityState.checked).toBe(true);
   });
 });

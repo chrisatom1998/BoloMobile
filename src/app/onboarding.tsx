@@ -5,6 +5,7 @@ import { Platform, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { StatusBarScrim } from '@/components/status-bar-scrim';
+import { PracticeTutorial } from '@/components/practice-tutorial';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { playOfflineSpeech } from '@/lib/offline-voice-player';
 import { selectNextLesson } from '@/lib/lesson-path';
@@ -105,7 +106,7 @@ export default function OnboardingScreen() {
 
   useEffect(() => {
     if (step !== 'listen') return undefined;
-    // Browsers block unmuted audio before a user gesture; on web, wait for "Hear it again".
+    // Browsers block unmuted audio before a user gesture; on web, wait for the Listen button.
     if (Platform.OS === 'web' && replayToken === 0) return undefined;
     const controller = new AbortController();
     void (async () => {
@@ -185,6 +186,7 @@ export default function OnboardingScreen() {
   return (
     <View style={sharedStyles.screen}>
       <ScrollView
+        key={step}
         contentContainerStyle={[styles.screen, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg }]}
         style={sharedStyles.screen}
         testID="onboarding-scroll"
@@ -219,8 +221,8 @@ export default function OnboardingScreen() {
                 <Text accessibilityLanguage="hi-IN" style={styles.hindi}>नमस्ते</Text>
                 <Text style={styles.latin}>Namaste</Text>
                 <Text style={sharedStyles.body}>Saved in the app. No connection and no microphone.</Text>
-                <Pressable accessibilityLabel="Hear नमस्ते again" accessibilityRole="button" onPress={() => setReplayToken((current) => current + 1)} style={styles.hearButton} testID="onboarding-hear-again">
-                  <Text style={styles.hearText}>Hear it again</Text>
+                <Pressable accessibilityLabel="Listen to Namaste" accessibilityRole="button" onPress={() => setReplayToken((current) => current + 1)} style={styles.hearButton} testID="onboarding-hear-again">
+                  <Text style={styles.hearText}>Listen to Namaste</Text>
                 </Pressable>
                 <Text style={styles.prompt}>Which reply fits?</Text>
                 <ChoiceRow
@@ -263,6 +265,7 @@ export default function OnboardingScreen() {
                     <Text style={sharedStyles.body}>Asha is your voice tutor. When you are ready, she practices these lines out loud with you.</Text>
                   </View>
                 </View>
+                {!recalibrating ? <PracticeTutorial /> : null}
                 <Text accessibilityRole="header" style={styles.subheading}>What matters most?</Text>
                 <ChoiceRow choices={goals} label="Learning goal" onChange={setPrimaryGoal} value={primaryGoal} />
               </View>
@@ -280,7 +283,7 @@ export default function OnboardingScreen() {
           >
             <Text style={styles.continueText}>{continueLabel}</Text>
           </Pressable>
-          {step === 'goal' && stepIndex > 0 ? (
+          {stepIndex > 0 ? (
             <Pressable
               accessibilityLabel="Back to previous step"
               accessibilityRole="button"
