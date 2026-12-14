@@ -43,17 +43,17 @@ export function AshaStage({ line, latin, translation, listenOnly = false, pose, 
   const [translated, setTranslated] = useState(false);
 
   return (
-    <View key={fontScale} style={styles.stage} testID="scene-asha-card">
+    <View style={styles.stage} testID="scene-asha-card">
       <View style={[styles.bubble, (largeText || narrow) && styles.bubbleLarge]} testID="scene-asha-bubble">
         {listenOnly ? (
-          <Text style={styles.listenOnly} testID="scene-asha-listen-only">Listen closely…</Text>
+          <Text key={fontScale} style={styles.listenOnly} testID="scene-asha-listen-only">Listen closely…</Text>
         ) : (
-          <View style={styles.lineBlock}>
+          <View key={fontScale} style={styles.lineBlock}>
             {scriptPreference !== 'latin' ? <Text accessibilityLanguage="hi-IN" style={largeText ? styles.hindiLarge : styles.hindi} testID="scene-asha-line">{line}</Text> : null}
             {scriptPreference !== 'devanagari' ? <Text style={scriptPreference === 'latin' ? (largeText ? styles.latinOnlyLarge : styles.latinOnly) : styles.latin}>{latin ?? romanizeDevanagari(line)}</Text> : null}
           </View>
         )}
-        {translated && translation ? <Text style={styles.translation} testID="scene-asha-translation">{translation}</Text> : null}
+        {translated && translation ? <Text key={`translation-${fontScale}`} style={styles.translation} testID="scene-asha-translation">{translation}</Text> : null}
         <View style={styles.chips} testID="scene-speaker-buttons">
           <Pressable
             accessibilityHint={listenHint}
@@ -67,7 +67,7 @@ export function AshaStage({ line, latin, translation, listenOnly = false, pose, 
             testID="scene-listen"
           >
             <Volume2 color={colors.brandText} size={15} />
-            <Text style={styles.chipBrandText}>Listen</Text>
+            <Text key={fontScale} style={styles.chipBrandText}>Listen</Text>
           </Pressable>
           <Pressable
             accessibilityLabel="Hear Asha slowly"
@@ -79,20 +79,20 @@ export function AshaStage({ line, latin, translation, listenOnly = false, pose, 
             style={[styles.chip, narrow && styles.chipNarrow, styles.chipQuiet, audioDisabled && styles.disabled]}
             testID="scene-listen-slow"
           >
-            <Text style={styles.chipQuietText}>0.75×</Text>
+            <Text key={fontScale} style={styles.chipQuietText}>0.75×</Text>
           </Pressable>
           {translation ? (
             <Pressable
               accessibilityLabel={translated ? 'Hide the English' : 'Translate Asha’s line'}
               accessibilityRole="button"
-              accessibilityState={{ expanded: translated }}
+              aria-expanded={translated}
               hitSlop={4}
               onPress={() => setTranslated((shown) => !shown)}
               style={[styles.chip, narrow && styles.chipNarrow, translated ? styles.chipSelected : styles.chipQuiet]}
               testID="scene-translate"
             >
               <Languages color={translated ? colors.white : colors.ink} size={15} />
-              <Text style={translated ? styles.chipSelectedText : styles.chipInkText}>Translate</Text>
+              <Text key={fontScale} style={translated ? styles.chipSelectedText : styles.chipInkText}>Translate</Text>
             </Pressable>
           ) : null}
         </View>

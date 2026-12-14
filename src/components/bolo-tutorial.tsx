@@ -144,9 +144,10 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
         style={[styles.root, { paddingTop: Math.max(insets.top, spacing.md), paddingLeft: insets.left, paddingRight: insets.right }]}
         testID="tutorial"
       >
+        {/* Remeasure labels on Dynamic Type changes without replacing the focused buttons. */}
         <View style={styles.column}>
           <View style={styles.header}>
-            <Text maxFontSizeMultiplier={layout.accessibilityFontScale} style={styles.stepLabel} testID="tutorial-step-label">{`Step ${step + 1} of ${STEP_TITLES.length}`}</Text>
+            <Text key={fontScale} maxFontSizeMultiplier={layout.accessibilityFontScale} style={styles.stepLabel} testID="tutorial-step-label">{`Step ${step + 1} of ${STEP_TITLES.length}`}</Text>
             <Pressable
               accessibilityHint="Closes the tour. Nothing is saved or changed."
               accessibilityLabel={step === LAST_STEP ? 'Close tour' : 'Skip tour'}
@@ -156,7 +157,7 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
               style={styles.close}
               testID="tutorial-close"
             >
-              <Text maxFontSizeMultiplier={layout.accessibilityFontScale} style={styles.closeText}>{step === LAST_STEP ? 'Close' : 'Skip'}</Text>
+              <Text key={fontScale} maxFontSizeMultiplier={layout.accessibilityFontScale} style={styles.closeText}>{step === LAST_STEP ? 'Close' : 'Skip'}</Text>
               <X color={colors.ink} size={18} strokeWidth={2.2} />
             </Pressable>
           </View>
@@ -175,17 +176,17 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
 
         <ScrollView
           contentContainerStyle={[styles.content, { paddingBottom: spacing.xl }]}
-          key={`${step}-${fontScale}`}
+          key={step}
           ref={scroll}
           style={styles.scroll}
           testID="tutorial-scroll"
         >
           <View style={[styles.column, shortScreen && styles.shortColumn]}>
-            <Text accessibilityRole="header" style={largeText ? styles.accessibleTitle : styles.title} testID="tutorial-step-title">{STEP_TITLES[step]}</Text>
+            <Text key={`title-${fontScale}`} accessibilityRole="header" style={largeText ? styles.accessibleTitle : styles.title} testID="tutorial-step-title">{STEP_TITLES[step]}</Text>
 
             {step === 0 ? (
               <>
-                <Text style={styles.lead}>Tap Listen. Try 0.75× to slow it down.</Text>
+                <Text key={`lead-${fontScale}`} style={styles.lead}>Tap Listen. Try 0.75× to slow it down.</Text>
                 <AshaStage
                   audioDisabled={false}
                   compact={shortScreen || largeText}
@@ -199,14 +200,14 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
                   scriptPreference={scriptPreference}
                   translation={THANKS.en}
                 />
-                <Text accessibilityLiveRegion="polite" style={[styles.status, audio === 'unavailable' && styles.statusWarn]} testID="tutorial-audio-status">{audioMessage}</Text>
+                <Text key={`status-${fontScale}`} accessibilityLiveRegion="polite" style={[styles.status, audio === 'unavailable' && styles.statusWarn]} testID="tutorial-audio-status">{audioMessage}</Text>
               </>
             ) : null}
 
             {step === 1 ? (
               <>
-                <Text style={styles.lead}>Pick a reply to Asha. You can try again.</Text>
-                <View style={styles.asker}>
+                <Text key={`lead-${fontScale}`} style={styles.lead}>Pick a reply to Asha. You can try again.</Text>
+                <View key={`question-${fontScale}`} style={styles.asker}>
                   <AshaPoseImage pose="greetings" style={styles.askerPortrait} />
                   <View style={styles.askerBubble} testID="tutorial-question">
                     <LineText line={QUESTION} scriptPreference={scriptPreference} />
@@ -230,7 +231,7 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
                         style={[styles.choice, right && styles.choiceRight, wrong && styles.choiceWrong, reply === 'fine' && !right && styles.choiceDim]}
                         testID={`tutorial-reply-${id}`}
                       >
-                        <View style={styles.choiceCopy}>
+                        <View key={fontScale} style={styles.choiceCopy}>
                           <LineText line={line} scriptPreference={scriptPreference} />
                           <Text style={styles.meaning}>{line.en}</Text>
                         </View>
@@ -250,8 +251,8 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
                     style={[styles.feedback, reply === 'fine' ? styles.feedbackRight : styles.feedbackWrong]}
                     testID="tutorial-reply-feedback"
                   >
-                    <Text style={[styles.feedbackTitle, reply === 'fine' && styles.feedbackTitleRight]}>{reply === 'fine' ? 'That’s right.' : 'Not quite.'}</Text>
-                    <Text style={styles.feedbackBody}>
+                    <Text key={`result-${fontScale}`} style={[styles.feedbackTitle, reply === 'fine' && styles.feedbackTitleRight]}>{reply === 'fine' ? 'That’s right.' : 'Not quite.'}</Text>
+                    <Text key={`reason-${fontScale}`} style={styles.feedbackBody}>
                       {reply === 'fine'
                         ? '“I am well” answers Asha’s question.'
                         : 'That means “Goodbye.” Try the other reply.'}
@@ -267,13 +268,13 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
                       testID="tutorial-reply-retry"
                     >
                       <RotateCcw color={colors.brandText} size={16} strokeWidth={2.2} />
-                      <Text style={styles.retryText}>{reply === 'fine' ? 'Practice again' : 'Try again'}</Text>
+                      <Text key={fontScale} style={styles.retryText}>{reply === 'fine' ? 'Practice again' : 'Try again'}</Text>
                     </Pressable>
                   </View>
                 ) : (
                   <View style={styles.note} testID="tutorial-speaking-guide">
                     <Mic color={colors.brandText} size={20} strokeWidth={2} />
-                    <Text style={styles.noteText}>In lessons, tap the mic to speak, the keyboard to type, or Skip to move on.</Text>
+                    <Text key={fontScale} style={styles.noteText}>In lessons, tap the mic to speak, the keyboard to type, or Skip to move on.</Text>
                   </View>
                 )}
               </>
@@ -281,7 +282,7 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
 
             {step === 2 ? (
               <>
-                <Text style={styles.lead}>Tap a tab to preview it.</Text>
+                <Text key={`lead-${fontScale}`} style={styles.lead}>Tap a tab to preview it.</Text>
                 <View accessibilityRole="tablist" style={styles.tabBar} testID="tutorial-tabs">
                   {TABS.map(({ id, label, Icon, tip }) => {
                     const selected = tab === id;
@@ -289,7 +290,7 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
                       <Pressable
                         accessibilityLabel={label}
                         accessibilityRole="tab"
-                        accessibilityState={{ selected }}
+                        aria-selected={selected}
                         key={id}
                         onPress={() => {
                           setTab(id);
@@ -300,22 +301,22 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
                         testID={`tutorial-tab-${id}`}
                       >
                         <Icon color={selected ? colors.white : colors.muted} size={22} strokeWidth={2} />
-                        <Text style={[styles.tabText, selected && styles.tabTextSelected]}>{label}</Text>
+                        <Text key={fontScale} style={[styles.tabText, selected && styles.tabTextSelected]}>{label}</Text>
                       </Pressable>
                     );
                   })}
                 </View>
-                <View onLayout={(event) => { tipPosition.current = event.nativeEvent.layout.y; }} style={styles.tip} testID="tutorial-tab-tip">
+                <View key={`tip-${fontScale}`} onLayout={(event) => { tipPosition.current = event.nativeEvent.layout.y; }} style={styles.tip} testID="tutorial-tab-tip">
                   <Text adjustsFontSizeToFit minimumFontScale={0.7} numberOfLines={1} style={styles.tipTitle}>{activeTab.label}</Text>
                   <Text style={styles.tipBody}>{activeTab.tip}</Text>
                 </View>
                 <View style={styles.note}>
                   <ShieldCheck color={colors.forest} size={20} strokeWidth={2} />
-                  <Text style={styles.noteText}>Lessons work offline. Online chat and live voice start only after you say yes.</Text>
+                  <Text key={fontScale} style={styles.noteText}>Lessons work offline. Online chat and live voice start only after you say yes.</Text>
                 </View>
                 <View style={styles.note}>
                   <RotateCcw color={colors.brandText} size={20} strokeWidth={2} />
-                  <Text style={styles.noteText}>Replay this tour anytime in Settings.</Text>
+                  <Text key={fontScale} style={styles.noteText}>Replay this tour anytime in Settings.</Text>
                 </View>
               </>
             ) : null}
@@ -327,17 +328,17 @@ export function BoloTutorial({ onClose, scriptPreference }: Props) {
             {step > 0 ? (
               <Pressable accessibilityLabel="Back" accessibilityRole="button" onPress={() => goTo(step - 1)} style={[styles.secondary, largeText ? styles.iconBack : styles.back]} testID="tutorial-back">
                 <ChevronLeft color={colors.ink} size={largeText ? 26 : 18} strokeWidth={2.2} />
-                {!largeText ? <Text style={styles.secondaryText}>Back</Text> : null}
+                {!largeText ? <Text key={fontScale} style={styles.secondaryText}>Back</Text> : null}
               </Pressable>
             ) : null}
             {step < LAST_STEP ? (
               <Pressable accessibilityRole="button" onPress={() => goTo(step + 1)} style={styles.primary} testID="tutorial-next">
-                <Text maxFontSizeMultiplier={2} style={styles.primaryText}>Next</Text>
+                <Text key={fontScale} maxFontSizeMultiplier={2} style={styles.primaryText}>Next</Text>
                 <ChevronRight color={colors.white} size={18} strokeWidth={2.2} />
               </Pressable>
             ) : (
               <Pressable accessibilityRole="button" onPress={close} style={styles.primary} testID="tutorial-done">
-                <Text maxFontSizeMultiplier={2} style={styles.primaryText}>Done</Text>
+                <Text key={fontScale} maxFontSizeMultiplier={2} style={styles.primaryText}>Done</Text>
               </Pressable>
             )}
           </View>

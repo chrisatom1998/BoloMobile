@@ -394,6 +394,58 @@ describe('BoloTutorial', () => {
     }
   });
 
+  it('remeasures pinned labels without losing the translation, reply or tab when the text size changes', async () => {
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    const resize = async (fontScale: number) => act(async () => Dimensions.set({
+      screen: { ...screen, fontScale }, window: { ...window, width: 402, height: 874, fontScale },
+    }));
+    try {
+      await resize(1);
+      const { view, onClose } = await open();
+      const skip = view.getByTestId('tutorial-close');
+      const next = view.getByTestId('tutorial-next');
+      const label = view.getByTestId('tutorial-step-label');
+      const skipText = within(skip).getByText('Skip');
+      const nextText = within(next).getByText('Next');
+      const scroll = view.getByTestId('tutorial-scroll');
+      const translate = view.getByTestId('scene-translate');
+      await fireEvent.press(translate);
+      await resize(3);
+      expect(view.getByTestId('tutorial-close')).toBe(skip);
+      expect(view.getByTestId('tutorial-next')).toBe(next);
+      expect(view.getByTestId('tutorial-scroll')).toBe(scroll);
+      expect(view.getByTestId('scene-translate')).toBe(translate);
+      expect(within(skip).getByText('Skip')).not.toBe(skipText);
+      expect(within(next).getByText('Next')).not.toBe(nextText);
+      expect(view.getByTestId('tutorial-step-label')).not.toBe(label);
+      expect(view.getByTestId('scene-asha-translation')).toHaveTextContent('Thank you very much.');
+
+      await fireEvent.press(view.getByTestId('tutorial-next'));
+      const fine = view.getByTestId('tutorial-reply-fine');
+      await fireEvent.press(fine);
+      await resize(1.2);
+      expect(view.getByTestId('tutorial-reply-fine')).toBe(fine);
+      expect(within(view.getByTestId('tutorial-reply-feedback')).getByText('That’s right.')).toBeTruthy();
+      await fireEvent.press(view.getByTestId('tutorial-next'));
+      const phrases = view.getByTestId('tutorial-tab-phrases');
+      await fireEvent.press(phrases);
+      const done = view.getByTestId('tutorial-done');
+      const doneText = within(done).getByText('Done');
+      await resize(1.35);
+      expect(view.getByTestId('tutorial-tab-phrases')).toBe(phrases);
+      expect(view.getByTestId('tutorial-done')).toBe(done);
+      expect(within(done).getByText('Done')).not.toBe(doneText);
+      expect(view.getByRole('tab', { selected: true })).toHaveProp('accessibilityLabel', 'Phrases');
+      expect(view.getByTestId('tutorial-tab-tip')).toHaveTextContent(/Find phrases you saved\./u);
+      expect(onClose).not.toHaveBeenCalled();
+      await fireEvent.press(view.getByTestId('tutorial-done'));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
   it('keeps both controls reachable in a single row and scrolls the guide at accessibility sizes', async () => {
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
