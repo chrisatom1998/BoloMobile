@@ -520,7 +520,7 @@ jest.mock('@/lib/speech', () => ({
 const mockChatSwitchListeners = new Set<(destination?: 'current' | 'replacement' | 'voice') => void>();
 
 jest.mock('@/lib/asha-chat-archive-store', () => ({
-  archiveAshaChat: jest.fn(async () => true),
+  archiveAshaChat: jest.fn(async (_messages: unknown, clearCurrent: () => Promise<boolean>) => clearCurrent()),
   deleteAllAshaChats: jest.fn(async () => undefined),
   subscribeAshaChatSwitch: jest.fn((listener: () => void) => {
     mockChatSwitchListeners.add(listener);
@@ -2178,7 +2178,10 @@ describe('offline capture and queued reports', () => {
     await fireVoiceMock(view, 'Create Asha reply');
     await fireEvent.press(view.getByLabelText('Start a new chat with Asha'));
     await flushMicrotasks();
-    expect(chatArchive.archiveAshaChat).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ text: 'Hello there.' })]));
+    expect(chatArchive.archiveAshaChat).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ text: 'Hello there.' })]),
+      expect.any(Function),
+    );
     expect(appState.__clearChatHistoryMock).toHaveBeenCalledTimes(1);
     expect(chatArchive.deleteAllAshaChats).not.toHaveBeenCalled();
     expect(sessionLog.clearAshaSessionContent).not.toHaveBeenCalled();

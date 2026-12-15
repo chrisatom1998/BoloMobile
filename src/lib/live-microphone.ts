@@ -31,6 +31,7 @@ type EnsureLiveMicrophoneArgs = {
   onPhase: (phase: LiveMicrophonePhase) => void;
   paint?: () => Promise<void>;
   platformOS?: string;
+  isCurrentAttempt?: () => boolean;
 };
 
 /**
@@ -44,12 +45,15 @@ export async function ensureLiveMicrophone({
   onPhase,
   paint = waitForExplainerPaint,
   platformOS = Platform.OS,
+  isCurrentAttempt = () => true,
 }: EnsureLiveMicrophoneArgs): Promise<boolean> {
+  if (!isCurrentAttempt()) return false;
   if (platformOS === 'web') {
     onPhase('idle');
     return true;
   }
   const current = await getPermission();
+  if (!isCurrentAttempt()) return false;
   const access = classifyLiveMicrophone(current);
   if (access === 'granted') {
     onPhase('idle');
@@ -61,7 +65,9 @@ export async function ensureLiveMicrophone({
   }
   onPhase('explaining');
   await paint();
+  if (!isCurrentAttempt()) return false;
   const next = await requestPermission();
+  if (!isCurrentAttempt()) return false;
   if (next.granted) {
     onPhase('idle');
     return true;

@@ -98,7 +98,7 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { fontScale, width: windowWidth } = useWindowDimensions();
   const largeTextLayout = useLargeTextLayout();
-  const { aiConsent, clearAllData, clientId, setAiConsent } = state;
+  const { aiConsent, aiConsentWithdrawal, clearAllData, clientId, setAiConsent } = state;
   const learnerProfile = state.learnerProfile ?? { ...defaultLearnerProfile(), completed: true };
   const reminder = state.reminder ?? defaultReminderSettings();
   const remindersSupported = supportsPracticeReminders();
@@ -108,6 +108,7 @@ export default function SettingsScreen() {
   const [tourOpen, setTourOpen] = useState(false);
   const deleting = useDeletionInProgress();
   const [withdrawing, setWithdrawing] = useState(false);
+  const savingWithdrawal = withdrawing || aiConsentWithdrawal === 'saving';
   const [savingReminder, setSavingReminder] = useState(false);
   const [backupBusy, setBackupBusy] = useState<'export' | 'restore' | null>(null);
   const backupInFlightRef = useRef(false);
@@ -121,7 +122,7 @@ export default function SettingsScreen() {
   }, []);
 
   function withdraw() {
-    if (withdrawing) return;
+    if (withdrawing || aiConsentWithdrawal === 'saving') return;
     showAppAlert(
       'Withdraw AI processing consent?',
       'AI Listen, typed coaching, live voice, and pronunciation feedback will stop working until you consent again. Lessons, reviews and saved phrases still work offline.',
@@ -451,14 +452,16 @@ export default function SettingsScreen() {
         </View>
       ) : null}
 
-      {aiConsent ? (
+      {aiConsent || savingWithdrawal || aiConsentWithdrawal === 'failed' ? (
         <View style={styles.card}>
           <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
             <View style={styles.icon}><ShieldCheck color={colors.forest} size={22} /></View>
-            <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>AI coaching consent</Text><Text style={styles.body}>Enabled for the current privacy notice</Text></View>
+            <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>AI coaching consent</Text><Text style={styles.body}>
+              {savingWithdrawal ? 'AI is off. Saving your choice…' : aiConsentWithdrawal === 'failed' ? 'AI is off for this session. Save your choice again before closing Bolo.' : 'Enabled for the current privacy notice'}
+            </Text></View>
           </View>
           <Text key={fontScale} style={styles.detail}>After consent, Listen text, typed messages, active live voice turns, and pronunciation recordings are processed by Bolo&apos;s backend and OpenAI for AI speech, transcription, or coaching.</Text>
-          <Pressable accessibilityRole="button" accessibilityState={{ disabled: withdrawing }} disabled={withdrawing} onPress={withdraw} style={[styles.destructiveButton, withdrawing && styles.disabled]}><Trash2 color={colors.danger} size={18} /><Text key={fontScale} style={styles.destructiveText}>{withdrawing ? 'Saving…' : 'Withdraw consent'}</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityState={{ disabled: savingWithdrawal }} disabled={savingWithdrawal} onPress={aiConsentWithdrawal === 'failed' ? () => void performWithdrawal() : withdraw} style={[styles.destructiveButton, savingWithdrawal && styles.disabled]}><Trash2 color={colors.danger} size={18} /><Text key={fontScale} style={styles.destructiveText}>{savingWithdrawal ? 'Saving…' : aiConsentWithdrawal === 'failed' ? 'Retry saving withdrawal' : 'Withdraw consent'}</Text></Pressable>
         </View>
       ) : (
         <AiConsentGate compact={{ body: 'Asha coaching is off. Lessons, reviews and saved-phrase audio all work offline without it.', label: 'Review and turn on Asha coaching' }}><View /></AiConsentGate>
