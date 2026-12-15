@@ -370,6 +370,7 @@ describe('ReviewScreen spaced-repetition journey', () => {
       dueAt: today,
     }));
     expect(view.getByText('0 of 1 remembered')).toBeTruthy();
+    expect(view.getByText(/Only answers without hints count here/)).toBeTruthy();
   });
 
   it('keeps the hint when Listen cancels it after Reveal', async () => {

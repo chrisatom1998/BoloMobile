@@ -1,10 +1,16 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
 
+import PhrasesScreen from '../src/app/(tabs)/phrases';
+import { showAppAlert } from '../src/lib/app-alert';
+import { learnerPhraseLatin } from '../src/lib/learner-phrase-display';
+import { speakText, stopSpeaking } from '../src/lib/speech';
+import type { SceneAttempt } from '../src/state/app-state-types';
+
 const mockRouterPush = jest.fn();
 
 jest.mock('expo-router', () => {
-  const React = require('react') as typeof import('react');
+  const React = jest.requireActual<typeof import('react')>('react');
   return {
     useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
     useRouter: () => ({ push: mockRouterPush }),
@@ -29,7 +35,7 @@ const mockAppState = {
   phraseReviews: {} as ReturnType<typeof reviewedTomorrow>,
   phrases: [] as (typeof mockPhrase)[],
   removePhrase: mockRemovePhrase,
-  sceneProgress: {} as Record<string, { completions: number; lastBeatIndex: number; lastPracticedAt: string | null }>,
+  sceneProgress: {} as Record<string, { attempt?: SceneAttempt; completions: number; lastBeatIndex: number; lastPracticedAt: string | null }>,
 };
 
 jest.mock('lucide-react-native', () => ({
@@ -63,11 +69,6 @@ jest.mock('@/lib/speech', () => ({
 jest.mock('@/state/app-state', () => ({
   useAppState: () => mockAppState,
 }));
-
-import { learnerPhraseLatin } from '../src/lib/learner-phrase-display';
-import PhrasesScreen from '../src/app/(tabs)/phrases';
-import { showAppAlert } from '../src/lib/app-alert';
-import { speakText, stopSpeaking } from '../src/lib/speech';
 
 const showAppAlertMock = showAppAlert as jest.MockedFunction<typeof showAppAlert>;
 const speakTextMock = speakText as jest.MockedFunction<typeof speakText>;
@@ -116,6 +117,7 @@ describe('PhrasesScreen primary journey', () => {
   it('continues the learner’s in-progress lesson from the empty state', async () => {
     mockAppState.sceneProgress = {
       'plan-essentials-03': {
+        attempt: { id: 'attempt', total: 2, correct: 2, score: 100, seconds: 15, weakPhrases: [], answeredBeatIndex: 1, turns: 7 },
         completions: 0,
         lastBeatIndex: 2,
         lastPracticedAt: '2026-07-28T18:00:00.000Z',

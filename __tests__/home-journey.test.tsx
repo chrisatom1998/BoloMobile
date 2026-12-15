@@ -1,14 +1,17 @@
-// Keep built-in journey fixtures independent of locally imported lessons.
-jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
-
 import { fireEvent, render, within } from '@testing-library/react-native';
 import { Dimensions, StyleSheet } from 'react-native';
 
+import HomeScreen from '../src/app/(tabs)/index';
 import { lessonPlans } from '../src/data/lesson-plans';
 import { getScene } from '../src/data/scenes';
+import { FLOATING_ASHA_BUBBLE_SIZE } from '../src/lib/floating-asha';
 import { lessonArt } from '../src/lib/lesson-art';
 import { dateKey } from '../src/lib/storage';
+import type { SceneAttempt } from '../src/state/app-state-types';
 import { colors, layout, spacing } from '../src/theme';
+
+// Keep built-in journey fixtures independent of locally imported lessons.
+jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
 
 const mockRouterPush = jest.fn();
 const mockSetGoal = jest.fn();
@@ -25,7 +28,7 @@ const mockAppState = {
   sceneProgress: {} as Record<string, {
     completions: number;
     lastBeatIndex?: number;
-    attempt?: { turns: number; total: number; skippedBeats?: number[] };
+    attempt?: SceneAttempt;
     weakPhrases?: string[];
     lastPracticedAt?: string | null;
   }>,
@@ -64,7 +67,12 @@ jest.mock('@/state/asha-voice-session', () => ({
   useAshaVoiceSession: () => mockAshaSession,
 }));
 
-import HomeScreen from '../src/app/(tabs)/index';
+function savedAttempt(turns: number, total: number, skippedBeats: number[] = []): SceneAttempt {
+  return {
+    id: 'attempt', turns, total, skippedBeats, correct: total, score: total * 50,
+    seconds: 30, weakPhrases: [], answeredBeatIndex: total + skippedBeats.length - 1,
+  };
+}
 
 function essentialsDone(count: number) {
   return Object.fromEntries(Array.from({ length: count }, (_, index) => [
@@ -203,28 +211,41 @@ describe('HomeScreen primary journey', () => {
     expect(view.getByTestId('today-goal-value').props.children).toBe('10+ min today');
   });
 
-  it('keeps Asha one tap away as a floating portrait button', async () => {
-    const view = await render(<HomeScreen />);
+  it('keeps Asha one tap away as a floating portrait button when the display has room', async () => {
+    const phone = { ...Dimensions.get('window'), width: 393, height: 852, fontScale: 1 };
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(phone);
+    try {
+      const view = await render(<HomeScreen />);
+      const bubble = view.getByTestId('today-talk-with-asha');
+      expect(bubble.props.accessibilityRole).toBe('button');
+      expect(bubble.props.accessibilityLabel).toBe('Talk with Asha');
+      expect(StyleSheet.flatten(bubble.props.style)).toMatchObject({ position: 'absolute', right: spacing.gutter });
+      expect(view.getByTestId('today-asha-portrait', { includeHiddenElements: true })).toBeTruthy();
 
-    const bubble = view.getByTestId('today-talk-with-asha');
-    expect(bubble.props.accessibilityRole).toBe('button');
-    expect(bubble.props.accessibilityLabel).toBe('Talk with Asha');
-    expect(StyleSheet.flatten(bubble.props.style)).toMatchObject({ position: 'absolute', right: spacing.gutter });
-    expect(view.getByTestId('today-asha-portrait', { includeHiddenElements: true })).toBeTruthy();
-
-    await fireEvent.press(bubble);
-    expect(mockRouterPush).toHaveBeenCalledWith('/live');
-    expect(mockExpand).not.toHaveBeenCalled();
+      await fireEvent.press(bubble);
+      expect(mockRouterPush).toHaveBeenCalledWith('/live');
+      expect(mockExpand).not.toHaveBeenCalled();
+    } finally {
+      dimensions.mockRestore();
+    }
   });
 
-  it('steps aside for the shared session’s own bubble while a live session is minimized', async () => {
+  it.each([[375, 667], [393, 852]])('leaves room for the minimized call at %i by %i points', async (width, height) => {
     mockAshaSession.available = true;
     mockAshaSession.minimized = true;
     mockAshaSession.status = 'ready';
-    const view = await render(<HomeScreen />);
-
-    expect(view.queryByTestId('today-talk-with-asha')).toBeNull();
-    expect(StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style).marginBottom ?? 0).toBe(0);
+    const phone = { ...Dimensions.get('window'), width, height, fontScale: 1 };
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(phone);
+    try {
+      const view = await render(<HomeScreen />);
+      expect(view.queryByTestId('today-talk-with-asha')).toBeNull();
+      const list = view.getByTestId('today-guided-plan-list').props;
+      expect(StyleSheet.flatten(list.style).marginBottom ?? 0).toBe(0);
+      expect(StyleSheet.flatten(list.contentContainerStyle).paddingBottom)
+        .toBeGreaterThanOrEqual(64 + spacing.xxl + FLOATING_ASHA_BUBBLE_SIZE);
+    } finally {
+      dimensions.mockRestore();
+    }
   });
 
   it('shows the current illustration once and connects the remaining lessons in plan order', async () => {
@@ -247,7 +268,7 @@ describe('HomeScreen primary journey', () => {
   });
 
   it('keeps unfinished lessons available even if a learner skipped ahead', async () => {
-    mockAppState.sceneProgress = { 'plan-essentials-03': { completions: 0, lastBeatIndex: 3 } };
+    mockAppState.sceneProgress = { 'plan-essentials-03': { completions: 0, lastBeatIndex: 3, attempt: savedAttempt(7, 3) } };
     const view = await render(<HomeScreen />);
     expect(view.getByTestId('today-path-lesson-0')).toBeTruthy();
     expect(view.getByTestId('today-path-lesson-1')).toBeTruthy();
@@ -286,7 +307,7 @@ describe('HomeScreen primary journey', () => {
     mockAppState.phrases = [];
     mockAppState.sceneProgress = {
       chai: { completions: 1, weakPhrases: ['एक चाय दीजिए।'] },
-      'plan-essentials-01': { completions: 0, lastBeatIndex: 2, attempt: { turns: 3, total: 1, skippedBeats: [1] } },
+      'plan-essentials-01': { completions: 0, lastBeatIndex: 2, attempt: savedAttempt(3, 1, [1]) },
     };
     const view = await render(<HomeScreen />);
     expect(view.getByText('Continue')).toBeTruthy();
@@ -307,7 +328,7 @@ describe('HomeScreen primary journey', () => {
     expect(mockRouterPush).toHaveBeenCalledWith('/review');
   });
 
-  it.each([[360, 740], [393, 852], [430, 932]])('keeps the path clear of Asha at %i by %i points', async (width, height) => {
+  it.each([[320, 568], [375, 667], [360, 740], [393, 852], [430, 932]])('keeps the path clear of Asha at %i by %i points', async (width, height) => {
     mockAppState.reviewStreakDays = [dateKey()];
     const size = { ...Dimensions.get('window'), width, height, fontScale: 1 };
     const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(size);
@@ -318,7 +339,11 @@ describe('HomeScreen primary journey', () => {
       const list = StyleSheet.flatten(view.getByTestId('today-guided-plan-list').props.style);
       const bubble = StyleSheet.flatten(view.getByTestId('today-talk-with-asha').props.style);
       if (height < 800) {
-        expect(list.marginBottom).toBeGreaterThanOrEqual(bubble.bottom + bubble.height);
+        expect(list.marginBottom ?? 0).toBe(0);
+        expect(bubble.position).not.toBe('absolute');
+        const button = within(view.getByTestId('today-topbar')).getByTestId('today-talk-with-asha');
+        await fireEvent.press(button);
+        expect(mockRouterPush).toHaveBeenCalledWith('/live');
       } else {
         const row = StyleSheet.flatten(view.getByTestId('today-path-lesson-2').props.style);
         expect(spacing.gutter + row.marginLeft + row.maxWidth + spacing.sm).toBeLessThanOrEqual(width - bubble.right - bubble.width);
@@ -418,7 +443,7 @@ describe('HomeScreen primary journey', () => {
     });
 
     it('ends as soon as a lesson is started, and a 0-day streak then shows the chip', async () => {
-      mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 0, lastBeatIndex: 1 } };
+      mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 0, lastBeatIndex: 1, attempt: savedAttempt(3, 1) } };
       const view = await render(<HomeScreen />);
 
       expect(view.getByTestId('today-streak')).toBeTruthy();
@@ -442,10 +467,17 @@ describe('HomeScreen primary journey', () => {
   });
 
   it('offers Start instead of promising a turn from an obsolete lesson', async () => {
-    mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 0, lastBeatIndex: 1, attempt: { turns: 10, total: 1 } } };
+    mockAppState.sceneProgress = { 'plan-essentials-01': { completions: 0, lastBeatIndex: 1, attempt: savedAttempt(10, 1) } };
     const view = await render(<HomeScreen />);
     expect(view.getByText('Start lesson')).toBeTruthy();
     expect(view.getByText('Lesson 1 · 3 min')).toBeTruthy();
+  });
+
+  it('continues a later lesson after answering the first prompt and leaving before Continue', async () => {
+    mockAppState.sceneProgress = { 'plan-essentials-03': { completions: 0, lastBeatIndex: 0, attempt: savedAttempt(7, 1) } };
+    const view = await render(<HomeScreen />);
+    await fireEvent.press(view.getByLabelText('Continue, Ask how someone is, Hear it'));
+    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-03', entry: 'start' } });
   });
 
   it('keeps a completed course reviewable with no empty Up next heading', async () => {
@@ -459,8 +491,8 @@ describe('HomeScreen primary journey', () => {
   it('prioritizes the most recently practiced unfinished lesson and its plan', async () => {
     mockAppState.phrases = [];
     mockAppState.sceneProgress = {
-      'plan-essentials-03': { completions: 0, lastBeatIndex: 2, lastPracticedAt: '2026-07-20T12:00:00.000Z' },
-      'plan-connection-02': { completions: 0, lastBeatIndex: 1, attempt: { turns: 7, total: 1 }, lastPracticedAt: '2026-07-21T12:00:00.000Z' },
+      'plan-essentials-03': { completions: 0, lastBeatIndex: 2, attempt: savedAttempt(7, 2), lastPracticedAt: '2026-07-20T12:00:00.000Z' },
+      'plan-connection-02': { completions: 0, lastBeatIndex: 1, attempt: savedAttempt(7, 1), lastPracticedAt: '2026-07-21T12:00:00.000Z' },
     };
     const view = await render(<HomeScreen />);
 

@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { X } from 'lucide-react-native';
+import { Mic, MicOff, X } from 'lucide-react-native';
 import { useEffect, useMemo } from 'react';
 import { Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -84,10 +84,11 @@ type Props = {
 };
 
 function bubbleLabel(status: RealtimeVoiceStatus, isPlaying: boolean) {
-  if (status === 'responding' || isPlaying) return 'Asha is speaking. Tap to return to the conversation.';
-  if (status === 'recording') return 'Asha is listening. Tap to return to the conversation.';
   if (status === 'connecting') return 'Connecting to Asha. Tap to return to the conversation.';
-  return 'Asha. Tap to return to the conversation.';
+  if (status === 'disconnected') return 'Asha. Tap to return to the conversation.';
+  const mic = status === 'recording' ? 'Your microphone is on.' : 'Your microphone is muted.';
+  const asha = status === 'responding' || isPlaying ? 'Asha is speaking.' : status === 'recording' ? 'Asha is listening.' : 'Asha.';
+  return `${asha} ${mic} Tap to return to the conversation.`;
 }
 
 /**
@@ -104,6 +105,10 @@ export function FloatingAshaBubble({ isPlaying, onEnd, onExpand, status }: Props
   const { reducedMotion } = useMotionPreference(motionPreference);
   const onTabs = pathname === '/' || pathname === '/live' || pathname === '/phrases' || pathname === '/progress';
   const speaking = status === 'responding' || status === 'recording' || isPlaying;
+  // Asha's audio can play while the learner is still being heard. The ring
+  // shows activity, while this separate badge always shows microphone state.
+  const micOn = status === 'recording';
+  const MicIcon = micOn ? Mic : MicOff;
   const isWeb = Platform.OS === 'web';
   const bounds = floatingAshaBounds({
     width,
@@ -193,7 +198,11 @@ export function FloatingAshaBubble({ isPlaying, onEnd, onExpand, status }: Props
             style={styles.portrait}
             testID="asha-bubble-portrait"
           />
-          {speaking ? <View style={styles.liveDot} testID="asha-bubble-live-dot" /> : null}
+          {status !== 'disconnected' && status !== 'connecting' ? (
+            <View style={[styles.liveDot, micOn && styles.liveDotOn]} testID="asha-bubble-live-dot">
+              <MicIcon aria-hidden color={micOn ? colors.ink : colors.white} size={15} strokeWidth={2.5} />
+            </View>
+          ) : null}
         </Animated.View>
       </GestureDetector>
       <TapPressable
@@ -259,16 +268,19 @@ const useStyles = makeStyles((c) => ({
   },
   liveDot: {
     position: 'absolute',
-    right: 6,
-    bottom: 6,
-    width: 12,
-    height: 12,
+    right: 0,
+    bottom: 0,
+    width: 26,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: radius.pill,
     borderWidth: 2,
     borderColor: c.night,
-    backgroundColor: c.gold,
+    backgroundColor: c.nightSurface,
     pointerEvents: 'none',
   },
+  liveDotOn: { backgroundColor: c.gold },
   end: {
     position: 'absolute',
     top: 0,

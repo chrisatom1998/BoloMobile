@@ -109,6 +109,7 @@ export function usePronunciationAttempt(phrase: AttemptPhrase, onBeforeRecord?: 
   const [liveLevels, setLiveLevels] = useState<number[]>([]);
   const [partial, setPartial] = useState('');
   const [microphoneBlock, setMicrophoneBlock] = useState<MicrophoneBlock>(null);
+  const [retryAfterPermission, setRetryAfterPermission] = useState(false);
   const [recognizerReady, setRecognizerReady] = useState(() => !recognizerOff && isSpeechRecognizerAvailable());
 
   const mountedRef = useRef(true);
@@ -118,6 +119,7 @@ export function usePronunciationAttempt(phrase: AttemptPhrase, onBeforeRecord?: 
   const ownsAudioRef = useRef(false);
   /** Token of a start that has not reached the recognizer yet (permission, audio session). */
   const startingTokenRef = useRef<number | null>(null);
+  const interruptedStartRef = useRef<number | null>(null);
   const baseRef = useRef<AttemptBase | null>(null);
   // Mirrors `attempt` so marking a word can save progress outside a state updater.
   const attemptRef = useRef<PronunciationAttempt | null>(null);
@@ -149,6 +151,7 @@ export function usePronunciationAttempt(phrase: AttemptPhrase, onBeforeRecord?: 
 
   const reset = useCallback(() => {
     cancelInFlight();
+    setRetryAfterPermission(false);
     baseRef.current = null;
     setAttempt(null);
     setLiveLevels([]);
@@ -164,6 +167,7 @@ export function usePronunciationAttempt(phrase: AttemptPhrase, onBeforeRecord?: 
 
   /** Self-check with no recording. Used when recognition is unavailable or access was refused. */
   const startSelfCheck = useCallback(() => {
+    setRetryAfterPermission(false);
     cancelInFlight();
     hapticTap();
     setMicrophoneBlock(null);
@@ -173,6 +177,7 @@ export function usePronunciationAttempt(phrase: AttemptPhrase, onBeforeRecord?: 
 
   const start = useCallback(async () => {
     if (phase === 'requesting' || phase === 'recording' || phase === 'processing') return;
+    setRetryAfterPermission(false);
     const current = phraseRef.current;
     cancelInFlight();
     const token = tokenRef.current;
@@ -196,7 +201,15 @@ export function usePronunciationAttempt(phrase: AttemptPhrase, onBeforeRecord?: 
       await stopSpeaking();
       if (stale()) return;
       const permission = await requestRecognitionPermission();
-      if (stale()) return;
+      if (stale()) {
+        // Android can background the activity for its own permission sheet.
+        // Explain how to continue without restarting a cancelled recording.
+        if (mountedRef.current && interruptedStartRef.current === token && tokenRef.current === token + 1) {
+          if (permission === 'granted') setRetryAfterPermission(true);
+          else setMicrophoneBlock(permission);
+        }
+        return;
+      }
       if (permission !== 'granted') {
         hapticWarning();
         setMicrophoneBlock(permission);
@@ -206,6 +219,7 @@ export function usePronunciationAttempt(phrase: AttemptPhrase, onBeforeRecord?: 
       // The microphone never opens in the background, even if the background event was missed
       // while the permission sheet or audio hand-off was still pending.
       if (AppState.currentState === 'background') {
+        setRetryAfterPermission(true);
         setPhase('idle');
         return;
       }
@@ -345,6 +359,7 @@ export function usePronunciationAttempt(phrase: AttemptPhrase, onBeforeRecord?: 
       // A start still waiting on permission or the audio session has no recognizer session yet.
       // It is cancelled too, so it cannot go on to open the microphone in the background.
       if (!sessionRef.current && !ownsAudioRef.current && startingTokenRef.current === null) return;
+      interruptedStartRef.current = startingTokenRef.current;
       startingTokenRef.current = null;
       cancelInFlight();
       setLiveLevels([]);
@@ -363,6 +378,7 @@ export function usePronunciationAttempt(phrase: AttemptPhrase, onBeforeRecord?: 
     partial,
     phase,
     recognizerReady,
+    retryAfterPermission,
     reset,
     start,
     startSelfCheck,

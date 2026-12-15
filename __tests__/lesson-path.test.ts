@@ -1,9 +1,22 @@
+import { getScene } from '../src/data/scenes';
 import { currentLessonPlan, orderedLessonPlans, selectNextLesson } from '../src/lib/lesson-path';
+import { defaultSceneProgress } from '../src/lib/storage';
+import type { SceneProgress } from '../src/state/app-state-types';
 
 const progressDone = (ids: string[]) => Object.fromEntries(ids.map((id) => [id, {
   bestAccuracy: 100, bestScore: 0, completions: 1, lastBeatIndex: 0,
   lastPracticedAt: '2026-10-30T12:00:00.000Z', totalAnswers: 1, totalCorrect: 1, weakPhrases: [],
 }]));
+
+function attempted(id: string, index: number, total = index): SceneProgress {
+  return {
+    ...defaultSceneProgress(), lastBeatIndex: index, lastPracticedAt: '2026-10-30T12:00:00.000Z',
+    attempt: {
+      id: 'attempt', total, correct: total, score: total * 50, seconds: 20,
+      weakPhrases: [], answeredBeatIndex: total ? total - 1 : null, turns: getScene(id)!.beats.length,
+    },
+  };
+}
 
 describe('lesson path from onboarding answers', () => {
   it('starts someone new to Hindi with the basics, then their goal', () => {
@@ -32,16 +45,32 @@ describe('lesson path from onboarding answers', () => {
     expect(currentLessonPlan({}, profile).id).toBe('food');
 
     // A lesson left half done in another plan does not pull Today away from the picked plan.
-    const halfDoneElsewhere = { 'plan-essentials-01': { ...progressDone(['x']).x!, completions: 0, lastBeatIndex: 2 } };
+    const halfDoneElsewhere = { 'plan-essentials-01': attempted('plan-essentials-01', 2) };
     expect(selectNextLesson(halfDoneElsewhere, profile)).toMatchObject({ mode: 'next', plan: { id: 'food' } });
     expect(selectNextLesson(halfDoneElsewhere, { ...profile, focusPlanId: undefined })).toMatchObject({ mode: 'continue', plan: { id: 'essentials' } });
 
     // A lesson left half done inside the picked plan is still the one to continue.
-    const halfDoneInside = { [food.lessonIds[3]!]: { ...progressDone(['x']).x!, completions: 0, lastBeatIndex: 2 } };
+    const halfDoneInside = { [food.lessonIds[3]!]: attempted(food.lessonIds[3]!, 2) };
     expect(selectNextLesson(halfDoneInside, profile)).toMatchObject({ mode: 'continue', lessonId: food.lessonIds[3], plan: { id: 'food' } });
 
     // Finished, or not a real plan: the usual path takes over again.
     expect(selectNextLesson(progressDone(food.lessonIds), profile).plan.id).toBe('essentials');
     expect(selectNextLesson({}, { ...profile, focusPlanId: 'no-such-plan' }).plan.id).toBe('essentials');
+  });
+
+  it('resumes an answered first turn before Continue, but ignores a lesson only opened', () => {
+    const id = 'plan-connection-02';
+    expect(selectNextLesson({ [id]: attempted(id, 0, 1) }, null)).toMatchObject({ mode: 'continue', lessonId: id });
+    expect(selectNextLesson({ [id]: attempted(id, 0) }, null)).toMatchObject({ mode: 'next', lessonId: 'plan-essentials-01' });
+  });
+
+  it('ignores position-only and obsolete attempts when choosing where to resume', () => {
+    const id = 'plan-connection-02';
+    const saved = attempted(id, 2);
+    for (const attempt of [undefined, { ...saved.attempt!, turns: 10 }, { ...saved.attempt!, total: 0 }]) {
+      const progress = { [id]: { ...saved, attempt } };
+      expect(currentLessonPlan(progress, null).id).toBe('essentials');
+      expect(selectNextLesson(progress, null)).toMatchObject({ mode: 'next', lessonId: 'plan-essentials-01' });
+    }
   });
 });

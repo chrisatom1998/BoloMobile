@@ -2,7 +2,7 @@ import { act, render, waitFor } from '@testing-library/react-native';
 import { useEffect } from 'react';
 import { AppState, type AppStateStatus, Text, View } from 'react-native';
 
-jest.mock('@/lib/ai-voice-player', () => ({ clearAiVoicePlaybackCache: jest.fn() }));
+jest.mock('@/lib/speech', () => ({ clearSpeechCache: jest.fn(async () => undefined) }));
 jest.mock('@react-native-async-storage/async-storage', () => {
   const store = new Map<string, string>();
   return {
@@ -29,6 +29,7 @@ jest.mock('@/lib/observability', () => ({ clearObservability: jest.fn(async () =
 
 import { showAppAlert } from '../src/lib/app-alert';
 import { observe } from '../src/lib/observability';
+import { SYNC_OUTBOX_KEY, syncOutbox } from '../src/lib/sync-outbox';
 import { AI_CONSENT_VERSION, createAiConsentRecord, dateKey, nextDate, storageKeys } from '../src/lib/storage';
 import { AppStateProvider, useAppState, useAppStateValue } from '../src/state/app-state';
 
@@ -78,25 +79,60 @@ describe('AppStateProvider hydration', () => {
     asyncStorage.__store.clear();
   });
 
-  it('opens with temporary defaults and warns the learner when storage cannot be read', async () => {
+  it('preserves progress and queued reports during a failed read and reloads the real profile on retry', async () => {
     const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const clear = jest.spyOn(syncOutbox, 'clear');
+    asyncStorage.__store.set(storageKeys.goal, '15');
+    asyncStorage.__store.set(storageKeys.aiConsent, JSON.stringify(createAiConsentRecord()));
+    asyncStorage.__store.set(storageKeys.clientId, 'client-original-234');
+    asyncStorage.__store.set(SYNC_OUTBOX_KEY, '[]');
     asyncStorage.multiGet.mockRejectedValueOnce(new Error('storage unavailable'));
 
     const view = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
-    await waitFor(() => expect(view.getByTestId('status').props.children).toBe('Ready'));
-
-    const snapshot = readSnapshot(view);
-    expect(snapshot.goal).toBe(10);
-    expect(snapshot.phrases).toBe(0);
-    expect(snapshot.aiConsent).toBe(false);
-    expect(snapshot.clientId).not.toBe('loading-client');
+    await waitFor(() => expect(latestState.loadFailure).toBe('progress'));
+    expect(latestState.hydrated).toBe(false);
+    expect(asyncStorage.multiSet).not.toHaveBeenCalled();
+    expect(clear).not.toHaveBeenCalled();
     expect(warning).toHaveBeenCalledWith('Bolo could not load local progress.', expect.any(Error));
     expect(observeMock).toHaveBeenCalledWith('runtime_error');
-    expect(showAppAlertMock).toHaveBeenCalledWith(
-      'Could not load saved progress',
-      expect.stringContaining('temporary defaults'),
-    );
+    await act(async () => latestState.retryLoad());
+    await waitFor(() => expect(latestState.hydrated).toBe(true));
+    expect(readSnapshot(view)).toMatchObject({ goal: 15, aiConsent: true, clientId: 'client-original-234' });
+    expect(latestState.loadFailure).toBeNull();
+    clear.mockRestore();
+    await view.unmount();
+    warning.mockRestore();
+  });
 
+  it('leaves encrypted chat intact on a failed read and never removes a replacement copy', async () => {
+    const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const locked = 'bolo-enc-v1:unreadable';
+    asyncStorage.__store.set(storageKeys.chatHistory, locked);
+    const view = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+    await waitFor(() => expect(latestState.loadFailure).toBe('chat'));
+    expect(latestState.hydrated).toBe(false);
+    expect(asyncStorage.__store.get(storageKeys.chatHistory)).toBe(locked);
+    const recovered = [{ id: 'reply', role: 'asha', text: 'Saved', language: 'en' }];
+    asyncStorage.__store.set(storageKeys.chatHistory, JSON.stringify(recovered));
+    await act(async () => latestState.removeUnreadableChat());
+    await waitFor(() => expect(latestState.hydrated).toBe(true));
+    expect(latestState.chatHistory).toMatchObject(recovered);
+    expect(asyncStorage.removeItem).not.toHaveBeenCalledWith(storageKeys.chatHistory);
+    await view.unmount();
+    warning.mockRestore();
+  });
+
+  it('can recover from a permanently unreadable chat without removing lesson data', async () => {
+    const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    asyncStorage.__store.set(storageKeys.chatHistory, 'bolo-enc-v1:damaged');
+    asyncStorage.__store.set(storageKeys.goal, '5');
+    const view = await render(<AppStateProvider><StateProbe /></AppStateProvider>);
+    await waitFor(() => expect(latestState.loadFailure).toBe('chat'));
+    await act(async () => latestState.removeUnreadableChat());
+    await waitFor(() => expect(latestState.hydrated).toBe(true));
+    expect(latestState.chatHistory).toEqual([]);
+    expect(latestState.goal).toBe(5);
+    expect(asyncStorage.removeItem).toHaveBeenCalledWith(storageKeys.chatHistory);
     await view.unmount();
     warning.mockRestore();
   });

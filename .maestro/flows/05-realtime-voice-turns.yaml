@@ -1,6 +1,7 @@
 appId: com.bolo.hindi
 name: GPT-Live microphone controls in English and Hindi reply modes
-# Requires a physical iPhone and a build with BOLO_LIVE_API_URL configured.
+# Use a disposable Android test device with BOLO_LIVE_API_URL. This flow clears app data.
+# Check the physical iPhone microphone separately using docs/voice-acceptance.md.
 # Configuration, model-access, and simulator errors must fail this device flow.
 tags:
   - critical
@@ -55,15 +56,10 @@ tags:
 - tapOn: "End live voice session"
 - assertVisible: "Ready when you are"
 - assertVisible: "Start a voice conversation"
-- scrollUntilVisible:
-    element:
-      text: "Asha voice language: Hindi"
-    direction: UP
-    visibilityPercentage: 100
-    centerElement: true
-    timeout: 20000
-- tapOn: "Asha voice language: Hindi"
-- assertVisible: ".*Hindi replies"
+- assertVisible: "Asha voice language: English. Switch to Hindi"
+- tapOn:
+    id: "asha-language-pill"
+- assertVisible: "Asha voice language: Hindi. Switch to English"
 - tapOn:
     id: "realtime-voice-orb"
 - extendedWaitUntil:

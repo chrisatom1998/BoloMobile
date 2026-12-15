@@ -2,10 +2,16 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react-
 import type { PropsWithChildren } from 'react';
 import { Alert, Dimensions, Platform, ScrollView, StyleSheet } from 'react-native';
 
-import { lessonHindiLabel } from '../src/lib/lesson-display';
-import type { SceneAttempt, ScriptPreference } from '../src/state/app-state-types';
+import SceneScreen from '../src/app/scene/[id]';
+import { wordOrderTokens } from '../src/components/practice-mode';
+import { lessonPlans } from '../src/data/lesson-plans';
+import { getScene, scenes } from '../src/data/scenes';
 import { romanizeDevanagari } from '../src/lib/devanagari-romanization';
-import { lift, lightColors } from '../src/theme';
+import { lessonHindiLabel } from '../src/lib/lesson-display';
+import * as shuffleChoiceModule from '../src/lib/shuffle-choices';
+import { speakText, stopSpeaking } from '../src/lib/speech';
+import type { SceneAttempt, ScriptPreference } from '../src/state/app-state-types';
+import { lift, lightColors, type } from '../src/theme';
 
 let mockSceneId = 'chai';
 let mockEntry: string | undefined;
@@ -127,12 +133,6 @@ jest.mock('@/lib/speech', () => ({
 jest.mock('@/state/app-state', () => ({
   useAppState: () => mockAppState,
 }));
-
-import SceneScreen from '../src/app/scene/[id]';
-import { wordOrderTokens } from '../src/components/practice-mode';
-import { getScene, scenes } from '../src/data/scenes';
-import * as shuffleChoiceModule from '../src/lib/shuffle-choices';
-import { speakText, stopSpeaking } from '../src/lib/speech';
 
 const speakTextMock = speakText as jest.MockedFunction<typeof speakText>;
 const stopSpeakingMock = stopSpeaking as jest.MockedFunction<typeof stopSpeaking>;
@@ -508,7 +508,7 @@ describe('SceneScreen primary journey', () => {
     // Default text size, so the answers dock at the bottom edge.
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
-    await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1 }, window: { ...window, fontScale: 1 } }));
+    await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1 }, window: { ...window, width: 393, height: 852, fontScale: 1 } }));
     try {
     const view = await render(<SceneScreen />);
 
@@ -696,6 +696,34 @@ describe('SceneScreen primary journey', () => {
     await fireEvent.press(view.getByTestId('scene-choice-1'));
     await fireEvent.press(view.getByRole('button', { name: 'Try again' }));
     expect(view.getByTestId('scene-chat-reply').props.accessibilityLabel).toBe(nextLabel);
+  });
+
+  it('keeps an unfinished answer and its turn when text size changes during a lesson', async () => {
+    mockSceneId = 'plan-essentials-01';
+    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(1, { correct: 1 }) };
+    const screen = Dimensions.get('screen');
+    const window = Dimensions.get('window');
+    const resize = async (fontScale: number) => act(async () => Dimensions.set({
+      screen: { ...screen, fontScale }, window: { ...window, fontScale },
+    }));
+    try {
+      await resize(1);
+      const view = await openLesson();
+      await fireEvent.press(view.getByTestId('scene-say-it-type'));
+      await fireEvent.changeText(view.getByTestId('scene-say-it-input'), 'namast');
+      for (const scale of [2, 1]) {
+        await resize(scale);
+        const input = view.getByTestId('scene-say-it-input');
+        expect(input.props.value).toBe('namast');
+        expect(StyleSheet.flatten(input.parent?.props.style).flexDirection).toBe(scale === 2 ? 'column' : 'row');
+        expect(view.getByLabelText('Turn 2 of 3')).toBeTruthy();
+      }
+      await fireEvent.changeText(view.getByTestId('scene-say-it-input'), 'namaste');
+      await fireEvent.press(view.getByTestId('scene-say-it-check'));
+      expect(view.getByTestId('scene-continue')).toBeTruthy();
+    } finally {
+      await act(async () => Dimensions.set({ screen, window }));
+    }
   });
 
   it('lets the learner skip or type the speaking turn, and retry a typed miss', async () => {
@@ -1173,9 +1201,31 @@ describe('SceneScreen primary journey', () => {
     expect(opener).not.toMatch(/Priya|मेरा नाम/u);
   });
 
-  it('returns the final guided lesson to its completed plan', async () => {
-    mockSceneId = 'plan-essentials-10';
-    mockAppState.sceneProgress = { [mockSceneId]: resumeAt(6) };
+  it.each([
+    { finish: 'plan-essentials-10', completed: [], next: 'plan-essentials-01' },
+    { finish: 'plan-essentials-01', completed: ['plan-essentials-02'], next: 'plan-essentials-03' },
+  ])('offers the next unfinished lesson $next after finishing $finish out of order', async ({ finish, completed, next }) => {
+    mockSceneId = finish;
+    mockAppState.sceneProgress = {
+      ...Object.fromEntries(completed.map((id) => [id, { completions: 1, lastBeatIndex: 0 }])),
+      [finish]: resumeAt(getScene(finish)!.beats.length - 1),
+    };
+    const view = await openLesson();
+    await fireEvent.press(view.getByTestId('scene-choice-0'));
+    await fireEvent.press(view.getByRole('button', { name: 'Finish' }));
+
+    expect(view.queryByText('View completed plan')).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: `Next: ${getScene(next)!.title}` }));
+    expect(mockRouterReplace).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: next } });
+  });
+
+  it.each(['plan-essentials-10', 'plan-essentials-06'])('returns to the completed plan when %s is the only lesson left', async (finish) => {
+    mockSceneId = finish;
+    const plan = lessonPlans.find(({ id }) => id === 'essentials')!;
+    mockAppState.sceneProgress = {
+      ...Object.fromEntries(plan.lessonIds.map((id) => [id, { completions: 1, lastBeatIndex: 0 }])),
+      [finish]: resumeAt(getScene(finish)!.beats.length - 1),
+    };
     const view = await openLesson();
 
     await fireEvent.press(view.getByTestId('scene-choice-0'));
@@ -1280,6 +1330,23 @@ describe('SceneScreen primary journey', () => {
     expect(speakTextMock).not.toHaveBeenCalled();
     await fireEvent.press(view.getByLabelText('Hear Asha'));
     expect(speakTextMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([0, 2])('keeps the question and answers together on a short phone at turn index %i', async (turn) => {
+    mockSceneId = 'plan-essentials-01';
+    if (turn) mockAppState.sceneProgress = { [mockSceneId]: resumeAt(turn, { correct: turn }) };
+    const phone = { ...Dimensions.get('window'), width: 375, height: 667, fontScale: 1 };
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(phone);
+    try {
+      const view = await openLesson();
+      expect(view.queryByTestId('scene-answer-dock')).toBeNull();
+      const page = within(view.getByTestId('scene-scroll'));
+      expect(page.getByTestId(turn ? 'scene-gap-tray' : 'scene-choices')).toBeTruthy();
+      await fireEvent.press(page.getByTestId('scene-choice-0'));
+      expect(view.getByTestId('scene-feedback-sheet')).toBeTruthy();
+    } finally {
+      dimensions.mockRestore();
+    }
   });
 
   it('stacks the scene HUD, answer choices, and follow-up controls at accessibility text sizes', async () => {
@@ -1463,25 +1530,81 @@ describe('lesson audit regressions', () => {
 
   it('keeps Continue reachable above the keyboard on the name step', async () => {
     mockSceneId = 'plan-essentials-02';
-    const view = await openLesson();
-    // iOS: a padding KeyboardAvoidingView shrinks the step above the keyboard. Continue is a footer
-    // sibling of the scroll view, so a taller heading (larger text) scrolls inside the step and the
-    // button stays on screen. KeyboardAvoidingView keeps `behavior` on the composite element; its host
-    // View only shows the padding branch through a paddingBottom entry (0 while the keyboard is hidden).
-    const avoider = view.getByTestId('scene-name-step-keyboard');
-    const avoiderStyle = StyleSheet.flatten(avoider.props.style);
-    expect(avoiderStyle.paddingBottom).toBe(0);
-    expect(avoiderStyle.flex).toBe(1);
-    expect(avoiderStyle.backgroundColor).toBe(lightColors.background);
-    const nameStep = view.getByTestId('scene-name-step');
-    expect(nameStep.parent).toBe(avoider);
-    expect(nameStep.props.automaticallyAdjustKeyboardInsets).toBeUndefined();
-    expect(StyleSheet.flatten(nameStep.props.style).flex).toBe(1);
-    // A tap on Continue must land while the keyboard is up instead of only dismissing it.
-    expect(nameStep.props.keyboardShouldPersistTaps).toBe('handled');
-    const continueButton = view.getByTestId('scene-name-continue');
-    expect(continueButton.parent?.parent).toBe(avoider);
-    expect(continueButton.parent).not.toBe(nameStep);
+    const phone = { ...Dimensions.get('window'), width: 393, height: 852, fontScale: 1 };
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(phone);
+    try {
+      const view = await openLesson();
+      // iOS: a padding KeyboardAvoidingView shrinks the step above the keyboard. Continue is a footer
+      // sibling of the scroll view at standard sizes, so the name scrolls inside the step and the
+      // button stays on screen. KeyboardAvoidingView keeps `behavior` on the composite element; its host
+      // View only shows the padding branch through a paddingBottom entry (0 while the keyboard is hidden).
+      const avoider = view.getByTestId('scene-name-step-keyboard');
+      const avoiderStyle = StyleSheet.flatten(avoider.props.style);
+      expect(avoiderStyle.paddingBottom).toBe(0);
+      expect(avoiderStyle.flex).toBe(1);
+      expect(avoiderStyle.backgroundColor).toBe(lightColors.background);
+      const nameStep = view.getByTestId('scene-name-step');
+      expect(nameStep.parent).toBe(avoider);
+      expect(nameStep.props.automaticallyAdjustKeyboardInsets).toBeUndefined();
+      expect(StyleSheet.flatten(nameStep.props.style).flex).toBe(1);
+      // A tap on Continue must land while the keyboard is up instead of only dismissing it.
+      expect(nameStep.props.keyboardShouldPersistTaps).toBe('handled');
+      const continueButton = view.getByTestId('scene-name-continue');
+      expect(continueButton.parent?.parent).toBe(avoider);
+      expect(continueButton.parent).not.toBe(nameStep);
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
+  it.each([
+    { height: 667, fontScale: 1, scroll: false },
+    { height: 568, fontScale: 1, scroll: true },
+    { height: 667, fontScale: 1.2, scroll: true },
+    { height: 874, fontScale: 2, scroll: true },
+  ])('keeps name entry and both playback choices reachable at $height points and $fontScale text scale', async ({ height, fontScale, scroll }) => {
+    mockSceneId = 'plan-essentials-02';
+    const phone = { ...Dimensions.get('window'), width: 375, height, fontScale };
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(phone);
+    try {
+      const view = await openLesson();
+      const content = within(view.getByTestId('scene-name-step'));
+      expect(content.queryByTestId('scene-close')).toBeNull();
+      expect(view.getByLabelText('Close lesson')).toBeTruthy();
+      expect(StyleSheet.flatten(content.getByRole('header').props.style).fontSize).toBe(type.title.fontSize);
+      const input = content.getByTestId('scene-practice-name');
+      expect(input.props.autoFocus).toBe(!scroll);
+      const notice = /Bolo sends the sentence with your name to OpenAI/;
+      expect(view.getByText(notice)).toBeTruthy();
+      expect(Boolean(content.queryByText(notice))).toBe(scroll);
+      expect(Boolean(content.queryByTestId('scene-name-continue'))).toBe(scroll);
+      expect(Boolean(content.queryByTestId('scene-name-offline'))).toBe(scroll);
+      await fireEvent.changeText(input, 'Rina');
+      expect(speakTextMock).not.toHaveBeenCalled();
+      await fireEvent.press(view.getByTestId('scene-name-offline'));
+      expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।');
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
+  it('keeps the offline name and Continue together at larger text sizes without consent', async () => {
+    mockSceneId = 'plan-essentials-02';
+    mockAppState.aiConsent = false;
+    const phone = { ...Dimensions.get('window'), width: 375, height: 667, fontScale: 1.2 };
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue(phone);
+    try {
+      const view = await openLesson();
+      const content = within(view.getByTestId('scene-name-step'));
+      expect(content.getByText('Offline, say your name in the pause.')).toBeTruthy();
+      expect(view.queryByText('Hear my name with Asha')).toBeNull();
+      await fireEvent.changeText(content.getByTestId('scene-practice-name'), 'Rina');
+      await fireEvent.press(content.getByTestId('scene-name-continue'));
+      expect(view.getByText('Practicing as Rina')).toBeTruthy();
+      expect(speakTextMock).toHaveBeenLastCalledWith('मेरा नाम ... है।');
+    } finally {
+      dimensions.mockRestore();
+    }
   });
 
   it('gives the Change name link a 44pt tap target without growing the text', async () => {
@@ -1490,7 +1613,8 @@ describe('lesson audit regressions', () => {
     const view = await openLesson();
     const change = view.getByTestId('scene-change-name');
     expect(tapTargetHeight(change, view.getByText('Change'))).toBeGreaterThanOrEqual(44);
-    expect(StyleSheet.flatten(change.props.style)?.minHeight).toBeUndefined();
+    expect(StyleSheet.flatten(change.props.style)?.minHeight).toBeGreaterThanOrEqual(44);
+    expect(StyleSheet.flatten(view.getByText('Change').props.style).fontSize).toBe(type.caption.fontSize);
   });
 
   it('gives the Add Asha coaching control a 44pt tap target without growing the text', async () => {
@@ -1498,7 +1622,8 @@ describe('lesson audit regressions', () => {
     const view = await render(<SceneScreen />);
     const details = view.getByTestId('scene-ai-details');
     expect(tapTargetHeight(details, view.getByText('Works offline · Add Asha coaching'))).toBeGreaterThanOrEqual(44);
-    expect(StyleSheet.flatten(details.props.style)?.minHeight).toBeUndefined();
+    expect(StyleSheet.flatten(details.props.style)?.minHeight).toBeGreaterThanOrEqual(44);
+    expect(StyleSheet.flatten(view.getByText('Works offline · Add Asha coaching').props.style).fontSize).toBe(type.caption.fontSize);
   });
 
   it('works offline by default and keeps the consent details optional', async () => {
@@ -1708,7 +1833,7 @@ describe('lesson audit regressions', () => {
     mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 44 };
     const window = Dimensions.get('window');
     const screen = Dimensions.get('screen');
-    await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1 }, window: { ...window, fontScale: 1 } }));
+    await act(async () => Dimensions.set({ screen: { ...screen, fontScale: 1 }, window: { ...window, width: 393, height: 852, fontScale: 1 } }));
     try {
       const view = await openLesson();
 

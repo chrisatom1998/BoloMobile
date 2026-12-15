@@ -157,8 +157,11 @@ async function secureStoreApi(): Promise<SecureApi | null> {
   return null;
 }
 
-async function materialize(existing: string | null, persist: (hex: string) => Promise<void>): Promise<KeyMaterial> {
+async function materialize(existing: string | null, persist: (hex: string) => Promise<void>, create: boolean): Promise<KeyMaterial> {
   const reusable = existing && /^[0-9a-f]{64}$/iu.test(existing) ? existing.toLowerCase() : null;
+  // A locked keychain may be temporarily unreadable. A read must never mint a
+  // replacement key and make already-sealed conversations unrecoverable.
+  if (!reusable && !create) throw new Error('The key for saved conversations is unavailable.');
   const hex = reusable ?? bytesToHex(await randomBytes(KEY_BYTES));
   if (hex !== existing?.toLowerCase()) await persist(hex);
   return { hex };
@@ -185,16 +188,17 @@ function rememberKey(slot: 'secure' | 'fallback', create: () => Promise<KeyMater
   return pending;
 }
 
-async function loadKey(store: SensitiveStore): Promise<KeyMaterial> {
+async function loadKey(store: SensitiveStore, create: boolean): Promise<KeyMaterial> {
   const secure = await secureStoreApi();
   if (secure) {
-    return rememberKey('secure', async () => materialize(await secure.get(), (hex) => secure.set(hex)));
+    return rememberKey('secure', async () => materialize(await secure.get(), (hex) => secure.set(hex), create));
   }
   const material = await rememberKey('fallback', async () => materialize(
     await store.getItem(HISTORY_SEAL_ACCOUNT),
     (hex) => store.setItem(HISTORY_SEAL_ACCOUNT, hex),
+    create,
   ));
-  if ((await store.getItem(HISTORY_SEAL_ACCOUNT)) !== material.hex) {
+  if (create && (await store.getItem(HISTORY_SEAL_ACCOUNT)) !== material.hex) {
     await store.setItem(HISTORY_SEAL_ACCOUNT, material.hex);
   }
   return material;
@@ -248,7 +252,7 @@ export function isSensitiveEnvelope(value: string): boolean {
 }
 
 export async function sealSensitiveValue(store: SensitiveStore, plaintext: string): Promise<string> {
-  return SENSITIVE_VALUE_PREFIX + await seal(plaintext, await loadKey(store));
+  return SENSITIVE_VALUE_PREFIX + await seal(plaintext, await loadKey(store, true));
 }
 
 function defaultStore(): SensitiveStore {
@@ -258,15 +262,16 @@ function defaultStore(): SensitiveStore {
 
 export async function revealSensitiveValue(stored: string, store?: SensitiveStore): Promise<string> {
   if (!isSensitiveEnvelope(stored)) return stored;
-  return open(stored.slice(SENSITIVE_VALUE_PREFIX.length), await loadKey(store ?? defaultStore()));
+  return open(stored.slice(SENSITIVE_VALUE_PREFIX.length), await loadKey(store ?? defaultStore(), false));
 }
 
 export async function writeSensitiveItem(store: SensitiveStore, key: string, value: string): Promise<void> {
   await store.setItem(key, await sealSensitiveValue(store, value));
 }
 
-export async function readSensitiveItem(store: SensitiveStore, key: string): Promise<string | null> {
-  const raw = await store.getItem(key);
+type UnavailableHandler = (key: string, sealedValue: string) => void;
+
+async function decodeItem(store: SensitiveStore, key: string, raw: string | null, onUnavailable?: UnavailableHandler): Promise<string | null> {
   if (raw == null) return null;
   if (!isSensitiveEnvelope(raw)) {
     try {
@@ -279,45 +284,33 @@ export async function readSensitiveItem(store: SensitiveStore, key: string): Pro
   try {
     return await revealSensitiveValue(raw, store);
   } catch (error) {
+    onUnavailable?.(key, raw);
     console.warn('Bolo could not read encrypted history.', error);
     return null;
   }
 }
 
-async function readManySensitive(store: SensitiveStore, keys: readonly string[]): Promise<[string, string | null][]> {
+export async function readSensitiveItem(store: SensitiveStore, key: string): Promise<string | null> {
+  return decodeItem(store, key, await store.getItem(key));
+}
+
+async function readManySensitive(store: SensitiveStore, keys: readonly string[], onUnavailable?: UnavailableHandler): Promise<[string, string | null][]> {
   const pairs = store.multiGet
     ? await store.multiGet(keys)
     : await Promise.all(keys.map(async (key) => [key, await store.getItem(key)] as [string, string | null]));
   const decoded: [string, string | null][] = [];
   for (const [key, value] of pairs) {
-    if (value == null) {
-      decoded.push([key, null]);
-      continue;
-    }
-    if (!isSensitiveEnvelope(value)) {
-      try {
-        await writeSensitiveItem(store, key, value);
-      } catch (error) {
-        console.warn('Bolo could not encrypt saved history.', error);
-      }
-      decoded.push([key, value]);
-      continue;
-    }
-    try {
-      decoded.push([key, await revealSensitiveValue(value, store)]);
-    } catch (error) {
-      console.warn('Bolo could not read encrypted history.', error);
-      decoded.push([key, null]);
-    }
+    decoded.push([key, await decodeItem(store, key, value, onUnavailable)]);
   }
   return decoded;
 }
 
-export function wrapSensitiveStorage<T extends SensitiveStore>(store: T): T {
+/** Retain the storage interface, but tell readers which nulls need a retry. */
+export function wrapSensitiveStorage<T extends SensitiveStore>(store: T, onUnavailable?: UnavailableHandler): T {
   return {
     ...store,
     async getItem(key: string) {
-      return withKeys([key], () => readSensitiveItem(store, key));
+      return withKeys([key], async () => decodeItem(store, key, await store.getItem(key), onUnavailable));
     },
     async setItem(key: string, value: string) {
       await withKeys([key], () => writeSensitiveItem(store, key, value));
@@ -337,7 +330,7 @@ export function wrapSensitiveStorage<T extends SensitiveStore>(store: T): T {
       });
     },
     async multiGet(keys: readonly string[]) {
-      return withKeys(keys, () => readManySensitive(store, keys));
+      return withKeys(keys, () => readManySensitive(store, keys, onUnavailable));
     },
   } as T;
 }

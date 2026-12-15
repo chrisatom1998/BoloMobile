@@ -26,6 +26,8 @@ jest.mock('lucide-react-native', () => {
   const { View: NativeView } = jest.requireActual('react-native');
   return {
     ChevronDown: (props: Record<string, unknown>) => React.createElement(NativeView, { ...props, testID: 'asha-minimize-icon' }),
+    Mic: () => React.createElement(NativeView, { testID: 'mic-on' }),
+    MicOff: () => React.createElement(NativeView, { testID: 'mic-muted' }),
     X: () => null,
   };
 });
@@ -75,7 +77,8 @@ describe('floating Asha controls', () => {
       </Phone>,
     );
 
-    expect(view.getByLabelText('Asha is speaking. Tap to return to the conversation.')).toBeTruthy();
+    expect(view.getByLabelText('Asha is speaking. Your microphone is muted. Tap to return to the conversation.')).toBeTruthy();
+    expect(view.getByTestId('mic-muted')).toBeTruthy();
     expect(view.getByTestId('asha-bubble-speaking')).toBeTruthy();
     expect(view.getByTestId('asha-bubble-portrait')).toBeTruthy();
     await act(async () => {
@@ -87,6 +90,20 @@ describe('floating Asha controls', () => {
       fireEvent(view.getByTestId('asha-bubble'), 'accessibilityTap');
     });
     expect(onExpand).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows that the microphone is still on while Asha is speaking, and muted between turns', async () => {
+    const view = await render(
+      <Phone><FloatingAshaBubble isPlaying status="recording" onEnd={jest.fn()} onExpand={jest.fn()} /></Phone>,
+    );
+    expect(view.getByLabelText('Asha is speaking. Your microphone is on. Tap to return to the conversation.')).toBeTruthy();
+    expect(view.getByTestId('mic-on')).toBeTruthy();
+    await view.rerender(
+      <Phone><FloatingAshaBubble isPlaying={false} status="ready" onEnd={jest.fn()} onExpand={jest.fn()} /></Phone>,
+    );
+    expect(view.getByLabelText(/Your microphone is muted/u)).toBeTruthy();
+    expect(view.getByTestId('mic-muted')).toBeTruthy();
+    expect(view.queryByTestId('mic-on')).toBeNull();
   });
 
   it('uses a quiet label when the session is not live', async () => {

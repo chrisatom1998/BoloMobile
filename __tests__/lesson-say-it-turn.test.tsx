@@ -37,6 +37,7 @@ jest.mock('@/hooks/use-pronunciation-attempt', () => ({
 const target = { hi: 'नमस्ते।', latin: 'Namaste.', en: 'Hello.' };
 const like = { hi: 'मुझे यह पसंद है।', latin: 'Mujhe yah pasand hai.', en: 'I like this.' };
 const noCash = { hi: 'मेरे पास नकद नहीं है।', latin: 'Mere paas nakad nahin hai.', en: 'I do not have cash.' };
+const introduction = { hi: 'मेरा नाम Priya Sharma है।', latin: 'Mera naam Priya Sharma hai.', en: 'My name is Priya Sharma.' };
 
 function setup(state: Partial<HookState> = {}, phrase = target) {
   mockHookState = { attempt: null, microphoneBlock: null, partial: '', phase: 'idle', recognizerReady: true, ...state };
@@ -73,6 +74,18 @@ describe('SayItTurn', () => {
     expect(onResolve).not.toHaveBeenCalled();
   });
 
+  it('removes the busy announcement and offers self-check after a permission refusal', async () => {
+    const { element } = setup({ phase: 'requesting' });
+    const view = await render(element());
+    expect(view.getByTestId('scene-say-it-mic').props.accessibilityState.busy).toBe(true);
+    mockHookState = { ...mockHookState, phase: 'idle', microphoneBlock: 'denied' };
+    await view.rerender(element());
+    expect(view.getByTestId('scene-say-it-mic').props.accessibilityState.busy).toBe(false);
+    expect(view.getByTestId('scene-say-it-self')).toBeEnabled();
+    expect(view.getByTestId('scene-say-it-skip')).toBeEnabled();
+    expect(view.getByTestId('scene-say-it-type')).toBeEnabled();
+  });
+
   it('shows what it hears while recording and holds other controls back', async () => {
     const { element, onActivityChange } = setup({ phase: 'recording', partial: 'nama' });
     const view = await render(element());
@@ -106,6 +119,9 @@ describe('SayItTurn', () => {
     { phrase: target, transcript: 'nama', score: 50, result: 'incorrect' },
     { phrase: noCash, transcript: 'Mere pa nakad nahin hay', score: 80, result: 'correct' },
     { phrase: noCash, transcript: 'मेरे पास नकद नहीं है', score: 100, result: 'correct' },
+    { phrase: introduction, transcript: 'मेरा नाम प्रिया शर्मा है', score: 100, result: 'correct' },
+    { phrase: introduction, transcript: 'मेरा नाम पिया शर्मा है', score: 80, result: 'incorrect' },
+    { phrase: introduction, transcript: 'मेरा नाम शर्मा है', score: 80, result: 'incorrect' },
   ])('marks “$transcript” $result once at $score%', async ({ phrase, transcript, score, result }) => {
     const scored = scoreTranscript({ hi: phrase.hi, ro: phrase.latin }, transcript)!;
     expect(scored.score).toBe(score);
@@ -176,6 +192,21 @@ describe('SayItTurn', () => {
     await fireEvent.press(skippedView.getByLabelText('Skip speaking'));
     expect(mockReset).toHaveBeenCalled();
     expect(skipped.onResolve).toHaveBeenCalledWith('skipped', { via: 'skip' });
+  });
+
+  it.each([
+    ['मेरा नाम प्रिया शर्मा है', 'correct'],
+    ['Mera naam Priya Sharma hai', 'correct'],
+    ['मेरा नाम आशा शर्मा है', 'incorrect'],
+    ['Mera naam Piya Sharma hai', 'incorrect'],
+    ['मेरा नाम है', 'incorrect'],
+  ])('checks the name in a typed introduction: %s', async (answer, result) => {
+    const { element, onResolve } = setup({}, introduction);
+    const view = await render(element());
+    await fireEvent.press(view.getByLabelText('Type it instead'));
+    await fireEvent.changeText(view.getByTestId('scene-say-it-input'), answer);
+    await fireEvent.press(view.getByTestId('scene-say-it-check'));
+    expect(onResolve).toHaveBeenCalledWith(result, { via: 'typed', heard: answer });
   });
 
   it('does nothing once the lesson has locked the turn', async () => {

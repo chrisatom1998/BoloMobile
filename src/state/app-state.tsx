@@ -3,7 +3,8 @@ import { createContext, type PropsWithChildren, useCallback, useContext, useEffe
 import { AppState } from 'react-native';
 
 import { showAppAlert } from '@/lib/app-alert';
-import { clearAiVoicePlaybackCache } from '@/lib/ai-voice-player';
+import { cancelPendingChatRequests } from '@/lib/chat-requests';
+import { clearSpeechCache } from '@/lib/speech';
 import { deleteAllAshaChats } from '@/lib/asha-chat-archive-store';
 import { deleteAllAshaSessions, endLiveCallForDataDeletion, startAshaSessionRetention } from '@/lib/asha-session-log-store';
 import { resetLiveCorrections } from '@/lib/live-corrections';
@@ -64,12 +65,15 @@ type SceneCompletion = {
 type AppStateSlices = Omit<PersistedState, 'aiConsent'> & {
   aiConsent: boolean;
   hydrated: boolean;
+  loadFailure: 'progress' | 'chat' | null;
   streak: number;
   duePhrases: SavedPhrase[];
   reviewStreak: number;
 };
 
 type AppActions = {
+  retryLoad: () => void;
+  removeUnreadableChat: () => Promise<void>;
   setGoal: (goal: 5 | 10 | 15) => void;
   /** Resolves true once the completed profile is stored, false if the write failed and was rolled back. */
   completeOnboarding: (profile: Omit<LearnerProfile, 'completed'>, goal: 5 | 10 | 15) => Promise<boolean>;
@@ -89,6 +93,8 @@ type AppActions = {
   addPracticeSeconds: (seconds: number) => void;
   /** Resolves true only once the added messages are stored on this device. */
   appendChatMessages: (messages: ChatMessage[]) => Promise<boolean>;
+  /** Switches to a saved chat only if the open chat still matches the archived snapshot. */
+  reopenChat: (expected: ChatMessage[], messages: ChatMessage[]) => Promise<boolean>;
   replaceLiveChatSnapshot: (previousIds: string[], messages: ChatMessage[]) => void;
   /** Resolves true only once the cleared history is stored on this device. */
   clearChatHistory: () => Promise<boolean>;
@@ -203,12 +209,9 @@ async function readStoredChat(raw: string | null): Promise<string | null> {
     }
     return raw;
   }
-  try {
-    return await revealSensitiveValue(raw, AsyncStorage);
-  } catch (error) {
-    console.warn('Bolo could not read encrypted chat.', error);
-    return null;
-  }
+  // A locked keychain does not mean the learner has no messages. Let the
+  // startup screen offer another read before any new chat can overwrite them.
+  return revealSensitiveValue(raw, AsyncStorage);
 }
 
 function reportPersistenceFailure(error: unknown, message = 'Your last change was not saved and has been restored. Check available storage and try again.') {
@@ -240,6 +243,27 @@ export async function persistAiConsentChoice(aiConsent: boolean) {
 export function AppStateProvider({ children }: PropsWithChildren) {
   const [state, setState] = useState<PersistedState>(initialState);
   const [hydrated, setHydrated] = useState(false);
+  const [loadFailure, setLoadFailure] = useState<AppStateSlices['loadFailure']>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const unreadableChat = useRef<string | null>(null);
+  const retryLoad = useCallback(() => {
+    if (!loadFailure) return;
+    setLoadFailure(null);
+    setLoadAttempt((attempt) => attempt + 1);
+  }, [loadFailure]);
+  const removeUnreadableChat = useCallback(async () => {
+    const failedValue = unreadableChat.current;
+    if (!failedValue || loadFailure !== 'chat') return;
+    try {
+      // Only discard the specific copy the learner confirmed, never a replacement.
+      if (await AsyncStorage.getItem(storageKeys.chatHistory) === failedValue) {
+        await AsyncStorage.removeItem(storageKeys.chatHistory);
+      }
+      retryLoad();
+    } catch {
+      showAppAlert('Could not remove this chat', 'Check available storage and try again.');
+    }
+  }, [loadFailure, retryLoad]);
   // State updaters may run more than once in development. Keep persistence
   // outside React's state setter so a render retry cannot write twice.
   const stateRef = useRef<PersistedState>(initialState);
@@ -274,6 +298,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     let active = true;
     void (async () => {
+      unreadableChat.current = null;
       try {
         const pairs = await AsyncStorage.multiGet(Object.values(storageKeys));
         const stored = Object.fromEntries(pairs);
@@ -283,6 +308,11 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         const { sceneProgress, phraseReviews, migrated } = readLessonReviews(
           phrases, sanitizeSceneProgress(readStored(storageKeys.sceneProgress)), readStored(storageKeys.phraseReviews),
         );
+        const storedChat = readStored(storageKeys.chatHistory);
+        const chatHistory = await readStoredChat(storedChat).catch((error: unknown) => {
+          if (active) unreadableChat.current = storedChat;
+          throw error;
+        });
         const next: PersistedState = {
           phrases,
           goal: sanitizeGoal(readStored(storageKeys.goal)),
@@ -290,7 +320,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
           streakDays: sanitizeStreakDays(readStored(storageKeys.streakDays)),
           clientId,
           aiConsent: sanitizeAiConsent(readStored(storageKeys.aiConsent)),
-          chatHistory: sanitizeChatHistory(await readStoredChat(readStored(storageKeys.chatHistory))),
+          chatHistory: sanitizeChatHistory(chatHistory),
           learnerProfile: sanitizeLearnerProfile(readStored(storageKeys.learnerProfile)),
           sceneProgress,
           phraseReviews,
@@ -319,18 +349,15 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       } catch (error) {
         console.warn('Bolo could not load local progress.', error);
         observe('runtime_error');
-        if (active) {
-          const fallback = { ...initialState, clientId: sanitizeClientId(null) };
-          replaceState(fallback);
-          setHydrated(true);
-          showAppAlert('Could not load saved progress', 'Bolo opened with temporary defaults. Check available storage before making changes.');
-        }
+        // Keep the navigator and consent-dependent cleanup gated. Defaults
+        // would turn a temporary read failure into a destructive first run.
+        if (active) setLoadFailure(unreadableChat.current ? 'chat' : 'progress');
       }
     })();
     return () => {
       active = false;
     };
-  }, [enqueuePersistence, persistEdit, replaceState]);
+  }, [enqueuePersistence, loadAttempt, persistEdit, replaceState]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -591,6 +618,19 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     }, ['chatHistory']).then((stored) => stored && added);
   }, [commit]);
 
+  const reopenChat = useCallback((expected: ChatMessage[], messages: ChatMessage[]) => {
+    // A queued message can update stateRef before React renders it. Compare at
+    // the point of replacement, and never clear and append in separate writes.
+    if (stateRef.current.chatHistory !== expected || !stateRef.current.aiConsent
+      || clearingAllDataRef.current || chatClearRef.current) return Promise.resolve(false);
+    const chatHistory = appendChatHistory([], messages);
+    if (!chatHistory.length) return Promise.resolve(false);
+    cancelPendingChatRequests();
+    resetLiveCorrections();
+    return commit((current) => ({ ...current, chatHistory }), ['chatHistory'],
+      'Bolo could not open the saved chat. Check available storage and try again.');
+  }, [commit]);
+
   const replaceLiveChatSnapshot = useCallback((previousIds: string[], messages: ChatMessage[]) => {
     if (clearingAllDataRef.current) return;
     const current = stateRef.current;
@@ -618,6 +658,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, [enqueuePersistence, replaceState]);
 
   const clearChatHistory = useCallback(function clearHistory(): Promise<boolean> {
+    cancelPendingChatRequests();
     resetLiveCorrections();
     // Screens can remount while a clear is persisting. Share its result so a
     // second optimistic empty snapshot cannot race the first clear's rollback.
@@ -646,6 +687,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     // That includes the per-line correction checks: a call that ends because consent
     // was withdrawn must not send its last turn for one more check.
     if (!aiConsent) {
+      cancelPendingChatRequests();
+      void clearSpeechCache().catch(() => observe('runtime_error'));
       stopLiveLineChecks();
       resetLiveCorrections();
     }
@@ -705,6 +748,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const clearAllData = useCallback(async () => {
     if (clearingAllDataRef.current) return;
     clearingAllDataRef.current = true;
+    cancelPendingChatRequests();
+    const audioDeletion = clearSpeechCache().then(() => true, () => false);
     // End any live call first so its finalization runs as `data_deleted` and is
     // never stored, then invalidate the session log and outbox generations before
     // any await or identifier rotation. Late rows, tool callbacks, and queued
@@ -748,7 +793,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       await enqueuePersistence(async () => {
         await AsyncStorage.multiSet(await secureStoredEntries(entries));
       });
-      clearAiVoicePlaybackCache();
       // Storage now holds the defaults; update in-memory state before anything
       // else can fail so the two never diverge.
       lessonMigrationPendingRef.current = false;
@@ -765,7 +809,11 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     }
     // The Asha session log and queued reports live outside PersistedState but hold
     // the same conversations, so Delete Bolo data must remove them as well.
-    const [sessionsCleared, outboxCleared] = await Promise.all([sessionDeletion, outboxDeletion]);
+    const [sessionsCleared, outboxCleared, audioCleared] = await Promise.all([sessionDeletion, outboxDeletion, audioDeletion]);
+    if (!audioCleared) {
+      observe('runtime_error');
+      throw new Error('Bolo cleared your progress but could not remove all saved speech audio. Try Delete Bolo data again.');
+    }
     if (!sessionsCleared || !outboxCleared) {
       observe('runtime_error');
       throw new Error('Bolo cleared your progress but could not clear saved Asha sessions or queued reports. Try Delete Bolo data again.');
@@ -783,6 +831,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, [enqueuePersistence, replaceState, state.reminder]);
 
   const actions = useMemo<AppActions>(() => ({
+    retryLoad,
+    removeUnreadableChat,
     setGoal,
     completeOnboarding,
     updateLearnerProfile,
@@ -795,6 +845,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     markLiveTurn,
     addPracticeSeconds,
     appendChatMessages,
+    reopenChat,
     replaceLiveChatSnapshot,
     clearChatHistory,
     setAiConsent,
@@ -802,16 +853,17 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     setMotionPreference,
     restoreProgress,
     clearAllData,
-  }), [setGoal, completeOnboarding, updateLearnerProfile, togglePhrase, removePhrase, checkpointScene, markSceneComplete, reviewPhrase, fixLessonPhrase, markLiveTurn, addPracticeSeconds, appendChatMessages, replaceLiveChatSnapshot, clearChatHistory, setAiConsent, setReminder, setMotionPreference, restoreProgress, clearAllData]);
+  }), [retryLoad, removeUnreadableChat, setGoal, completeOnboarding, updateLearnerProfile, togglePhrase, removePhrase, checkpointScene, markSceneComplete, reviewPhrase, fixLessonPhrase, markLiveTurn, addPracticeSeconds, appendChatMessages, reopenChat, replaceLiveChatSnapshot, clearChatHistory, setAiConsent, setReminder, setMotionPreference, restoreProgress, clearAllData]);
 
   const value = useMemo<AppStateSlices>(() => ({
     ...state,
     aiConsent: state.aiConsent !== null,
     hydrated,
+    loadFailure,
     streak: calculateStreak(state.streakDays, completedToday(state.practice)),
     duePhrases,
     reviewStreak: calculateStreak(state.reviewStreakDays, state.reviewStreakDays.includes(dateKey())),
-  }), [state, hydrated, duePhrases]);
+  }), [state, hydrated, loadFailure, duePhrases]);
 
   return (
     <AppActionsContext.Provider value={actions}>

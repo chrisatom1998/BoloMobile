@@ -1,5 +1,5 @@
 import { Settings } from 'lucide-react-native';
-import { Platform, Text, View } from 'react-native';
+import { Platform, Text, useWindowDimensions, View } from 'react-native';
 
 import { AshaMinimizeButton, AshaSwipeToMinimize } from '@/components/asha-minimize-control';
 import { JournalDisplay } from '@/components/journal-chrome';
@@ -26,11 +26,13 @@ export function LiveScreenHeader({
   styles,
   wrapHeaderForMinimize,
 }: LiveScreenViewProps) {
+  const narrow = useWindowDimensions().width < layout.headerStackBelow;
   const nextLanguage = responseLanguage === 'hi' ? 'en' : 'hi';
   const languageLabel = responseLanguage === 'hi'
     ? 'Asha voice language: Hindi. Switch to English'
     : 'Asha voice language: English. Switch to Hindi';
   const canMinimize = floatingAsha.available && aiConsent && realtimeStatus !== 'disconnected';
+  const wrapControls = accessibilityCompact || (!reflowHeaderLayout && (narrow || (canMinimize && wrapHeaderForMinimize)));
 
   const selectMode = (mode: 'voice' | 'chat') => {
     if (mode === activeMode) return;
@@ -43,7 +45,7 @@ export function LiveScreenHeader({
       style={[
         styles.topbar,
         reflowHeaderLayout && !accessibilityCompact && styles.topbarLarge,
-        (accessibilityCompact || (canMinimize && wrapHeaderForMinimize && !reflowHeaderLayout)) && styles.topbarCompact,
+        wrapControls && styles.topbarCompact,
       ]}
       testID="asha-header-topbar"
     >
@@ -123,7 +125,7 @@ export function LiveScreenHeader({
     : insets.top + spacing.xs;
 
   return (
-    <View style={[styles.screenHeader, { paddingTop: headerTopPadding }]} testID="asha-screen-header">
+    <View style={[styles.screenHeader, narrow && styles.screenHeaderNarrow, { paddingTop: headerTopPadding }]} testID="asha-screen-header">
       {canMinimize
         ? <AshaSwipeToMinimize onMinimize={floatingAsha.minimize}>{headerTopbar}</AshaSwipeToMinimize>
         : headerTopbar}

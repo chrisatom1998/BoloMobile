@@ -139,7 +139,7 @@ describe('ProgressScreen midnight rollover and web layout', () => {
         value: { clipboard: { writeText: failingWriteText } },
       });
       await fireEvent.press(view.getByLabelText('Share progress'));
-      await waitFor(() => expect(showAppAlertMock).toHaveBeenCalledWith('Could not share your progress', 'Clipboard denied'));
+      await waitFor(() => expect(showAppAlertMock).toHaveBeenCalledWith('Could not share your progress', 'Allow clipboard access in your browser, then try sharing again.'));
 
       await view.unmount();
     } finally {

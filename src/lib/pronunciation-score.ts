@@ -140,6 +140,16 @@ export function heardTokens(transcript: string): string[] {
 /** Similarity 0..1 between one target word and one recognized word, in either script. */
 export function wordSimilarity(target: TargetWord, heard: string): number {
   if (!heard) return 0;
+  // Personal introductions keep the learner's Latin name in both lines.
+  // Compare its sound across scripts without giving partial credit for a different name.
+  if (target.hi === target.ro && !isDevanagari(target.hi)) {
+    const name = foldLatin(target.hi);
+    if (!name) return 0;
+    if (!isDevanagari(heard)) return Number(name === foldLatin(heard));
+    // The Hindi spelling of an initial "Chr" (as in Chris) starts with क्र.
+    const spoken = foldLatin(transliterate(heard));
+    return Number(spoken === name || spoken === name.replace(/^chr/u, 'kr'));
+  }
   const targetKey = foldLatin(transliterate(target.hi));
   if (isDevanagari(heard)) {
     return Math.max(

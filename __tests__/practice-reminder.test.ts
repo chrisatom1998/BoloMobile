@@ -41,7 +41,7 @@ describe('practice reminders', () => {
     expect(mockSchedule).toHaveBeenCalledWith({
       content: {
         title: 'A little Hindi goes a long way',
-        body: 'Your next Bolo scene and phrase review are ready.',
+        body: 'Take a few minutes to practice Hindi.',
         data: { kind: 'bolo-practice-reminder', url: '/review' },
       },
       trigger: { type: 'daily', hour: 20, minute: 15 },

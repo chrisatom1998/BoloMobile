@@ -1,6 +1,7 @@
-import { AlertCircle, Mic, MicOff, X } from 'lucide-react-native';
+import { AlertCircle, Mic, MicOff, Square, X } from 'lucide-react-native';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
 import type { Href } from 'expo-router';
+import { useEffect, useReducer } from 'react';
 import { ActivityIndicator, Linking, Platform, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -8,6 +9,7 @@ import type { LiveScreenViewProps } from '@/components/live/live-screen-types';
 import { interruptedCopy, LIVE_OFFLINE_MESSAGE } from '@/components/live/live-helpers';
 import { LiveComposer } from '@/components/live-composer';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
+import { onChatRequestCancellation } from '@/lib/chat-requests';
 import { LIVE_MIC_EXPLAINER } from '@/lib/live-microphone';
 import { LIVE_MIC_PERMISSION_MESSAGE } from '@/lib/live-permission';
 import { layout, spacing } from '@/theme';
@@ -28,6 +30,7 @@ export function LiveComposerDock({
   chipViewportWidth,
   clearAudioError,
   clearingChat,
+  clientId,
   colors,
   composerMicActionBound,
   composerMicDisabled,
@@ -53,9 +56,17 @@ export function LiveComposerDock({
   setHideSuggestionsChipWidth,
   setMicrophonePhase,
   setSuggestionsOpen,
+  stopReplyAudio,
   styles,
   suggestionsOpen,
 }: LiveScreenViewProps) {
+  // The composer owns its draft. A canceled send otherwise leaves the deleted
+  // question in the text box, ready to send again in the next conversation.
+  const [draftVersion, resetDraft] = useReducer((version: number) => version + 1, 0);
+  useEffect(() => {
+    if (!pendingUserMessage) return;
+    return onChatRequestCancellation(resetDraft);
+  }, [pendingUserMessage]);
   const collapseSuggestions = accessibilityCompact || hasTranscriptMessages;
   const bottomPadding = Platform.OS === 'ios'
     ? spacing.sm
@@ -244,7 +255,7 @@ export function LiveComposerDock({
                     isDisabled={busy || clearingChat || realtimeLocked}
                     onPress={() => {
                       if (collapseSuggestions) setSuggestionsOpen(false);
-                      void sendText(example);
+                      void sendText(example, composerRef.current?.keepUnsent);
                     }}
                     style={[styles.example, (busy || clearingChat || realtimeLocked) && styles.disabled]}
                   >
@@ -264,9 +275,21 @@ export function LiveComposerDock({
         </View>
       )}
       <View style={styles.composerEntry}>
-        {composerMicActionBound ? (
+        {stopReplyAudio ? (
           <Pressable
-            accessibilityHint="Mutes or unmutes your microphone."
+            accessibilityLabel="Stop reading Asha’s reply"
+            accessibilityRole="button"
+            onPress={stopReplyAudio}
+            style={styles.composerMic}
+            testID="chat-stop-audio"
+          >
+            <Square color={colors.brandText} fill={colors.brandText} size={15} />
+          </Pressable>
+        ) : composerMicActionBound ? (
+          <Pressable
+            accessibilityHint={realtimeStatus === 'disconnected'
+              ? 'Continues this chat in a live call with your microphone on.'
+              : 'Mutes or unmutes your microphone.'}
             accessibilityLabel={composerMicLabel}
             accessibilityRole="button"
             accessibilityState={{ disabled: composerMicDisabled }}
@@ -278,7 +301,7 @@ export function LiveComposerDock({
             {realtimeStatus === 'recording' ? <MicOff color={colors.brandText} size={20} /> : <Mic color={colors.brandText} size={20} />}
           </Pressable>
         ) : null}
-        <LiveComposer ref={composerRef} disabled={busy || clearingChat || realtimeLocked} onSend={sendText} styles={styles} />
+        <LiveComposer key={`${clientId}-${draftVersion}`} ref={composerRef} disabled={busy || clearingChat || realtimeLocked} onSend={sendText} styles={styles} />
       </View>
     </SafeAreaView>
   ) : null;

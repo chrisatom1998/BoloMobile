@@ -345,11 +345,33 @@ describe('pronunciation practice', () => {
     });
 
     // The pending start must not go on to take the microphone while the app is in the background.
+    expect(view.getByText('Microphone allowed. Tap Record again to start.')).toBeTruthy();
     expect(voice.endRealtimeVoiceSession).not.toHaveBeenCalled();
     expect(voice.setVoiceAudioMode).not.toHaveBeenCalled();
     expect(recognizer.startRecognition).not.toHaveBeenCalled();
     expect(view.getByLabelText('Record')).toBeTruthy();
     expect(view.queryByTestId('pronunciation-feedback')).toBeNull();
+  });
+
+  it('still explains a denial if the Android permission sheet briefly backgrounds the activity', async () => {
+    const listeners: ((state: AppStateStatus) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      listeners.push(listener as (state: AppStateStatus) => void);
+      return { remove: jest.fn() } as never;
+    });
+    let answer: (permission: 'denied') => void = () => {};
+    recognizer.requestRecognitionPermission.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const { view } = await renderPractice();
+    await fireEvent.press(view.getByTestId('pronunciation-record'));
+    await waitFor(() => expect(recognizer.requestRecognitionPermission).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      listeners.forEach((listener) => listener('background'));
+      listeners.forEach((listener) => listener('active'));
+      answer('denied');
+    });
+    expect(view.getByTestId('pronunciation-permission-notice')).toBeTruthy();
+    expect(view.getByTestId('pronunciation-record').props.accessibilityState.busy).toBe(false);
+    expect(recognizer.startRecognition).not.toHaveBeenCalled();
   });
 
   it('does not open the microphone if the app is already in the background when permission returns', async () => {

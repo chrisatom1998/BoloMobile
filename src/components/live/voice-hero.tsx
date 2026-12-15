@@ -13,6 +13,14 @@ import { ashaInviteAction, ashaInviteLine, ashaInviteSharing } from '@/lib/asha-
 import { LIVE_MIC_PERMISSION_MESSAGE } from '@/lib/live-permission';
 import { layout, spacing } from '@/theme';
 
+const micHints = {
+  disconnected: 'Tap to speak · Live Translate on left',
+  connecting: 'Connecting… · Cancel on right',
+  recording: 'Tap mic to mute · End call on right',
+  ready: 'Tap mic to unmute · End call on right',
+  responding: 'Tap mic to unmute · End call on right',
+};
+
 export function VoiceHero({
   aiConsent,
   audioError,
@@ -35,6 +43,7 @@ export function VoiceHero({
   pressComposerMic,
   realtimeStatus,
   scrollToChat,
+  setActiveMode,
   setConsentSheetOpen,
   setError,
   speechCaption,
@@ -85,18 +94,17 @@ export function VoiceHero({
             </View>
             <View style={styles.heroCopy}>
               <Text accessibilityLabel={`Asha says: ${ashaInviteLine}`} style={styles.heroTitle}>{ashaInviteLine}</Text>
-              <Text style={styles.heroBody}>{ashaInviteSharing}</Text>
+              <Text style={styles.heroBody}>{liveConfigError ? 'Use text chat to practice Hindi with Asha.' : ashaInviteSharing}</Text>
               {liveConfigError ? <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.voiceOffCaption}>Voice off</Text> : null}
             </View>
-            {liveConfigError ? (
-              <Pressable accessibilityRole="button" onPress={focusAshaComposer} style={styles.talkButton} testID="type-to-asha">
-                <Text style={styles.talkButtonText}>Type to Asha</Text>
-              </Pressable>
-            ) : (
-              <Pressable accessibilityRole="button" onPress={() => setConsentSheetOpen(true)} style={styles.talkButton} testID="talk-with-asha">
+            {!liveConfigError ? (
+              <Pressable accessibilityRole="button" onPress={() => { setActiveMode('voice'); setConsentSheetOpen(true); }} style={styles.talkButton} testID="talk-with-asha">
                 <Text style={styles.talkButtonText}>{ashaInviteAction}</Text>
               </Pressable>
-            )}
+            ) : null}
+            <Pressable accessibilityRole="button" accessibilityHint="Opens text chat without starting the microphone" onPress={focusAshaComposer} style={[styles.talkButton, !liveConfigError && styles.typeButton]} testID="type-to-asha">
+              <Text style={[styles.talkButtonText, !liveConfigError && styles.typeButtonText]}>Type to Asha</Text>
+            </Pressable>
             {chatHistoryButton}
           </View>
         </View>
@@ -280,7 +288,7 @@ export function VoiceHero({
           )}
         </View>
         <Text style={styles.voiceDockHint}>
-          {isLive ? 'Tap mic to mute · End call on right' : 'Tap to speak · Live Translate on left'}
+          {liveConfigError ? 'Open Chat to type to Asha' : micHints[realtimeStatus]}
         </Text>
       </View>
     </SafeAreaView>

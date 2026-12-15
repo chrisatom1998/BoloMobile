@@ -12,7 +12,7 @@ const mockFinishTurn = jest.fn();
 const mockStartTurn = jest.fn();
 const mockReplaceLiveChatSnapshot = jest.fn();
 const mockMarkLiveTurn = jest.fn();
-const mockClearChatHistory = jest.fn();
+const mockClearChatHistory = jest.fn(async () => true);
 const mockArchiveAshaChat = jest.fn(async (_messages: unknown) => true);
 const mockPreviousChat = [{ id: 'you-1763000000000', role: 'you', text: 'Earlier chat' }];
 let mockStatus: 'disconnected' | 'connecting' | 'ready' | 'recording' | 'responding' = 'disconnected';
@@ -302,12 +302,22 @@ describe('Asha voice session above the navigator', () => {
     expect(isFloatingAshaMinimized()).toBe(false);
   });
 
+  it('leaves the open chat alone if an off-screen call cannot save it', async () => {
+    const view = await renderSession();
+    mockArchiveAshaChat.mockResolvedValueOnce(false);
+    await expect(mockConnectionStart?.(new AbortController().signal)).rejects.toThrow('previous chat');
+    expect(mockClearChatHistory).not.toHaveBeenCalled();
+    await view.unmount();
+  });
+
   it('clears the previous chat when a call starts with no screen listening, and keeps captions that arrive before the call is ready', async () => {
     const view = await renderSession();
     mockStatus = 'connecting';
     await act(async () => {
       view.rerender(<AshaVoiceSessionProvider><Probe /></AshaVoiceSessionProvider>);
     });
+    expect(mockClearChatHistory).not.toHaveBeenCalled();
+    await mockConnectionStart?.(new AbortController().signal);
     expect(mockClearChatHistory).toHaveBeenCalledTimes(1);
     // The chat the call replaces is saved to Chat history first.
     expect(mockArchiveAshaChat).toHaveBeenCalledWith(mockPreviousChat);

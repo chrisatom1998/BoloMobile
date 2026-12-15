@@ -1,4 +1,4 @@
-import { playAiVoiceAudio } from '@/lib/ai-voice-player';
+import { clearAiVoicePlaybackCache, playAiVoiceAudio } from '@/lib/ai-voice-player';
 import { rememberBoundedEntry } from '@/lib/bounded-set';
 import { canonicalLessonAudioText, hasOfflineSpeech, playOfflineSpeech } from '@/lib/offline-voice-player';
 import { splitAiVoiceText } from '@/lib/speech-text';
@@ -10,6 +10,7 @@ const AI_VOICE_CACHE_LIMIT = 24;
 const GENERATED_SPEECH_ATTEMPTS = 2;
 const aiVoiceCache = new Map<string, AiVoiceAudio>();
 const pendingAudioPreloads = new Map<string, Promise<AiVoiceAudio>>();
+let preloadController = new AbortController();
 let activeSpeechController: AbortController | null = null;
 let activeSpeechRun: Promise<void> | null = null;
 
@@ -105,13 +106,13 @@ function rememberAudio(key: string, audio: AiVoiceAudio) {
   rememberBoundedEntry(aiVoiceCache, key, audio, AI_VOICE_CACHE_LIMIT);
 }
 
-function startAudioPreload(text: string, language?: 'hi') {
+function startAudioPreload(text: string, signal: AbortSignal, language?: 'hi') {
   const key = audioCacheKey(text, language);
   const existing = pendingAudioPreloads.get(key);
   if (existing) return existing;
-  const pending = requestSpeechAudio(text, undefined, language)
+  const pending = requestSpeechAudio(text, signal, language)
     .then((audio) => {
-      rememberAudio(key, audio);
+      if (!signal.aborted) rememberAudio(key, audio);
       return audio;
     })
     .finally(() => {
@@ -149,6 +150,7 @@ function waitForPreload(pending: Promise<AiVoiceAudio>, signal: AbortSignal) {
 }
 
 async function loadSpeechAudio(chunk: SpeechChunk, signal: AbortSignal) {
+  const generation = preloadController.signal;
   const key = audioCacheKey(chunk.text, chunk.language);
   const cached = aiVoiceCache.get(key);
   if (cached) return cached;
@@ -164,9 +166,10 @@ async function loadSpeechAudio(chunk: SpeechChunk, signal: AbortSignal) {
       // request below from recovering the learner's spoken reply.
     }
   }
-  if (signal.aborted) return undefined;
+  if (signal.aborted || generation.aborted) return undefined;
 
   const audio = await requestSpeechAudio(chunk.text, signal, chunk.language);
+  if (signal.aborted || generation.aborted) return undefined;
   rememberAudio(key, audio);
   return audio;
 }
@@ -220,12 +223,14 @@ async function playGeneratedSpeech(
 }
 
 export async function preloadSpeech(text: string, requestedLanguage?: AshaResponseLanguage) {
+  const { signal } = preloadController;
   for (const { text: chunk, language } of splitSpeechByLanguage(text, requestedLanguage)) {
+    if (signal.aborted) return;
     if (hasOfflineSpeech(chunk)) continue;
     const key = audioCacheKey(chunk, language);
     if (!chunk || aiVoiceCache.has(key)) continue;
     try {
-      await startAudioPreload(chunk, language);
+      await startAudioPreload(chunk, signal, language);
     } catch {
       // Warm-up is best-effort; an explicit Listen action will retry and surface failures.
       return;
@@ -324,4 +329,14 @@ export function stopSpeaking(): Promise<void> | undefined {
   const pendingRun = activeSpeechRun;
   activeSpeechRun = null;
   return pendingRun ?? undefined;
+}
+
+/** Drop generated text and audio together, including requests that finish after deletion. */
+export async function clearSpeechCache(): Promise<void> {
+  void stopSpeaking();
+  preloadController.abort();
+  preloadController = new AbortController();
+  pendingAudioPreloads.clear();
+  aiVoiceCache.clear();
+  await clearAiVoicePlaybackCache();
 }

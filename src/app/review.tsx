@@ -40,6 +40,7 @@ export default function ReviewScreen() {
   const [hintUsed, setHintUsed] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [correct, setCorrect] = useState(0);
+  const [usedAnyHint, setUsedAnyHint] = useState(false);
   const [recorderBusy, setRecorderBusy] = useState(false);
   const phrase = session[index];
   const phraseHi = phrase?.hi;
@@ -75,6 +76,7 @@ export default function ReviewScreen() {
     // Hearing the answer before a speak-first reveal is supported recall.
     // Reuse Again's scheduling so it cannot raise mastery or the recall score.
     const recalled = remembered && (listenFirst || !supportedRecallRef.current);
+    if (!listenFirst && supportedRecallRef.current) setUsedAnyHint(true);
     reviewPhrase(phrase.hi, recalled);
     if (recalled) hapticSuccess();
     else hapticWarning();
@@ -151,7 +153,9 @@ export default function ReviewScreen() {
         <View style={styles.doneMark}><Check color={colors.white} size={34} /></View>
         <Text style={sharedStyles.eyebrow}>Review complete</Text>
         <Text accessibilityRole="header" style={styles.title}>{correct} of {session.length} remembered</Text>
-        <Text style={styles.body}>Bolo scheduled each phrase based on how it felt today.</Text>
+        <Text style={styles.body}>{usedAnyHint
+          ? 'Only answers without hints count here. Phrases you used a hint for will come back for practice.'
+          : 'Bolo scheduled each phrase based on how it felt today.'}</Text>
         <Pressable accessibilityRole="button" onPress={finishReview} style={sharedStyles.primaryButton}><Text style={sharedStyles.primaryButtonText}>Done</Text></Pressable>
       </ScrollView>
     );

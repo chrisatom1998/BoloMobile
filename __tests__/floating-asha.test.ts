@@ -62,11 +62,11 @@ describe('floating Asha placement', () => {
     expect(snapFloatingAshaPosition(200, 420, 390, bounds).y).toBe(420);
   });
 
-  it('starts on the right edge inside the safe area', () => {
-    expect(initialFloatingAshaPosition(390, 844, bounds)).toEqual({
-      x: bounds.maxX,
-      y: Math.min(bounds.maxY, Math.max(bounds.minY, (844 - FLOATING_ASHA_BUBBLE_SIZE) / 2)),
-    });
+  it('starts below the centered return button on the safe right edge', () => {
+    const position = initialFloatingAshaPosition(390, 844, bounds);
+    expect(position.x).toBe(bounds.maxX);
+    expect(position.y).toBeGreaterThan(844 / 2 + FLOATING_ASHA_BUBBLE_SIZE);
+    expect(position.y).toBeLessThanOrEqual(bounds.maxY);
   });
 
   it('never places the top above the bottom when the screen is very short', () => {

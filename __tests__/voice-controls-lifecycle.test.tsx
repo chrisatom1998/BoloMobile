@@ -1,6 +1,6 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
-import { Alert, AppState, StyleSheet, type AppStateStatus } from 'react-native';
+import { Alert, AppState, Platform, StyleSheet, type AppStateStatus } from 'react-native';
 
 jest.mock('expo-audio', () => {
   const recorder = {
@@ -17,6 +17,7 @@ jest.mock('expo-audio', () => {
 
   return {
     RecordingPresets: { HIGH_QUALITY: {} },
+    getRecordingPermissionsAsync: jest.fn(),
     requestRecordingPermissionsAsync: jest.fn(),
     setAudioModeAsync: jest.fn(async () => undefined),
     useAudioRecorder: jest.fn(() => recorder),
@@ -67,7 +68,7 @@ jest.mock('@/state/app-state', () => ({
   useAppState: () => ({ clientId: 'client-12345678' }),
 }));
 
-import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
 
 import { PronunciationRecorder } from '../src/components/pronunciation-recorder';
 import { VoiceTurnButton } from '../src/components/voice-turn-button';
@@ -124,6 +125,33 @@ describe('voice control lifecycle', () => {
   it('uses the brand colour for the idle record button', async () => {
     const view = await render(<VoiceTurnButton idleLabel="Record pronunciation" onRecordingReady={jest.fn()} />);
     expect(StyleSheet.flatten(view.getByLabelText('Record pronunciation').props.style).backgroundColor).toBe(lightColors.brand);
+  });
+
+  it('starts on the next tap after Android backgrounds the app for its microphone prompt', async () => {
+    const original = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    try {
+      type Permission = Awaited<ReturnType<typeof getRecordingPermissionsAsync>>;
+      jest.mocked(getRecordingPermissionsAsync)
+        .mockResolvedValueOnce({ granted: false, canAskAgain: true } as Permission)
+        .mockResolvedValueOnce({ granted: true, canAskAgain: true } as Permission);
+      requestPermissionMock.mockImplementationOnce(async () => {
+        appStateListener?.('background');
+        appStateListener?.('active');
+        return { granted: true } as Permission;
+      });
+      const view = await render(<VoiceTurnButton idleLabel="Record pronunciation" onRecordingReady={jest.fn()} />);
+      await fireEvent.press(view.getByLabelText('Record pronunciation'));
+      await waitFor(() => expect(view.getByText('Microphone allowed. Tap Record again to start.')).toBeTruthy());
+      expect(expoAudio.__mockRecorder.record).not.toHaveBeenCalled();
+      await fireEvent.press(view.getByLabelText('Record pronunciation'));
+      await waitFor(() => expect(view.getByLabelText('Stop recording')).toBeTruthy());
+      expect(requestPermissionMock).toHaveBeenCalledTimes(1);
+      expect(expoAudio.__mockRecorder.record).toHaveBeenCalledTimes(1);
+      await view.unmount();
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: original });
+    }
   });
 
   it('starts only one permission flow when the record button is tapped twice before permission resolves', async () => {

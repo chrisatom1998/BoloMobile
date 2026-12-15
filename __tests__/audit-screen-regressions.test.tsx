@@ -307,12 +307,13 @@ describe('previously uncovered audit screens', () => {
     expect(mockRouter.replace).not.toHaveBeenCalledWith('/');
   });
 
-  it('seeds recalibration from saved preferences and keeps reply language, minutes, and the microphone flag', async () => {
+  it.each([true, false])('keeps the name playback choice (%s), reply language, minutes and microphone flag on recalibration', async (ashaNamePlayback) => {
     mockOnboardingMode = 'recalibrate';
     mockAppState.goal = 5;
     mockAppState.learnerProfile = {
       completed: true,
       displayName: 'Chris',
+      ashaNamePlayback,
       level: 'intermediate',
       microphoneTested: true,
       phrasePlaybackRate: 0.75,
@@ -335,6 +336,7 @@ describe('previously uncovered audit screens', () => {
     await fireEvent.press(saving.getByRole('button', { name: 'Save my practice plan' }));
     expect(mockCompleteOnboarding).toHaveBeenCalledWith({
       displayName: 'Chris',
+      ashaNamePlayback,
       level: 'intermediate',
       microphoneTested: true,
       phrasePlaybackRate: 0.75,
@@ -423,6 +425,7 @@ describe('previously uncovered audit screens', () => {
         bestScore: 0,
         completions: 0,
         lastBeatIndex: 3,
+        attempt: { id: 'attempt', total: 3, correct: 3, score: 150, seconds: 30, weakPhrases: [], answeredBeatIndex: 2, turns: 7 },
         lastPracticedAt: '2026-07-28T12:00:00.000Z',
         totalAnswers: 0,
         totalCorrect: 0,

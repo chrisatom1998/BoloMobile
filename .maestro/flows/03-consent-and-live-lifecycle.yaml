@@ -1,6 +1,7 @@
 appId: com.bolo.hindi
 name: Consent acceptance, microphone denial, withdrawal, and GPT-Live cleanup
-# Requires a physical iPhone and BOLO_LIVE_API_URL in the installed build.
+# Use a disposable Android test device with BOLO_LIVE_API_URL. This flow clears app data.
+# Check the physical iPhone microphone separately using docs/voice-acceptance.md.
 # Missing configuration or unavailable model access must fail this flow.
 tags:
   - critical
@@ -35,22 +36,23 @@ tags:
     timeout: 20000
 - tapOn: "Enable live practice"
 - tapOn:
+    id: "asha-mode-chat"
+- tapOn:
     id: "message-asha-input"
 - inputText: "How do I say thank you?"
 - tapOn:
     id: "send-asha-message"
+# Asha may answer in Devanagari or use different Roman spellings.
 - extendedWaitUntil:
-    visible: ".*[Dd]hanyavaad.*"
+    visible:
+      id: "chat-repeat-asha-.*"
     timeout: 60000
 - extendedWaitUntil:
     notVisible: "Asha is thinking…"
     timeout: 60000
 - assertNotVisible: ".*(voice audio could not play|Voice playback failed).*"
-- scrollUntilVisible:
-    element:
-      text: "Start a voice conversation"
-    direction: UP
-    timeout: 20000
+- tapOn:
+    id: "asha-mode-voice"
 - tapOn:
     id: "realtime-voice-orb"
 - tapOn:
@@ -59,6 +61,12 @@ tags:
 - extendedWaitUntil:
     visible: "Microphone access is required for live voice practice.*"
     timeout: 30000
+- tapOn:
+    id: "asha-mode-chat"
+- assertVisible:
+    id: "chat-repeat-asha-.*"
+- tapOn:
+    id: "asha-mode-voice"
 - setPermissions:
     permissions:
       microphone: allow
@@ -112,7 +120,7 @@ tags:
 - tapOn: "Withdraw"
 - assertVisible: "AI consent withdrawn"
 - tapOn: "OK"
-- assertVisible: "Before using Asha"
+- assertVisible: "Review and turn on Asha coaching"
 - pressKey: Home
 - launchApp:
     stopApp: false
