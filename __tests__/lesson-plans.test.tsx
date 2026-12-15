@@ -1,14 +1,25 @@
+import { act, fireEvent, render } from '@testing-library/react-native';
+import { Dimensions, Platform, StyleSheet } from 'react-native';
+
+import LessonPlansScreen from '../src/app/lesson-plans';
+import type { SceneAttempt } from '../src/state/app-state-types';
+
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 // Keep built-in journey fixtures independent of locally imported lessons.
 jest.mock('../src/data/creator-lessons', () => ({ creatorLessons: [] }));
 
-import { act, fireEvent, render } from '@testing-library/react-native';
-import { Dimensions, StyleSheet } from 'react-native';
+let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
+
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => mockSafeAreaInsets,
+}));
 
 const mockRouterPush = jest.fn();
 const mockRouterReplace = jest.fn();
 let mockPlanId: string | undefined = 'essentials';
+let mockFocusPlanId: string | undefined;
 let mockSceneProgress: Record<string, {
+  attempt?: SceneAttempt;
   completions: number;
   lastBeatIndex?: number;
   lastPracticedAt?: string | null;
@@ -21,8 +32,8 @@ jest.mock('expo-router', () => ({
 }));
 
 jest.mock('@/components/journal-chrome', () => {
-  const React = require('react') as typeof import('react');
-  const { Text, View } = require('react-native') as typeof import('react-native');
+  const React = jest.requireActual<typeof import('react')>('react');
+  const { Text, View } = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     JournalDisplay: ({ children, ...props }: { children: React.ReactNode }) => React.createElement(Text, props, children),
     JournalKicker: ({ children, ...props }: { children: React.ReactNode }) => React.createElement(Text, props, children),
@@ -31,15 +42,19 @@ jest.mock('@/components/journal-chrome', () => {
 });
 
 jest.mock('@/state/app-state', () => ({
-  useAppState: () => ({ sceneProgress: mockSceneProgress }),
+  useAppState: () => ({ learnerProfile: { focusPlanId: mockFocusPlanId }, sceneProgress: mockSceneProgress }),
 }));
 
-import LessonPlansScreen from '../src/app/lesson-plans';
+function attempt(total: number, turns = 7): SceneAttempt {
+  return { id: 'attempt', total, correct: total, score: total * 50, seconds: 30, weakPhrases: [], answeredBeatIndex: total - 1, turns };
+}
 
 describe('lesson plan navigation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
     mockPlanId = 'essentials';
+    mockFocusPlanId = undefined;
     mockSceneProgress = {};
   });
 
@@ -75,6 +90,7 @@ describe('lesson plan navigation', () => {
     mockPlanId = undefined;
     mockSceneProgress = {
       'plan-connection-02': {
+        attempt: attempt(3),
         completions: 0,
         lastBeatIndex: 3,
         lastPracticedAt: '2026-07-28T12:00:00.000Z',
@@ -92,6 +108,7 @@ describe('lesson plan navigation', () => {
   it('returns an active lesson to its saved in-progress row on plan detail', async () => {
     mockSceneProgress = {
       'plan-essentials-02': {
+        attempt: attempt(2),
         completions: 0,
         lastBeatIndex: 2,
         lastPracticedAt: '2026-07-28T12:00:00.000Z',
@@ -102,6 +119,32 @@ describe('lesson plan navigation', () => {
 
     expect(view.getByText('Continue: lesson 2 · Say your name')).toBeTruthy();
     expect(view.getByLabelText('Say your name, lesson 2 of 10, In progress')).toBeTruthy();
+  });
+
+  it('shows the selected plan’s saved turn even after practicing elsewhere more recently', async () => {
+    mockPlanId = undefined;
+    mockFocusPlanId = 'essentials';
+    mockSceneProgress = {
+      'plan-essentials-02': { completions: 0, lastBeatIndex: 0, attempt: attempt(1), lastPracticedAt: '2026-07-27T12:00:00.000Z' },
+      'plan-connection-02': { completions: 0, lastBeatIndex: 2, attempt: attempt(2), lastPracticedAt: '2026-07-28T12:00:00.000Z' },
+    };
+    const view = await render(<LessonPlansScreen />);
+    expect(view.getByText('Plan 01 · In progress · Lesson 2')).toBeTruthy();
+    expect(view.getByText('Continue plan →')).toBeTruthy();
+
+    mockPlanId = 'essentials';
+    await view.rerender(<LessonPlansScreen />);
+    expect(view.getByText('Continue: lesson 2 · Say your name')).toBeTruthy();
+  });
+
+  it('does not mark outdated or position-only saves as resumable', async () => {
+    mockSceneProgress = {
+      'plan-essentials-02': { completions: 0, lastBeatIndex: 2, attempt: attempt(2, 10) },
+      'plan-essentials-03': { completions: 0, lastBeatIndex: 1 },
+    };
+    const view = await render(<LessonPlansScreen />);
+    expect(view.getByText('Next: lesson 1 · A warm hello')).toBeTruthy();
+    expect(view.queryByText(/^Continue:/u)).toBeNull();
   });
 
   it('stacks list and detail headings at accessibility text sizes', async () => {
@@ -122,6 +165,23 @@ describe('lesson plan navigation', () => {
     }
     finally {
       await act(async () => Dimensions.set({ screen, window }));
+    }
+  });
+
+  it('adds Android bottom safe-area inset on both Lesson Plans index and detail scroll views', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    mockSafeAreaInsets = { bottom: 48, left: 0, right: 0, top: 0 };
+    try {
+      mockPlanId = undefined;
+      const view = await render(<LessonPlansScreen />);
+      expect(StyleSheet.flatten(view.getByTestId('lesson-plans-scroll').props.contentContainerStyle).paddingBottom).toBe(80);
+
+      mockPlanId = 'essentials';
+      await view.rerender(<LessonPlansScreen />);
+      expect(StyleSheet.flatten(view.getByTestId('lesson-plan-detail-scroll').props.contentContainerStyle).paddingBottom).toBe(80);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
     }
   });
 });

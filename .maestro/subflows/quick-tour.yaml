@@ -1,0 +1,60 @@
+appId: com.bolo.hindi
+---
+- tapOn:
+    id: "onboarding-tour"
+- assertVisible:
+    id: "tutorial-step-title"
+    text: "Hear it first"
+- tapOn:
+    id: "scene-listen"
+- tapOn:
+    id: "scene-listen-slow"
+- tapOn:
+    id: "scene-translate"
+- assertVisible:
+    id: "scene-asha-translation"
+- tapOn:
+    id: "tutorial-next"
+- tapOn:
+    id: "tutorial-reply-goodbye"
+- assertVisible: "Not quite."
+- tapOn:
+    id: "tutorial-reply-retry"
+- tapOn:
+    id: "tutorial-reply-fine"
+- assertVisible: "That’s right."
+- assertVisible: "Practice again"
+- tapOn:
+    id: "tutorial-reply-retry"
+- assertNotVisible: "That’s right."
+- tapOn:
+    id: "tutorial-reply-fine"
+- assertVisible: "That’s right."
+- tapOn:
+    id: "tutorial-next"
+- tapOn:
+    id: "tutorial-tab-asha"
+- assertVisible: "Talk or type with Asha.*"
+- tapOn:
+    id: "tutorial-tab-phrases"
+- assertVisible: "Find phrases you saved.*"
+- tapOn:
+    id: "tutorial-tab-progress"
+- assertVisible: "See your week.*"
+- tapOn:
+    id: "tutorial-tab-today"
+- assertVisible: "Start your next lesson.*"
+- tapOn:
+    id: "tutorial-back"
+- assertVisible: "Try a reply"
+- tapOn:
+    id: "tutorial-next"
+- tapOn:
+    id: "tutorial-done"
+- assertVisible: "Hear this"
+- tapOn:
+    id: "onboarding-tour"
+- assertVisible: "Hear it first"
+- tapOn:
+    id: "tutorial-close"
+- assertVisible: "Hear this"

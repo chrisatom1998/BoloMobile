@@ -6,7 +6,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const defaultAppRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const upstreamSha256 = '235c5458355f1449cc100f1cea1a43d45f788a4feb524a83497aa146bea88f32';
+const upstreamSha256 = '3a1b002635ceba395e129af8cb390d6d85da6ff3009fdec6d6eddc33faa6257d';
 
 // Remove this bridge when test-exclude calls the named minimatch export.
 // Verify the entire upstream file so a dependency change requires an explicit review.
@@ -58,14 +58,14 @@ function findMinimatchPackages(appRoot) {
 export function patchMinimatchCallable({ appRoot = defaultAppRoot } = {}) {
   const packages = findMinimatchPackages(appRoot);
   if (packages.length === 0) {
-    throw new Error('Expected minimatch 11.0.4. Run npm ci so the coverage bridge can patch it.');
+    throw new Error('Expected minimatch 11.0.10. Run npm ci so the coverage bridge can patch it.');
   }
 
   let patched = false;
   for (const packageDir of packages) {
     const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
-    if (manifest.name !== 'minimatch' || manifest.version !== '11.0.4') {
-      throw new Error(`Expected minimatch 11.0.4 at ${packageDir}. Found ${manifest.name}@${manifest.version}.`);
+    if (manifest.name !== 'minimatch' || manifest.version !== '11.0.10') {
+      throw new Error(`Expected minimatch 11.0.10 at ${packageDir}. Found ${manifest.name}@${manifest.version}.`);
     }
 
     const entryPath = join(packageDir, 'dist', 'commonjs', 'index.js');
@@ -73,7 +73,7 @@ export function patchMinimatchCallable({ appRoot = defaultAppRoot } = {}) {
     const originalSource = source.endsWith(patchSuffix) ? source.slice(0, -patchSuffix.length) : source;
     const hash = createHash('sha256').update(originalSource).digest('hex');
     if (hash !== upstreamSha256) {
-      throw new Error('Unrecognized minimatch 11.0.4 source. Review the coverage bridge; no file was changed.');
+      throw new Error('Unrecognized minimatch 11.0.10 source. Review the coverage bridge; no file was changed.');
     }
     if (source !== originalSource) continue;
 

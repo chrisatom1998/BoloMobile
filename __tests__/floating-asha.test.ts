@@ -41,6 +41,19 @@ describe('floating Asha placement', () => {
     expect(stackBounds.maxY).toBe(bounds.maxY + FLOATING_ASHA_TAB_BAR_HEIGHT);
   });
 
+  it('reserves topTabBarHeight at the top without reducing bottom room (for Web top tabs)', () => {
+    const webBounds = floatingAshaBounds({
+      width: 390,
+      height: 844,
+      topInset: 0,
+      bottomInset: 0,
+      topTabBarHeight: 64,
+      tabBarHeight: 0,
+    });
+    expect(webBounds.minY).toBe(64 + FLOATING_ASHA_EDGE_MARGIN);
+    expect(webBounds.maxY).toBe(844 - FLOATING_ASHA_BUBBLE_SIZE - FLOATING_ASHA_EDGE_MARGIN);
+  });
+
   it('snaps to the nearer side and clamps the vertical position', () => {
     expect(snapFloatingAshaPosition(20, 400, 390, bounds).x).toBe(bounds.minX);
     expect(snapFloatingAshaPosition(200, 400, 390, bounds).x).toBe(bounds.maxX);
@@ -49,11 +62,11 @@ describe('floating Asha placement', () => {
     expect(snapFloatingAshaPosition(200, 420, 390, bounds).y).toBe(420);
   });
 
-  it('starts on the right edge inside the safe area', () => {
-    expect(initialFloatingAshaPosition(390, 844, bounds)).toEqual({
-      x: bounds.maxX,
-      y: Math.min(bounds.maxY, Math.max(bounds.minY, (844 - FLOATING_ASHA_BUBBLE_SIZE) / 2)),
-    });
+  it('starts below the centered return button on the safe right edge', () => {
+    const position = initialFloatingAshaPosition(390, 844, bounds);
+    expect(position.x).toBe(bounds.maxX);
+    expect(position.y).toBeGreaterThan(844 / 2 + FLOATING_ASHA_BUBBLE_SIZE);
+    expect(position.y).toBeLessThanOrEqual(bounds.maxY);
   });
 
   it('never places the top above the bottom when the screen is very short', () => {

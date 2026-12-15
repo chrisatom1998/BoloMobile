@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import type { OutboxEntry } from '@/lib/sync-outbox';
-import { makeStyles, radius, spacing, useTheme, type } from '@/theme';
+import { makeStyles, radius, spacing, useTheme, type, lift } from '@/theme';
 
 const EXCERPT_CHARACTERS = 80;
 
@@ -40,13 +40,13 @@ export function QueuedReportRow({ entry, onDiscard, onRetry, tone = 'light' }: {
   const status = describeQueuedReport(entry);
   const failed = entry.state === 'failed';
   return (
-    <View accessibilityLabel={`Queued report: ${excerpt}. ${status}`} accessible style={[styles.row, dark && styles.rowDark]} testID="queued-report-row">
+    <View style={[styles.row, dark && styles.rowDark]} testID="queued-report-row">
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <Flag color={failed ? colors.dangerSoft : dark ? colors.gold : colors.brand} size={15} />
+        <Flag color={failed ? (dark ? colors.dangerSoft : colors.danger) : dark ? colors.gold : colors.brand} size={15} />
       </View>
       <View style={styles.copy}>
-        <Text numberOfLines={2} style={[styles.excerpt, dark && styles.textDark]}>{excerpt}</Text>
-        <Text style={[styles.status, failed && styles.statusFailed, dark && !failed && styles.mutedDark]}>{status}</Text>
+        <Text accessibilityLabel={`Queued report: ${excerpt}`} numberOfLines={2} style={[styles.excerpt, dark && styles.textDark]}>{excerpt}</Text>
+        <Text accessibilityLabel={`Report status: ${status}`} style={[styles.status, dark && styles.mutedDark, failed && (dark ? styles.statusFailedDark : styles.statusFailed)]}>{status}</Text>
         <View style={styles.actions}>
           {failed ? (
             <Pressable accessibilityHint="Sends this report again when Bolo is reachable." accessibilityLabel={`Retry report: ${excerpt}`} accessibilityRole="button" onPress={() => onRetry(entry.id)} style={styles.action}>
@@ -63,14 +63,15 @@ export function QueuedReportRow({ entry, onDiscard, onRetry, tone = 'light' }: {
 }
 
 const useStyles = makeStyles((c) => ({
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, borderRadius: radius.md, borderCurve: 'continuous', borderWidth: 1, borderColor: c.line, backgroundColor: c.paperRaised, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   rowDark: { borderColor: c.nightLine, backgroundColor: c.nightSurface },
   copy: { flex: 1, gap: spacing.xs },
   excerpt: { ...type.caption, color: c.ink },
   textDark: { color: c.white },
   status: { ...type.caption, color: c.muted },
   mutedDark: { color: c.heroSubtle },
-  statusFailed: { color: c.dangerSoft },
+  statusFailed: { color: c.danger },
+  statusFailedDark: { color: c.dangerSoft },
   actions: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.xs },
   action: { minHeight: 44, justifyContent: 'center' },
   actionText: { ...type.label, color: c.ink, textDecorationLine: 'underline', fontWeight: '700' },

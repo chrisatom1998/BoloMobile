@@ -1,3 +1,4 @@
+import { onChatRequestCancellation } from '../src/lib/chat-requests';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
@@ -29,7 +30,7 @@ jest.mock('@react-native-async-storage/async-storage', () => {
 
 jest.mock('@/lib/app-alert', () => ({ showAppAlert: jest.fn() }));
 jest.mock('@/lib/observability', () => ({ clearObservability: jest.fn(async () => undefined), observe: jest.fn() }));
-jest.mock('@/lib/ai-voice-player', () => ({ clearAiVoicePlaybackCache: jest.fn() }));
+jest.mock('@/lib/speech', () => ({ clearSpeechCache: jest.fn(async () => undefined) }));
 
 jest.mock('@/lib/practice-reminder', () => ({
   cancelPracticeReminder: jest.fn(async (current: { enabled: boolean }) => ({ ...current, enabled: false, notificationId: null })),
@@ -39,7 +40,7 @@ jest.mock('@/services/bolo-api', () => ({
   reportGeneratedMessage: jest.fn(async () => ({ reported: true })),
 }));
 
-import { clearAiVoicePlaybackCache } from '../src/lib/ai-voice-player';
+import { clearSpeechCache } from '../src/lib/speech';
 import { showAppAlert } from '../src/lib/app-alert';
 import { ASHA_SESSION_INDEX_KEY, ashaSessionKey, type AshaSessionRecord } from '../src/lib/asha-session-log';
 import { getAshaSessions, logAshaSessionEvent, logAshaSessionSnapshot, logAshaSessionTool, registerLiveCallEnder } from '../src/lib/asha-session-log-store';
@@ -49,6 +50,8 @@ import { observe } from '../src/lib/observability';
 import { cancelPracticeReminder } from '../src/lib/practice-reminder';
 import { HISTORY_SEAL_ACCOUNT, revealSensitiveValue } from '../src/lib/sensitive-storage';
 import { createAiConsentRecord, dateKey, emptyPractice, MAX_DAILY_PRACTICE_SECONDS, storageKeys } from '../src/lib/storage';
+import { resetLiveCorrections, withLiveCorrections } from '../src/lib/live-corrections';
+import { finishLiveLineChecks, startLiveLineChecks, stopLiveLineChecks } from '../src/lib/live-line-checks';
 import { AppStateProvider, useAppState } from '../src/state/app-state';
 
 const asyncStorage = jest.requireMock('@react-native-async-storage/async-storage').default as {
@@ -203,7 +206,7 @@ describe('AppStateProvider clearAllData', () => {
     expect(asyncStorage.__store.get(storageKeys.phrases)).toBe('[]');
     expect(JSON.parse(asyncStorage.__store.get(storageKeys.practice) ?? 'null')).toEqual(emptyPractice());
     expect(asyncStorage.__store.get(storageKeys.streakDays)).toBe('[]');
-    expect(clearAiVoicePlaybackCache).toHaveBeenCalledTimes(1);
+    expect(clearSpeechCache).toHaveBeenCalledTimes(1);
     await view.unmount();
   });
 
@@ -289,7 +292,8 @@ describe('AppStateProvider clearAllData', () => {
     expect(sessionKeys()).toEqual([]);
     expect(asyncStorage.__store.has(ASHA_SESSION_INDEX_KEY)).toBe(false);
     expect(asyncStorage.__store.has(SYNC_OUTBOX_KEY)).toBe(false);
-    expect(clearAiVoicePlaybackCache).not.toHaveBeenCalled();
+    // Stop pending audio as soon as deletion is confirmed, even if storage later fails.
+    expect(clearSpeechCache).toHaveBeenCalledTimes(1);
     await view.unmount();
     warning.mockRestore();
   });
@@ -446,6 +450,42 @@ describe('AppStateProvider clearAllData', () => {
     await act(async () => { await flushMicrotasks(); });
     expect(reportMock).not.toHaveBeenCalled();
     await view.unmount();
+  });
+
+  it.each([
+    ['consent is withdrawn', 'Withdraw AI consent'],
+    ['all data is deleted', 'Clear all provider data'],
+  ])('sends no last voice-line check when %s during a call', async (_name, label) => {
+    seedEveryStorageKey();
+    const request = jest.fn(async () => ({ correction: null }));
+    const turn = [
+      { id: 'y1', role: 'you' as const, text: 'Mujhe chai pasand hoon' },
+      { id: 'a1', role: 'asha' as const, text: 'Say mujhe chai pasand hai.', language: 'en' as const },
+    ];
+    const view = await render(<AppStateProvider><StateHarness /></AppStateProvider>);
+    await waitFor(() => expect(readSnapshot(view).clientId).toBe('client-old-12345'));
+    const cancel = jest.fn();
+    const unsubscribe = onChatRequestCancellation(cancel);
+    try {
+      resetLiveCorrections();
+      startLiveLineChecks({ clientId: 'client-old-12345', request });
+      withLiveCorrections(turn);
+
+      await fireEvent.press(view.getByLabelText(label));
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(clearSpeechCache).toHaveBeenCalledTimes(1);
+      // The call is still winding down: one more caption snapshot, then its disconnect,
+      // which would otherwise send the last turn for an immediate check.
+      withLiveCorrections(turn);
+      finishLiveLineChecks();
+      await act(async () => { await flushMicrotasks(); });
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      stopLiveLineChecks();
+      resetLiveCorrections();
+      await view.unmount();
+    }
   });
 
   it('announces a delivered report once for the whole app', async () => {

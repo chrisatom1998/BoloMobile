@@ -214,12 +214,14 @@ describe('PhraseCard', () => {
     await withFontScale(1, async () => {
       const view = await render(<PhraseCard {...phrase} onListen={jest.fn()} scriptPreference="both" />);
       expect(StyleSheet.flatten(view.getByTestId('phrase-card-body').props.style)).toMatchObject({ flexDirection: 'row' });
+      expect(StyleSheet.flatten(view.getByTestId('phrase-card-lines').props.style)).toMatchObject({ flex: 1 });
       expect(view.queryByText('Listen')).toBeNull();
       await view.unmount();
     });
     await withFontScale(2, async () => {
       const view = await render(<PhraseCard {...phrase} onListen={jest.fn()} scriptPreference="both" />);
       expect(StyleSheet.flatten(view.getByTestId('phrase-card-body').props.style)).toMatchObject({ flexDirection: 'column', alignItems: 'stretch' });
+      expect(StyleSheet.flatten(view.getByTestId('phrase-card-lines').props.style)).toMatchObject({ flex: 0, flexBasis: 'auto', width: '100%' });
       expect(StyleSheet.flatten(view.getByTestId('phrase-card-listen').props.style)).toMatchObject({ alignSelf: 'flex-start', minHeight: 44 });
       expect(view.getByText('Listen')).toBeTruthy();
       expect(view.getByRole('button').props.accessibilityLabel).toBe('Listen to How are you?');

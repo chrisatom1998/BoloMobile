@@ -3,6 +3,20 @@ import { observeLivePlayback } from '../src/lib/live-playback';
 import { waitForLiveIceGathering } from '../src/lib/live-ice';
 
 describe('Live transcript display groups', () => {
+  it('starts a fresh line immediately after Clear and ignores late translations and duplicate events', () => {
+    const store = createLiveTranscriptStore('translation');
+    const first = { event_id: 'old', delta: 'चाय', start_ms: 100, end_ms: 300 };
+    const oldId = store.append('you', first)!.row.id;
+    store.clear();
+    expect(store.append('you', first)).toBeNull();
+    expect(store.append('asha', { delta: 'Tea', start_ms: 300, end_ms: 350 })).toBeNull();
+    const next = store.append('you', { delta: 'पानी', start_ms: 350, end_ms: 500 })!;
+    expect(next.row.id).not.toBe(oldId);
+    expect(next.rows.map((row) => row.text)).toEqual(['पानी']);
+    const answer = store.append('asha', { delta: 'Water', start_ms: 600, end_ms: 800 })!;
+    expect(answer.rows.map((row) => row.text)).toEqual(['पानी', 'Water']);
+  });
+
   it('revises older rows without moving them behind overlapping speakers', () => {
     const store = createLiveTranscriptStore('test');
     const first = store.append('you', { delta: 'I', start_ms: 100, end_ms: 200 })!;

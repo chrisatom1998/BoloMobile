@@ -3,7 +3,14 @@ type MockAudioStatus = {
   error?: string;
 };
 
-const mockPlayer = {
+const mockPlayer: {
+  addListener: jest.Mock;
+  media?: { play: jest.Mock };
+  pause: jest.Mock;
+  play: jest.Mock;
+  release: jest.Mock;
+  setPlaybackRate: jest.Mock;
+} = {
   addListener: jest.fn(),
   pause: jest.fn(),
   play: jest.fn(),
@@ -17,10 +24,14 @@ jest.mock('expo-audio', () => ({
 }));
 
 jest.mock('@/data/offline-hindi-audio', () => ({
-  offlineHindiAudio: { 'saved phrase': 42 },
+  offlineHindiAudio: {
+    'saved phrase': 42,
+    'मेरा नाम ... है।': 77,
+    'मेरा नाम क्रिस है।': 78,
+  },
 }));
 
-import { hasOfflineSpeech, playOfflineSpeech } from '../src/lib/offline-voice-player';
+import { canonicalLessonAudioText, hasOfflineSpeech, playOfflineSpeech } from '../src/lib/offline-voice-player';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 
 const setAudioModeMock = setAudioModeAsync as jest.MockedFunction<typeof setAudioModeAsync>;
@@ -28,6 +39,7 @@ const setAudioModeMock = setAudioModeAsync as jest.MockedFunction<typeof setAudi
 describe('offline voice playback speed', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    delete mockPlayer.media;
     let listener: ((status: MockAudioStatus) => void) | undefined;
     mockPlayer.addListener.mockImplementation((_event: string, update: (status: MockAudioStatus) => void) => {
       listener = update;
@@ -80,5 +92,58 @@ describe('offline voice playback speed', () => {
       expect(hasOfflineSpeech(key)).toBe(false);
       expect(await playOfflineSpeech(key, new AbortController().signal)).toBe(false);
     }
+  });
+
+  it('resolves personalized name phrases to the bundled template clip while preserving exact clips', async () => {
+    for (const phrase of [
+      'मेरा नाम Priya है।',
+      'मेरा नाम प्रिया है।',
+      'मेरा नाम Priya Sharma है।',
+      'Mera naam Priya hai.',
+    ]) {
+      expect(canonicalLessonAudioText(phrase)).toBe('मेरा नाम ... है।');
+      expect(hasOfflineSpeech(phrase)).toBe(true);
+    }
+
+    await expect(playOfflineSpeech('मेरा नाम Priya है।', new AbortController().signal)).resolves.toBe(true);
+    expect(jest.mocked(createAudioPlayer)).toHaveBeenLastCalledWith(77, {
+      updateInterval: 100,
+      keepAudioSessionActive: false,
+    });
+
+    expect(canonicalLessonAudioText('मेरा नाम क्रिस है।')).toBe('मेरा नाम क्रिस है।');
+    await expect(playOfflineSpeech('मेरा नाम क्रिस है।', new AbortController().signal)).resolves.toBe(true);
+    expect(jest.mocked(createAudioPlayer)).toHaveBeenLastCalledWith(78, {
+      updateInterval: 100,
+      keepAudioSessionActive: false,
+    });
+
+    expect(canonicalLessonAudioText('मेरा नाम प्रिया है और यह मेरा घर है।')).toBeNull();
+    expect(hasOfflineSpeech('मेरा नाम प्रिया है और यह मेरा घर है।')).toBe(false);
+  });
+
+  it('catches web HTMLAudioElement autoplay rejections cleanly without unhandled rejections', async () => {
+    const autoplayError = Object.assign(
+      new Error("play() failed because the user didn't interact with the document first."),
+      { name: 'NotAllowedError' },
+    );
+    const media = {
+      play: jest.fn(() => Promise.reject(autoplayError)),
+    };
+    mockPlayer.media = media;
+    // Mirror expo-audio AudioPlayerWeb.play(): invokes this.media.play() and discards the returned Promise.
+    mockPlayer.play.mockImplementation(() => {
+      media.play();
+    });
+
+    await expect(playOfflineSpeech('saved phrase', new AbortController().signal)).rejects.toThrow(/interact with the document first/u);
+    expect(mockPlayer.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('catches rejected promises returned directly from player.play()', async () => {
+    mockPlayer.play.mockImplementation(() => Promise.reject(new Error('Autoplay blocked')));
+
+    await expect(playOfflineSpeech('saved phrase', new AbortController().signal)).rejects.toThrow('Autoplay blocked');
+    expect(mockPlayer.release).toHaveBeenCalledTimes(1);
   });
 });

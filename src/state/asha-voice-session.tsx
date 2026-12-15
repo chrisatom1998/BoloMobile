@@ -11,6 +11,8 @@ import { archiveAshaChat } from '@/lib/asha-chat-archive-store';
 import type { AshaSessionEndReason, AshaSessionEvent } from '@/lib/asha-session-log';
 import { ensureAshaSessionLogLoaded, logAshaSessionEvent, logAshaSessionSnapshot, registerLiveCallEnder } from '@/lib/asha-session-log-store';
 import { floatingAshaEnabled } from '@/lib/floating-asha';
+import { createLiveSnapshotReplay, subscribeLiveCorrections, withLiveCorrections } from '@/lib/live-corrections';
+import { finishLiveLineChecks } from '@/lib/live-line-checks';
 import { useAppState } from '@/state/app-state';
 import type { AshaResponseLanguage, ChatMessage } from '@/state/app-state-types';
 
@@ -26,6 +28,8 @@ export type AshaVoiceControls = {
 export type AshaVoiceListeners = {
   onError?: (message: string, details?: RealtimeErrorDetails) => void;
   onConnectionStart?: (signal: AbortSignal) => void | Promise<void>;
+  /** Earlier chat rows a call continuing the current chat sends as context. */
+  getHistory?: () => { role: 'you' | 'asha'; text: string }[] | undefined;
   onSessionEvent?: (event: AshaSessionEvent) => void;
   onTranscriptChange?: (update: RealtimeTranscriptUpdate) => void;
   onTranscriptSnapshot?: (rows: LiveTranscriptRow[]) => void;
@@ -94,16 +98,19 @@ function FloatingAshaBubbleSlot(props: ComponentProps<typeof FloatingAshaBubble>
 }
 
 /**
- * iOS: a separate window above the native tab bar and stack. Elsewhere FullWindowOverlay is a plain
- * in-flow View that would push the bubble below the screen, so use an absolute layer instead.
+ * Only the iOS overlay creates a separate window that needs its own gesture root.
+ * On Android a second full-screen gesture root intercepts the native tab bar.
+ * The bubble itself is absolutely positioned inside the existing app root.
  */
 function FloatingAshaLayer({ children }: PropsWithChildren) {
-  const layer = (
-    <GestureHandlerRootView pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      {children}
-    </GestureHandlerRootView>
+  if (Platform.OS !== 'ios') return <>{children}</>;
+  return (
+    <FullWindowOverlay>
+      <GestureHandlerRootView pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+        {children}
+      </GestureHandlerRootView>
+    </FullWindowOverlay>
   );
-  return Platform.OS === 'ios' ? <FullWindowOverlay>{layer}</FullWindowOverlay> : layer;
 }
 
 function FloatingAshaRouter({ navigateRef }: { navigateRef: MutableRefObject<() => void> }) {
@@ -147,12 +154,27 @@ function AshaVoiceSessionHost({
 
   const persistSnapshot = useCallback((rows: LiveTranscriptRow[]) => {
     const current = appRef.current;
-    const messages = messagesFromRows(rows, current.learnerProfile.responseLanguage);
+    // Corrections Asha reported on this call are saved on the learner line they belong to.
+    const messages = withLiveCorrections(messagesFromRows(rows, current.learnerProfile.responseLanguage));
     const ids = snapshotIdsRef.current;
     current.replaceLiveChatSnapshot(ids.current, messages);
     ids.current = messages.map((message) => message.id);
     if (messages.some((message) => message.role === 'you')) current.markLiveTurn();
   }, []);
+
+  // The Asha screen draws the transcript while it is open; otherwise this host saves it.
+  const routeSnapshot = useCallback((rows: LiveTranscriptRow[]) => {
+    const listener = listenersRef.current?.onTranscriptSnapshot;
+    if (listener) listener(rows);
+    else persistSnapshot(rows);
+  }, [listenersRef, persistSnapshot]);
+  // A correction can arrive after the last transcript change of a call, so redraw
+  // or save this call's latest rows when one does, even with the Asha screen closed.
+  const [snapshotReplay] = useState(() => createLiveSnapshotReplay<LiveTranscriptRow[]>());
+  useEffect(() => subscribeLiveCorrections(() => {
+    const rows = snapshotReplay.current();
+    if (rows) routeSnapshot(rows);
+  }), [routeSnapshot, snapshotReplay]);
 
   const voice = useRealtimeConversation({
     clientId: app.clientId,
@@ -164,8 +186,19 @@ function AshaVoiceSessionHost({
       // this connection can create a new active record.
       await ensureAshaSessionLogLoaded();
       if (signal.aborted) return;
-      await listenersRef.current?.onConnectionStart?.(signal);
+      const start = listenersRef.current?.onConnectionStart;
+      if (start) return start(signal);
+      // A call outside the Asha tab also needs a durable copy of the open
+      // chat before the first caption can replace it.
+      const messages = appRef.current.chatHistory;
+      const saved = messages.length === 0 || await archiveAshaChat(messages);
+      if (signal.aborted) return;
+      if (!saved || messages !== appRef.current.chatHistory || !await appRef.current.clearChatHistory()) {
+        throw new Error('Bolo could not save your previous chat. Please try again.');
+      }
+      snapshotIdsRef.current.current = [];
     },
+    getHistory: () => listenersRef.current?.getHistory?.(),
     onError: (message: string, details?: RealtimeErrorDetails) => listenersRef.current?.onError?.(message, details),
     // This host owns the hook, so it alone writes the session log; the screen only listens.
     onSessionEvent: (event) => {
@@ -175,9 +208,8 @@ function AshaVoiceSessionHost({
     onTranscriptChange: (update) => listenersRef.current?.onTranscriptChange?.(update),
     onTranscriptSnapshot: (rows) => {
       logAshaSessionSnapshot(rows);
-      const listener = listenersRef.current?.onTranscriptSnapshot;
-      if (listener) listener(rows);
-      else persistSnapshot(rows);
+      snapshotReplay.remember(rows);
+      routeSnapshot(rows);
     },
   });
 
@@ -195,21 +227,14 @@ function AshaVoiceSessionHost({
     });
   }, [onVoice, voice.disconnect, voice.finishTurn, voice.isPlaying, voice.microphoneEnabled, voice.startTurn, voice.status]);
 
-  // The Asha screen clears the previous chat when it starts a call. If it is
-  // not listening, clear at the start of the connection — before captions
-  // arrive — and keep whatever was stored once the call is ready.
   useEffect(() => {
     const status = voice.status;
     const previous = previousStatusRef.current;
     previousStatusRef.current = status;
-    if (listenersRef.current) return;
-    const ids = snapshotIdsRef.current;
-    if (status === 'connecting' && previous === 'disconnected') {
-      ids.current = [];
-      // The chat this call replaces moves to Chat history instead of being lost.
-      void archiveAshaChat(appRef.current.chatHistory);
-      void appRef.current.clearChatHistory();
+    if (status === 'disconnected' && previous !== 'disconnected') {
+      finishLiveLineChecks();
     }
+    if (listenersRef.current) return;
     if (previous === 'connecting' && status !== 'connecting' && status !== 'disconnected') {
       observe('voice_connection_succeeded');
       void stopSpeaking();
@@ -228,15 +253,27 @@ function EnabledAshaVoiceSession({ children }: PropsWithChildren) {
   const listenersRef = useRef<AshaVoiceListeners | null>(null);
   const navigateRef = useRef<() => void>(() => {});
   const voiceRef = useRef(voice);
-  const previousStatusRef = useRef<RealtimeVoiceStatus>('disconnected');
+  const aiConsentRef = useRef(app.aiConsent);
+  const canMinimize = Boolean(app.aiConsent && voice && voice.status !== 'disconnected');
+  if (minimized && !canMinimize) {
+    setMinimized(false);
+  }
+  const effectiveMinimized = minimized && canMinimize;
   useEffect(() => {
     voiceRef.current = voice;
   }, [voice]);
+  useEffect(() => {
+    aiConsentRef.current = app.aiConsent;
+  }, [app.aiConsent]);
+  useEffect(() => {
+    if (!canMinimize) minimizedNow.current = false;
+  }, [canMinimize]);
 
   const setListeners = useCallback((listeners: AshaVoiceListeners | null) => {
     listenersRef.current = listeners;
   }, []);
   const minimize = useCallback(() => {
+    if (!aiConsentRef.current || !voiceRef.current || voiceRef.current.status === 'disconnected') return;
     minimizedNow.current = true;
     setMinimized(true);
   }, []);
@@ -251,21 +288,11 @@ function EnabledAshaVoiceSession({ children }: PropsWithChildren) {
     setMinimized(false);
   }, []);
 
-  useEffect(() => {
-    const status = voice?.status ?? 'disconnected';
-    const previous = previousStatusRef.current;
-    previousStatusRef.current = status;
-    if (previous !== 'disconnected' && status === 'disconnected' && minimizedNow.current) {
-      minimizedNow.current = false;
-      setMinimized(false);
-    }
-  }, [voice?.status]);
-
   const value = useMemo<AshaVoiceSession>(() => {
     if (!ready) return inactiveSession;
     return {
       available: true,
-      minimized,
+      minimized: effectiveMinimized,
       status: voice?.status ?? 'disconnected',
       isPlaying: voice?.isPlaying ?? false,
       voice,
@@ -275,7 +302,7 @@ function EnabledAshaVoiceSession({ children }: PropsWithChildren) {
       endSession,
       setListeners,
     };
-  }, [endSession, expand, minimized, minimize, ready, setListeners, snapshotIds, voice]);
+  }, [effectiveMinimized, endSession, expand, minimize, ready, setListeners, snapshotIds, voice]);
 
   return (
     <AshaVoiceSessionContext.Provider value={value}>
@@ -283,7 +310,7 @@ function EnabledAshaVoiceSession({ children }: PropsWithChildren) {
         {children}
         {ready ? <AshaVoiceSessionHost listenersRef={listenersRef} onVoice={setVoice} snapshotIds={snapshotIds} /> : null}
         {ready ? <FloatingAshaRouter navigateRef={navigateRef} /> : null}
-        {ready && minimized ? (
+        {ready && effectiveMinimized ? (
           // iOS: a separate window above the native tab bar and stack, so the bubble stays on top
           // across tab switches and receives its own touches. It needs its own gesture root.
           <FloatingAshaLayer>

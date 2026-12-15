@@ -15,12 +15,16 @@ tags:
       microphone: deny
 - runFlow: ../subflows/enter-development-build.yaml
 - assertVisible: "Hear this"
+- tapOn:
+    id: "onboarding-reply-thanks"
+- assertVisible: "Try .Namaste. to say hello."
+- runFlow: ../subflows/quick-tour.yaml
+- assertVisible: "Try .Namaste. to say hello."
 - runFlow: ../subflows/complete-onboarding.yaml
-# PR screenshots only: optional steps, then back to the collapsed card.
+# Check both lesson actions on the first Today screen.
 - runFlow: ../subflows/today-screenshots.yaml
 - tapOn: "Asha"
-# The CI build has no live URL, so Talk with Asha is hidden and Type to Asha
-# opens the same consent sheet. The invite sits above that button. VoiceOver
+# Type to Asha opens the consent sheet with or without a live URL. VoiceOver
 # hears "Asha says:" plus the line, and scrolling the button to 80% visible
 # pushes that line off the top.
 - assertVisible: ".*Greet me like a neighbor and tell me your name.*"
@@ -34,16 +38,16 @@ tags:
     timeout: 45000
 - assertVisible: "Type to Asha"
 - tapOn: "Type to Asha"
-- assertVisible: "Before your first live conversation"
+- assertVisible: "Before chatting with Asha"
 - scrollUntilVisible:
     element:
-      text: "Enable live practice"
+      text: "Enable Asha coaching"
     direction: DOWN
     speed: 60
     visibilityPercentage: 80
     centerElement: false
     timeout: 45000
-- assertVisible: "Enable live practice"
+- assertVisible: "Enable Asha coaching"
 - stopApp
 - launchApp:
     arguments:
@@ -66,6 +70,12 @@ tags:
 - tapOn:
     optional: true
     id: "today-settings"
+- assertVisible: "Learning preferences"
+- tapOn:
+    id: "settings-tour"
+- assertVisible: "Hear it first"
+- tapOn:
+    id: "tutorial-close"
 - assertVisible: "Learning preferences"
 - scrollUntilVisible:
     element:

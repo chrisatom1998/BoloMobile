@@ -1,7 +1,11 @@
 import { lessonPlans, type LessonPlan } from '@/data/lesson-plans';
+import { getScene } from '@/data/scenes';
+import { lessonCheckpoint } from '@/lib/lesson-parts';
 import type { LearnerProfile, SceneProgress } from '@/state/app-state-types';
 
-type PathProfile = Pick<LearnerProfile, 'level' | 'primaryGoal'> | null | undefined;
+type PathProfile = Pick<LearnerProfile, 'level' | 'primaryGoal' | 'focusPlanId'> | null | undefined;
+
+const hasLessonLeft = (plan: LessonPlan, sceneProgress: Record<string, SceneProgress>) => plan.lessonIds.some((lessonId) => (sceneProgress[lessonId]?.completions ?? 0) === 0);
 
 /** The guided plan that matches each onboarding answer to "What matters most?". */
 const goalPlanIds: Record<LearnerProfile['primaryGoal'], string> = {
@@ -32,13 +36,25 @@ export type LessonSelection = {
   plan: LessonPlan;
 };
 
-/** The unfinished lesson the learner was most recently partway through, if any. */
-export function inProgressLesson(sceneProgress: Record<string, SceneProgress>): { lessonId: string; plan: LessonPlan } | undefined {
-  return lessonPlans
+/**
+ * The plan the learner picked from Today's Plans sheet. It leads the path for as long as it has a
+ * lesson left; once it is finished the path carries on in its usual order.
+ */
+export function focusedLessonPlan(sceneProgress: Record<string, SceneProgress>, profile: PathProfile): LessonPlan | undefined {
+  const plan = profile?.focusPlanId ? lessonPlans.find((candidate) => candidate.id === profile.focusPlanId) : undefined;
+  return plan && hasLessonLeft(plan, sceneProgress) ? plan : undefined;
+}
+
+/** The unfinished lesson the learner was most recently partway through, if any. `plans` narrows where to look. */
+export function inProgressLesson(sceneProgress: Record<string, SceneProgress>, plans: LessonPlan[] = lessonPlans): { lessonId: string; plan: LessonPlan } | undefined {
+  return plans
     .flatMap((plan) => plan.lessonIds.map((lessonId) => ({ lessonId, plan })))
     .filter(({ lessonId }) => {
       const progress = sceneProgress[lessonId];
-      return (progress?.completions ?? 0) === 0 && (progress?.lastBeatIndex ?? 0) > 0;
+      // The first answer can be saved at index zero. A later index alone may
+      // belong to an older lesson that can no longer resume there.
+      if (!progress?.attempt || progress.completions > 0) return false;
+      return lessonCheckpoint(getScene(lessonId), progress)?.started === true;
     })
     .reduce<{ lessonId: string; plan: LessonPlan } | undefined>((selected, candidate) => {
       if (!selected) return candidate;
@@ -50,19 +66,18 @@ export function inProgressLesson(sceneProgress: Record<string, SceneProgress>): 
     }, undefined);
 }
 
-/** The plan the learner is on now: the one they are partway through, else the first unfinished plan on their path. */
+/** The plan the learner is on now: the one they picked, else the one they are partway through, else the first unfinished plan on their path. */
 export function currentLessonPlan(sceneProgress: Record<string, SceneProgress>, profile: PathProfile): LessonPlan {
-  const ordered = orderedLessonPlans(profile);
-  return inProgressLesson(sceneProgress)?.plan
-    ?? ordered.find((plan) => plan.lessonIds.some((lessonId) => (sceneProgress[lessonId]?.completions ?? 0) === 0))
-    ?? ordered[ordered.length - 1]!;
+  return selectNextLesson(sceneProgress, profile).plan;
 }
 
 /** One rule for "what lesson is next", shared by Today, Phrases, Progress and Lesson plans. */
 export function selectNextLesson(sceneProgress: Record<string, SceneProgress>, profile: PathProfile): LessonSelection {
-  const resumed = inProgressLesson(sceneProgress);
+  // A picked plan wins over a lesson left half done in another plan, or picking it would change nothing.
+  const focused = focusedLessonPlan(sceneProgress, profile);
+  const resumed = inProgressLesson(sceneProgress, focused ? [focused] : lessonPlans);
   const ordered = orderedLessonPlans(profile);
-  const incompletePlan = ordered.find((plan) => plan.lessonIds.some((lessonId) => (sceneProgress[lessonId]?.completions ?? 0) === 0));
+  const incompletePlan = focused ?? ordered.find((plan) => hasLessonLeft(plan, sceneProgress));
   const plan = resumed?.plan ?? incompletePlan ?? ordered[ordered.length - 1]!;
   const lessonId = resumed?.lessonId
     ?? plan.lessonIds.find((id) => (sceneProgress[id]?.completions ?? 0) === 0)

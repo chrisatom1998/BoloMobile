@@ -42,7 +42,7 @@ export function AskAshaSection({
                         onPress={confirmClearChat}
                         style={[styles.clearChatButton, clearChatDisabled && styles.disabled]}
                       >
-                        <Trash2 color={colors.gold} size={17} />
+                        <Trash2 color={colors.brandText} size={17} />
                         <Text style={styles.secondaryActionText}>Clear chat</Text>
                       </Pressable>
                     ) : null}
@@ -56,7 +56,7 @@ export function AskAshaSection({
                         onPress={() => void startNewChat()}
                         style={[styles.clearChatButton, clearChatDisabled && styles.disabled]}
                       >
-                        <SquarePen color={colors.gold} size={17} />
+                        <SquarePen color={colors.brandText} size={17} />
                         <Text style={styles.secondaryActionText}>New chat</Text>
                       </Pressable>
                     ) : null}
@@ -67,7 +67,7 @@ export function AskAshaSection({
                   <View style={styles.queuedReports} testID="queued-reports">
                     <Text accessibilityRole="header" style={styles.queuedReportsTitle}>Reports waiting to send</Text>
                     {unassociatedReports.map((entry) => (
-                      <QueuedReportRow entry={entry} key={entry.id} onDiscard={discardReport} onRetry={retryReport} tone="dark" />
+                      <QueuedReportRow entry={entry} key={entry.id} onDiscard={discardReport} onRetry={retryReport} tone="light" />
                     ))}
                   </View>
                 ) : null}

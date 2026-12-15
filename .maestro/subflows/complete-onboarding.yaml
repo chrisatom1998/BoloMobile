@@ -22,8 +22,12 @@ appId: com.bolo.hindi
     visible:
       id: "scene-close"
     timeout: 15000
+# The lesson header becomes accessible before the incoming screen finishes sliding in.
+- waitForAnimationToEnd:
+    timeout: 5000
 - tapOn:
     id: "scene-close"
 - extendedWaitUntil:
-    visible: "Namaste"
+    visible:
+      id: "today-settings"
     timeout: 15000

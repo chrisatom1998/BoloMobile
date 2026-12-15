@@ -59,7 +59,7 @@ describe('RootLayout native splash hand-off', () => {
     expect(hideSplashMock).toHaveBeenCalledTimes(1);
 
     await screen.rerender(<RootLayout />);
-    screen.unmount();
+    await screen.unmount();
     await render(<RootLayout />);
     expect(hideSplashMock).toHaveBeenCalledTimes(1);
   });

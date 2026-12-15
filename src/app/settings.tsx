@@ -3,23 +3,25 @@ import { useRouter, type Href } from 'expo-router';
 import { Activity, ArchiveRestore, Bell, ChevronRight, DatabaseBackup, ExternalLink, FileDown, FileText, Languages, LifeBuoy, LockKeyhole, ShieldCheck, Sparkles, Trash2 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AiConsentGate } from '@/components/ai-consent-gate';
+import { BoloTutorial } from '@/components/bolo-tutorial';
 import { SegmentedControl } from '@/components/segmented-control';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { showAppAlert } from '@/lib/app-alert';
 import { openPublicPage, type PublicPage } from '@/lib/public-pages';
 import { observe } from '@/lib/observability';
-import { applyRestoredReminder, cancelOtherPracticeReminders, cancelPracticeReminder, clearAllPracticeReminders, NotificationPermissionError, schedulePracticeReminder } from '@/lib/practice-reminder';
+import { applyRestoredReminder, cancelOtherPracticeReminders, cancelPracticeReminder, NotificationPermissionError, schedulePracticeReminder, supportsPracticeReminders } from '@/lib/practice-reminder';
 import { parseProgressBackup, progressBackupFileName, serializeProgressBackup, type ProgressBackup } from '@/lib/progress-backup';
 import { pickProgressBackupText, ProgressBackupFileError, shareProgressBackup } from '@/lib/progress-backup-file';
+import { pronunciationForBackup } from '@/lib/pronunciation-progress-store';
 import { DEFAULT_MOTION_PREFERENCE, defaultLearnerProfile, defaultReminderSettings } from '@/lib/storage';
-import { syncOutbox } from '@/lib/sync-outbox';
-import { deleteMobileData } from '@/services/bolo-api';
+import { deleteBoloData, deletionInProgress, useDeletionInProgress } from '@/lib/data-deletion';
 import { useAppState } from '@/state/app-state';
 import type { MotionPreference, ReminderSettings } from '@/state/app-state-types';
-import { makeStyles, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
+import { makeStyles, radius, spacing, useSharedStyles, useTheme, type, buttons, lift } from '@/theme';
 
 export function formatReminderTime(hour: number, minute = 0) {
   const normalizedHour = Math.min(23, Math.max(0, Math.round(hour)));
@@ -27,20 +29,65 @@ export function formatReminderTime(hour: number, minute = 0) {
   return `${normalizedHour % 12 || 12}:${String(normalizedMinute).padStart(2, '0')} ${normalizedHour >= 12 ? 'PM' : 'AM'}`;
 }
 
-/** Morning, lunch, and evening choices; a time restored from a backup stays listed so it still shows as selected. */
+/** Morning, lunch, and evening choices; a non-preset time from a lesson offer or backup stays listed with its exact minutes. */
 const reminderPresetHours = [7, 9, 12, 18, 19, 20, 21] as const;
-function reminderHours(savedHour?: number) {
-  const hours: number[] = [...reminderPresetHours];
-  if (savedHour !== undefined && !hours.includes(savedHour)) hours.push(savedHour);
-  return hours.sort((a, b) => a - b);
+
+type ReminderTimeOption = { hour: number; minute: number; value: string };
+
+function normalizeReminderClock(hour: number, minute = 0) {
+  return {
+    hour: Math.min(23, Math.max(0, Math.round(hour))),
+    minute: Math.min(59, Math.max(0, Math.round(minute))),
+  };
 }
 
-const motionDescriptions: Record<MotionPreference, string> = {
-  system: Platform.OS === 'android' ? 'Follows your phone’s Remove animations setting.' : 'Follows your iPhone’s Reduce Motion setting.',
+function reminderTimeValue(hour: number, minute = 0) {
+  const normalized = normalizeReminderClock(hour, minute);
+  return `${normalized.hour}:${normalized.minute}`;
+}
+
+function reminderTimeOptions(saved?: { hour: number; minute: number }): ReminderTimeOption[] {
+  const slots: ReminderTimeOption[] = reminderPresetHours.map((hour) => ({
+    hour,
+    minute: 0,
+    value: reminderTimeValue(hour, 0),
+  }));
+  if (saved) {
+    const normalized = normalizeReminderClock(saved.hour, saved.minute);
+    const value = reminderTimeValue(normalized.hour, normalized.minute);
+    if (!slots.some((slot) => slot.value === value)) {
+      slots.push({ ...normalized, value });
+    }
+  }
+  return slots.sort((a, b) => (a.hour * 60 + a.minute) - (b.hour * 60 + b.minute));
+}
+
+function parseReminderTimeValue(value: string): { hour: number; minute: number } | undefined {
+  if (value === 'off') return undefined;
+  const [hourPart, minutePart = '0'] = value.split(':');
+  return normalizeReminderClock(Number(hourPart), Number(minutePart));
+}
+
+const motionDescriptions: Record<Exclude<MotionPreference, 'system'>, string> = {
   gentle: 'Uses calm, short transitions. This is Bolo’s default.',
   lively: 'Adds more movement to progress, feedback, captions, and the voice orb.',
   reduced: 'Turns off nonessential movement.',
 };
+
+function motionDescription(preference: MotionPreference) {
+  if (preference === 'system') {
+    if (Platform.OS === 'android') return 'Follows your Android device’s Remove animations setting.';
+    if (Platform.OS === 'web') return 'Follows your browser or system’s Reduce Motion setting.';
+    return 'Follows your iPhone’s Reduce Motion setting.';
+  }
+  return motionDescriptions[preference];
+}
+
+function motionPriorityCopy() {
+  if (Platform.OS === 'android') return 'Your Android device’s Remove animations setting always takes priority.';
+  if (Platform.OS === 'web') return 'Your browser or system’s Reduce Motion setting always takes priority.';
+  return 'Your iPhone’s Reduce Motion setting always takes priority.';
+}
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -48,27 +95,29 @@ export default function SettingsScreen() {
   const { colors } = useTheme();
   const sharedStyles = useSharedStyles();
   const styles = useStyles();
+  const insets = useSafeAreaInsets();
   const { fontScale, width: windowWidth } = useWindowDimensions();
   const largeTextLayout = useLargeTextLayout();
   const { aiConsent, clearAllData, clientId, setAiConsent } = state;
   const learnerProfile = state.learnerProfile ?? { ...defaultLearnerProfile(), completed: true };
   const reminder = state.reminder ?? defaultReminderSettings();
+  const remindersSupported = supportsPracticeReminders();
   const motionPreference = state.motionPreference ?? DEFAULT_MOTION_PREFERENCE;
   const stackMotionPreferences = fontScale >= 1.2 || windowWidth < 360;
   const { restoreProgress, setGoal, setMotionPreference, setReminder, updateLearnerProfile } = state;
-  const [deleting, setDeleting] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const deleting = useDeletionInProgress();
   const [withdrawing, setWithdrawing] = useState(false);
   const [savingReminder, setSavingReminder] = useState(false);
   const [backupBusy, setBackupBusy] = useState<'export' | 'restore' | null>(null);
   const backupInFlightRef = useRef(false);
   const mountedRef = useRef(true);
-  const deletionRef = useRef<AbortController | null>(null);
-  const deletionInFlightRef = useRef(false);
+  const savingReminderRef = useRef(false);
   const withdrawalInFlightRef = useRef(false);
 
-  useEffect(() => () => {
-    mountedRef.current = false;
-    deletionRef.current?.abort();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
   }, []);
 
   function withdraw() {
@@ -105,80 +154,21 @@ export default function SettingsScreen() {
     });
   }
 
-  async function performDeletion() {
-    if (deletionInFlightRef.current) return;
-    deletionInFlightRef.current = true;
-    setDeleting(true);
-    const controller = new AbortController();
-    const oldClientId = clientId;
-    deletionRef.current = controller;
-    try {
-      let serverError: unknown;
-      try {
-        // Drop queued reports before asking the server to delete: otherwise a retry could
-        // file one after the deletion (a successful request wakes the outbox), recreating
-        // a report the learner just deleted. clear() blocks sending synchronously; if its
-        // storage removal fails, sending stays blocked and clearAllData() retries it.
-        void syncOutbox.clear().catch((error: unknown) => {
-          console.warn('Bolo could not clear queued reports before deletion.', error);
-        });
-        await deleteMobileData(oldClientId, controller.signal);
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        serverError = error;
-      }
-      if (controller.signal.aborted) return;
-      try {
-        await clearAllPracticeReminders();
-      } catch (error) {
-        console.warn('Bolo could not clear every practice reminder before deletion.', error);
-      }
-      if (controller.signal.aborted) return;
-      try {
-        await clearAllData();
-        if (mountedRef.current) {
-          if (serverError) {
-            // Keep the pre-wipe id in the warning so support can locate the old server copy after clearAllData rotates it.
-            showAppAlert('Deleted from this device', `Your data on this device was deleted. Bolo couldn’t reach the server, so your reports may still be stored there. To have them deleted, contact support with this old app ID: ${oldClientId}.`);
-          } else {
-            showAppAlert('Bolo data deleted', 'Stored reports and data on this device were deleted. Bolo created a new random app identifier.');
-          }
-        }
-      } catch (error) {
-        if (mountedRef.current) {
-          const localMessage = error instanceof Error ? error.message : 'Bolo could not delete all data from this device. Check available storage and try again.';
-          // clearAllData can rotate the id before it throws, so a retry would use the new id.
-          // When the server copy was not deleted, keep the old id in front of the learner for support.
-          showAppAlert(
-            'Could not delete data',
-            serverError
-              ? `${localMessage} Bolo also couldn’t reach the server, so your reports may still be stored there. To have them deleted, contact support with this old app ID: ${oldClientId}.`
-              : localMessage,
-          );
-        }
-      }
-    } finally {
-      if (deletionRef.current === controller) {
-        deletionRef.current = null;
-        deletionInFlightRef.current = false;
-      }
-      if (mountedRef.current) setDeleting(false);
-    }
-  }
-
   function confirmDeletion() {
+    if (backupInFlightRef.current || deletionInProgress()) return;
     showAppAlert(
       'Delete your Bolo data?',
       'This permanently deletes reports tied to this installation, recent Asha chat history, saved phrases, practice progress, your consent choice, and the current random app identifier. Data on this device is deleted even if Bolo can’t reach the server.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete data', style: 'destructive', onPress: () => void performDeletion() },
+        { text: 'Delete data', style: 'destructive', onPress: () => { if (!backupInFlightRef.current) void deleteBoloData(clientId, clearAllData); } },
       ],
     );
   }
 
-  async function changeReminder(hour?: number) {
-    if (savingReminder) return;
+  async function changeReminder(hour?: number, minute = 0) {
+    if (!remindersSupported || savingReminderRef.current) return;
+    savingReminderRef.current = true;
     setSavingReminder(true);
     try {
       // The current notification is only cancelled once the new setting is
@@ -201,7 +191,9 @@ export default function SettingsScreen() {
         return;
       }
       // Schedule the new time alongside the current notification rather than replacing it.
-      const next = await schedulePracticeReminder({ ...reminder, notificationId: null }, hour);
+      const next = minute
+        ? await schedulePracticeReminder({ ...reminder, notificationId: null }, hour, minute)
+        : await schedulePracticeReminder({ ...reminder, notificationId: null }, hour);
       if (!(await setReminder(next).catch(() => false))) {
         await cancelPracticeReminder(next).catch(() => undefined);
         return;
@@ -220,15 +212,21 @@ export default function SettingsScreen() {
         throw new Error('A second reminder may still be scheduled. Check your reminders and try again.');
       }
     } catch (error) {
-      if (error instanceof NotificationPermissionError) {
-        showAppAlert('Could not update reminder', error.message, [
-          { text: 'Not now', style: 'cancel' },
-          { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } },
-        ]);
-      } else {
-        showAppAlert('Could not update reminder', error instanceof Error ? error.message : 'Try again from system settings.');
+      if (mountedRef.current) {
+        if (error instanceof NotificationPermissionError) {
+          const actions = Platform.OS === 'web'
+            ? [{ text: 'OK', style: 'cancel' as const }]
+            : [
+                { text: 'Not now', style: 'cancel' as const },
+                { text: 'Open Settings', onPress: () => { void Linking.openSettings().catch(() => {}); } },
+              ];
+          showAppAlert('Could not update reminder', error.message, actions);
+        } else {
+          showAppAlert('Could not update reminder', error instanceof Error ? error.message : 'Try again from system settings.');
+        }
       }
     } finally {
+      savingReminderRef.current = false;
       if (mountedRef.current) setSavingReminder(false);
     }
   }
@@ -238,11 +236,15 @@ export default function SettingsScreen() {
   }
 
   async function exportProgress() {
-    if (backupInFlightRef.current) return;
+    if (backupInFlightRef.current || deletionInProgress()) return;
     backupInFlightRef.current = true;
     setBackupBusy('export');
     try {
-      await shareProgressBackup(serializeProgressBackup({ ...state, reminder }), progressBackupFileName());
+      const pronunciationProgress = await pronunciationForBackup().catch(() => {
+        throw new ProgressBackupFileError('Bolo could not read your pronunciation scores. Try again in a moment.');
+      });
+      if (!mountedRef.current) return;
+      await shareProgressBackup(serializeProgressBackup({ ...state, reminder, pronunciationProgress }), progressBackupFileName());
     } catch (error) {
       if (mountedRef.current) {
         showAppAlert('Could not export progress', backupErrorMessage(error, 'Bolo could not open the share sheet. Try again in a moment.'));
@@ -254,7 +256,7 @@ export default function SettingsScreen() {
   }
 
   async function chooseBackup() {
-    if (backupInFlightRef.current) return;
+    if (backupInFlightRef.current || deletionInProgress()) return;
     backupInFlightRef.current = true;
     setBackupBusy('restore');
     let backup: ProgressBackup | null = null;
@@ -283,7 +285,7 @@ export default function SettingsScreen() {
     const exported = new Date(backup.exportedAt).toLocaleDateString();
     showAppAlert(
       'Replace progress on this device?',
-      `Restoring the backup from ${exported} replaces the saved phrases, reviews, lesson progress, streaks, goal, and learning preferences on this device. Your AI consent choice and Asha chat history are not changed.`,
+      `Restoring the backup from ${exported} replaces the saved phrases, reviews, lesson progress, ${backup.data.pronunciationProgress ? 'pronunciation scores, ' : ''}streaks, goal, and learning preferences on this device. Your AI consent choice and Asha chat history are not changed.`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Restore', style: 'destructive', onPress: () => void performRestore(backup) },
@@ -308,7 +310,7 @@ export default function SettingsScreen() {
   }
 
   async function performRestore(backup: ProgressBackup) {
-    if (backupInFlightRef.current) return;
+    if (backupInFlightRef.current || deletionInProgress()) return;
     backupInFlightRef.current = true;
     setBackupBusy('restore');
     try {
@@ -337,13 +339,25 @@ export default function SettingsScreen() {
   }
 
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} style={sharedStyles.screen}>
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={[styles.content, Platform.OS === 'android' && { paddingBottom: spacing.xxl + insets.bottom }]}
+      style={sharedStyles.screen}
+      testID="settings-scroll"
+    >
+      {/* Remeasure Settings text after a size change without remounting the tour, consent sheet or controls. */}
+      {tourOpen ? <BoloTutorial onClose={() => setTourOpen(false)} scriptPreference={learnerProfile.scriptPreference} /> : null}
+      <Pressable accessibilityRole="button" accessibilityLabel="Quick tour" onPress={() => setTourOpen(true)} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]} testID="settings-tour">
+        <View style={styles.icon}><LifeBuoy color={colors.brandText} size={22} /></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Quick tour</Text><Text style={styles.body}>Try a Hindi phrase and find your way around Bolo.</Text></View>
+        <ChevronRight color={colors.muted} size={20} />
+      </Pressable>
       <View style={styles.card}>
         <View style={[styles.row, largeTextLayout && styles.rowLarge]} testID="settings-learning-row">
           <View style={styles.icon}><Languages color={colors.ink} size={22} /></View>
-          <View style={[styles.copy, largeTextLayout && styles.copyLarge]} testID="settings-learning-copy"><Text accessibilityRole="header" style={styles.title}>Learning preferences</Text><Text style={styles.body}>Control script, Asha’s default reply language, and your daily goal</Text></View>
+          <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]} testID="settings-learning-copy"><Text accessibilityRole="header" style={styles.title}>Learning preferences</Text><Text style={styles.body}>Control script, Asha’s default reply language, and your daily goal</Text></View>
         </View>
-        <Text style={styles.choiceLabel}>Hindi display</Text>
+        <Text key={`script-${fontScale}`} style={styles.choiceLabel}>Hindi display</Text>
         <SegmentedControl
           accessibilityLabel="Hindi display preference"
           onValueChange={(scriptPreference) => updateLearnerProfile({ scriptPreference })}
@@ -355,7 +369,7 @@ export default function SettingsScreen() {
           stackedAtLargeText
           value={learnerProfile.scriptPreference}
         />
-        <Text style={styles.choiceLabel}>Asha replies</Text>
+        <Text key={`reply-${fontScale}`} style={styles.choiceLabel}>Asha replies</Text>
         <SegmentedControl
           accessibilityLabel="Asha reply language preference"
           onValueChange={(responseLanguage) => updateLearnerProfile({ responseLanguage })}
@@ -366,7 +380,7 @@ export default function SettingsScreen() {
           stackedAtLargeText
           value={learnerProfile.responseLanguage}
         />
-        <Text style={styles.choiceLabel}>Daily practice goal</Text>
+        <Text key={`goal-${fontScale}`} style={styles.choiceLabel}>Daily practice goal</Text>
         <SegmentedControl
           accessibilityLabel="Daily practice goal"
           onValueChange={(minutes) => setGoal(Number(minutes) as 5 | 10 | 15)}
@@ -379,15 +393,15 @@ export default function SettingsScreen() {
           testID="settings-daily-goal"
           value={String(state.goal ?? 10) as '5' | '10' | '15'}
         />
-        <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/onboarding', params: { mode: 'recalibrate' } })} style={styles.secondaryButton}><Text style={styles.secondaryText}>Recalibrate my plan</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/onboarding', params: { mode: 'recalibrate' } })} style={styles.secondaryButton}><Text key={fontScale} style={styles.secondaryText}>Recalibrate my plan</Text></Pressable>
       </View>
 
       <View style={styles.card}>
         <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
           <View style={styles.icon}><Sparkles color={colors.forest} size={22} /></View>
-          <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Motion</Text><Text style={styles.body}>Gentle movement, or almost none</Text></View>
+          <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Motion</Text><Text style={styles.body}>Gentle movement, or almost none</Text></View>
         </View>
-        <Text style={styles.choiceLabel}>Animation style</Text>
+        <Text key={`motion-${fontScale}`} style={styles.choiceLabel}>Animation style</Text>
         <SegmentedControl
           accessibilityLabel="Movement preference"
           columnCount={2}
@@ -405,40 +419,46 @@ export default function SettingsScreen() {
           testID="motion-preference-control"
           value={motionPreference}
         />
-        <Text accessibilityLiveRegion="polite" style={styles.detail}>{motionDescriptions[motionPreference]}</Text>
-        <Text style={styles.motionPriority}>{Platform.OS === 'android' ? 'Your phone’s Remove animations setting always takes priority.' : 'Your iPhone’s Reduce Motion setting always takes priority.'}</Text>
+        <Text key={`description-${fontScale}`} accessibilityLiveRegion="polite" style={styles.detail}>{motionDescription(motionPreference)}</Text>
+        <Text key={`priority-${fontScale}`} style={styles.motionPriority}>{motionPriorityCopy()}</Text>
       </View>
 
-      <View style={styles.card}>
-        <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
-        <View style={styles.icon}><Bell color={colors.brand} size={22} /></View>
-          <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Practice reminder</Text><Text style={styles.body}>{reminder.enabled ? `Daily at ${formatReminderTime(reminder.hour, reminder.minute)}` : 'Off · reminders stay on this device'}</Text></View>
+      {remindersSupported ? (
+        <View style={styles.card}>
+          <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
+          <View style={styles.icon}><Bell color={colors.brand} size={22} /></View>
+            <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Practice reminder</Text><Text style={styles.body}>{reminder.enabled ? `Daily at ${formatReminderTime(reminder.hour, reminder.minute)}` : 'Off · reminders stay on this device'}</Text></View>
+          </View>
+          <SegmentedControl
+            accessibilityLabel="Practice reminder time"
+            columnCount={2}
+            compact
+            disabled={savingReminder}
+            disabledHint="Bolo is updating your reminder."
+            onValueChange={(next) => {
+              const parsed = parseReminderTimeValue(next);
+              void changeReminder(parsed?.hour, parsed?.minute);
+            }}
+            options={[
+              { label: 'Off', value: 'off' },
+              ...reminderTimeOptions(reminder.enabled ? { hour: reminder.hour, minute: reminder.minute } : undefined)
+                .map(({ hour, minute, value }) => ({ label: formatReminderTime(hour, minute), value })),
+            ]}
+            stackedAtLargeText
+            testID="practice-reminder-control"
+            value={reminder.enabled ? reminderTimeValue(reminder.hour, reminder.minute) : 'off'}
+          />
         </View>
-        <SegmentedControl
-          accessibilityLabel="Practice reminder time"
-          columnCount={2}
-          compact
-          disabled={savingReminder}
-          disabledHint="Bolo is updating your reminder."
-          onValueChange={(next) => void changeReminder(next === 'off' ? undefined : Number(next))}
-          options={[
-            { label: 'Off', value: 'off' },
-            ...reminderHours(reminder.enabled ? reminder.hour : undefined).map((hour) => ({ label: formatReminderTime(hour), value: String(hour) })),
-          ]}
-          stackedAtLargeText
-          testID="practice-reminder-control"
-          value={reminder.enabled ? String(reminder.hour) : 'off'}
-        />
-      </View>
+      ) : null}
 
       {aiConsent ? (
         <View style={styles.card}>
           <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
             <View style={styles.icon}><ShieldCheck color={colors.forest} size={22} /></View>
-            <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>AI coaching consent</Text><Text style={styles.body}>Enabled for the current privacy notice</Text></View>
+            <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>AI coaching consent</Text><Text style={styles.body}>Enabled for the current privacy notice</Text></View>
           </View>
-          <Text style={styles.detail}>After consent, Listen text, typed messages, active live voice turns, and pronunciation recordings are processed by Bolo&apos;s backend and OpenAI for AI speech, transcription, or coaching.</Text>
-          <Pressable accessibilityRole="button" accessibilityState={{ disabled: withdrawing }} disabled={withdrawing} onPress={withdraw} style={[styles.destructiveButton, withdrawing && styles.disabled]}><Trash2 color={colors.danger} size={18} /><Text style={styles.destructiveText}>{withdrawing ? 'Saving…' : 'Withdraw consent'}</Text></Pressable>
+          <Text key={fontScale} style={styles.detail}>After consent, Listen text, typed messages, active live voice turns, and pronunciation recordings are processed by Bolo&apos;s backend and OpenAI for AI speech, transcription, or coaching.</Text>
+          <Pressable accessibilityRole="button" accessibilityState={{ disabled: withdrawing }} disabled={withdrawing} onPress={withdraw} style={[styles.destructiveButton, withdrawing && styles.disabled]}><Trash2 color={colors.danger} size={18} /><Text key={fontScale} style={styles.destructiveText}>{withdrawing ? 'Saving…' : 'Withdraw consent'}</Text></Pressable>
         </View>
       ) : (
         <AiConsentGate compact={{ body: 'Asha coaching is off. Lessons, reviews and saved-phrase audio all work offline without it.', label: 'Review and turn on Asha coaching' }}><View /></AiConsentGate>
@@ -446,64 +466,64 @@ export default function SettingsScreen() {
 
       <Pressable accessibilityRole="button" onPress={() => router.push('/privacy')} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]} testID="settings-privacy-link">
         <View style={styles.icon}><LockKeyhole color={colors.ink} size={22} /></View>
-        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Privacy & data use</Text><Text style={styles.body}>Read the in-app data summary</Text></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Privacy & data use</Text><Text style={styles.body}>Read the in-app data summary</Text></View>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
 
       <Pressable accessibilityRole="link" onPress={() => openPage('privacy', 'Privacy Policy')} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]}>
         <View style={styles.icon}><ExternalLink color={colors.ink} size={22} /></View>
-        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Public Privacy Policy</Text><Text style={styles.body}>Open the current policy on the web</Text></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Public Privacy Policy</Text><Text style={styles.body}>Open the current policy on the web</Text></View>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
 
       <Pressable accessibilityRole="link" onPress={() => openPage('support', 'Support')} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]}>
         <View style={styles.icon}><LifeBuoy color={colors.ink} size={22} /></View>
-        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Support</Text><Text style={styles.body}>Get help or make a privacy request</Text></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Support</Text><Text style={styles.body}>Get help or make a privacy request</Text></View>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
 
       <Pressable accessibilityRole="link" onPress={() => openPage('terms', 'Terms of Use')} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]}>
         <View style={styles.icon}><FileText color={colors.ink} size={22} /></View>
-        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Terms of Use</Text><Text style={styles.body}>Read Bolo&apos;s public terms</Text></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Terms of Use</Text><Text style={styles.body}>Read Bolo&apos;s public terms</Text></View>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
 
       <Pressable accessibilityRole="button" onPress={() => router.push('/diagnostics' as Href)} style={[styles.linkCard, largeTextLayout && styles.linkCardLarge]}>
         <View style={styles.icon}><Activity color={colors.ink} size={22} /></View>
-        <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Diagnostics for support</Text><Text style={styles.body}>Simple counts that help us fix problems. Stays on this phone.</Text></View>
+        <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text style={styles.title}>Diagnostics for support</Text><Text style={styles.body}>Simple counts that help us fix problems. Stays on this phone.</Text></View>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
 
       <View style={styles.card} testID="settings-progress-backup">
         <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
           <View style={styles.icon}><ArchiveRestore color={colors.forest} size={22} /></View>
-          <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Progress backup</Text><Text style={styles.body}>Keep your progress when you change phones</Text></View>
+          <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Progress backup</Text><Text style={styles.body}>Keep your progress when you change phones</Text></View>
         </View>
-        <Text style={styles.detail}>Export saves your plan, saved phrases, reviews, lesson progress, streaks, and reminder time to a file you choose where to keep. It does not include your random app identifier, AI consent choice, or Asha chat history. The file is not encrypted.</Text>
+        <Text key={fontScale} style={styles.detail}>Export saves your plan, saved phrases, reviews, lesson progress, streaks, and reminder time to a file you choose where to keep. It does not include your random app identifier, AI consent choice, or Asha chat history. The file is not encrypted.</Text>
         <View style={[styles.buttonRow, largeTextLayout && styles.buttonRowLarge]}>
           <Pressable
             accessibilityHint="Opens the share sheet to save a backup file"
             accessibilityLabel="Export progress"
             accessibilityRole="button"
-            accessibilityState={{ disabled: backupBusy !== null, busy: backupBusy === 'export' }}
-            disabled={backupBusy !== null}
+            accessibilityState={{ disabled: deleting || backupBusy !== null, busy: backupBusy === 'export' }}
+            disabled={deleting || backupBusy !== null}
             onPress={() => void exportProgress()}
-            style={[styles.secondaryButton, styles.backupButton, backupBusy !== null && styles.disabled]}
+            style={[styles.secondaryButton, styles.backupButton, (deleting || backupBusy !== null) && styles.disabled]}
             testID="settings-export-progress"
           >
-            <FileDown color={colors.forestText} size={18} /><Text style={[styles.secondaryText, styles.backupText]}>{backupBusy === 'export' ? 'Preparing…' : 'Export progress'}</Text>
+            <FileDown color={colors.forestText} size={18} /><Text key={fontScale} style={[styles.secondaryText, styles.backupText]}>{backupBusy === 'export' ? 'Preparing…' : 'Export progress'}</Text>
           </Pressable>
           <Pressable
             accessibilityHint="Choose a backup file. You will confirm before progress is replaced."
             accessibilityLabel="Restore from backup"
             accessibilityRole="button"
-            accessibilityState={{ disabled: backupBusy !== null, busy: backupBusy === 'restore' }}
-            disabled={backupBusy !== null}
+            accessibilityState={{ disabled: deleting || backupBusy !== null, busy: backupBusy === 'restore' }}
+            disabled={deleting || backupBusy !== null}
             onPress={() => void chooseBackup()}
-            style={[styles.secondaryButton, styles.backupButton, backupBusy !== null && styles.disabled]}
+            style={[styles.secondaryButton, styles.backupButton, (deleting || backupBusy !== null) && styles.disabled]}
             testID="settings-restore-progress"
           >
-            <ArchiveRestore color={colors.forestText} size={18} /><Text style={[styles.secondaryText, styles.backupText]}>{backupBusy === 'restore' ? 'Restoring…' : 'Restore from backup'}</Text>
+            <ArchiveRestore color={colors.forestText} size={18} /><Text key={fontScale} style={[styles.secondaryText, styles.backupText]}>{backupBusy === 'restore' ? 'Restoring…' : 'Restore from backup'}</Text>
           </Pressable>
         </View>
       </View>
@@ -511,15 +531,15 @@ export default function SettingsScreen() {
       <View style={styles.card}>
         <View style={[styles.row, largeTextLayout && styles.rowLarge]}>
           <View style={styles.icon}><DatabaseBackup color={colors.danger} size={22} /></View>
-          <View style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Delete Bolo data</Text><Text style={styles.body}>Reports and this device&apos;s local data</Text></View>
+          <View key={fontScale} style={[styles.copy, largeTextLayout && styles.copyLarge]}><Text accessibilityRole="header" style={styles.title}>Delete Bolo data</Text><Text style={styles.body}>Reports and this device&apos;s local data</Text></View>
         </View>
-        <Text style={styles.detail}>Deletes any reports you sent from this phone, then erases your phrases, progress and settings here. If Bolo can&apos;t reach its server, nothing is erased and you can try again.</Text>
-        <Pressable accessibilityRole="button" accessibilityState={{ disabled: deleting }} disabled={deleting} onPress={confirmDeletion} style={[styles.destructiveButton, deleting && styles.disabled]}>
-          <Trash2 color={colors.danger} size={18} /><Text style={styles.destructiveText}>{deleting ? 'Deleting…' : 'Delete my Bolo data'}</Text>
+        <Text key={fontScale} style={styles.detail}>Deletes any reports you sent from this installation, then erases your phrases, progress, chat history, and settings on this device and replaces your random app identifier. If Bolo can’t reach the server, data on this device is still deleted and Bolo shows your old app ID so you can ask support to remove any remaining reports.</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: deleting || backupBusy !== null }} disabled={deleting || backupBusy !== null} onPress={confirmDeletion} style={[styles.destructiveButton, (deleting || backupBusy !== null) && styles.disabled]}>
+          <Trash2 color={colors.danger} size={18} /><Text key={fontScale} style={styles.destructiveText}>{deleting ? 'Deleting…' : 'Delete my Bolo data'}</Text>
         </Pressable>
       </View>
 
-      <View style={styles.about}>
+      <View key={fontScale} style={styles.about}>
         <Text style={sharedStyles.eyebrow}>Bolo {Constants.expoConfig?.version ?? '1.0.0'}</Text>
         <Text style={styles.aboutText}>A practical Hindi learning app with offline scenarios and optional AI coaching.</Text>
       </View>
@@ -529,8 +549,8 @@ export default function SettingsScreen() {
 
 const useStyles = makeStyles((c) => ({
   content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.lg },
-  card: { backgroundColor: c.paper, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.lg },
-  linkCard: { backgroundColor: c.paper, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.md, flexDirection: 'row', alignItems: 'center' },
+  card: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.lg },
+  linkCard: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.lg, gap: spacing.md, flexDirection: 'row', alignItems: 'center' },
   linkCardLarge: { flexDirection: 'column', alignItems: 'flex-start' },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   rowLarge: { flexDirection: 'column', alignItems: 'flex-start' },

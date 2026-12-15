@@ -55,6 +55,57 @@ function backupJson(mutate: (backup: Record<string, any>) => void = () => undefi
 }
 
 describe('progress backup', () => {
+  it('takes pronunciation results, daily history and unbookmarked review schedules to the next phone', () => {
+    const state = fullState();
+    const hi = 'एक चाय दीजिए।';
+    state.sceneProgress.chai!.weakPhrases = [hi];
+    state.phraseReviews[hi] = { ...state.phraseReviews['नमस्ते']!, mastery: 1 };
+    const record = { best: 96, kind: 'self' as const, lastScore: 80, attempts: 4, last: 1780000000000 };
+    const scores = { g1: { ...record, audio: 'sensitive clip', transcript: 'private transcript' } };
+    const encoded = serializeProgressBackup({ ...state, pronunciationProgress: scores });
+    expect(encoded).not.toMatch(/sensitive clip|private transcript/u);
+    const result = parseProgressBackup(encoded);
+    expect(result.ok && result.backup.data).toMatchObject({
+      pronunciationProgress: { g1: record },
+      phraseReviews: { [hi]: state.phraseReviews[hi] },
+      practiceHistory: state.practiceHistory,
+    });
+    expect(parseProgressBackup(backupJson((backup) => { backup.data.pronunciationProgress = { g1: 'invalid' }; })).ok).toBe(false);
+    expect(parseProgressBackup(backupJson((backup) => { backup.data.pronunciationProgress = []; })).ok).toBe(false);
+  });
+
+  it('reads recognized scores from a newer catalog without clearing scores for unrecognized phrases', () => {
+    const record = { best: 96, kind: 'self', lastScore: 80, attempts: 4, last: 1780000000000 };
+    const mixed = parseProgressBackup(backupJson((backup) => { backup.data.pronunciationProgress = { g1: record, future: record }; }));
+    expect(mixed.ok && mixed.backup.data.pronunciationProgress).toEqual({ g1: record });
+    const future = parseProgressBackup(backupJson((backup) => { backup.data.pronunciationProgress = { future: record }; }));
+    expect(future.ok && future.backup.data.pronunciationProgress).toBeUndefined();
+  });
+
+  it('migrates old introduction misses on import while preserving bookmarked names', () => {
+    const state = fullState();
+    const name = 'मेरा नाम Priya है।';
+    const template = 'मेरा नाम ... है।';
+    state.phrases.push({ hi: name, latin: 'Mera naam Priya hai.', en: 'My name is Priya.' });
+    state.sceneProgress['plan-essentials-02'] = { ...state.sceneProgress.chai!, weakPhrases: [name, template] };
+    state.phraseReviews[name] = state.phraseReviews['नमस्ते']!;
+    const result = parseProgressBackup(serializeProgressBackup(state));
+    if (!result.ok) throw new Error(result.error);
+    expect(result.backup.data.sceneProgress['plan-essentials-02']?.weakPhrases).toEqual([template]);
+    expect(result.backup.data.phraseReviews[template]).toEqual(state.phraseReviews[name]);
+    expect(result.backup.data.phraseReviews[name]).toEqual(state.phraseReviews[name]);
+  });
+
+  it('never exports or restores permission to speak a name', () => {
+    const state = fullState();
+    state.learnerProfile.ashaNamePlayback = true;
+    const backup = createProgressBackup(state);
+    expect(backup.data.learnerProfile.ashaNamePlayback).toBeUndefined();
+    backup.data.learnerProfile.ashaNamePlayback = true;
+    const parsed = parseProgressBackup(JSON.stringify(backup));
+    expect(parsed.ok && parsed.backup.data.learnerProfile.ashaNamePlayback).toBeUndefined();
+  });
+
   it('round-trips learning progress through a versioned backup', () => {
     const state = fullState();
     const parsed = parseProgressBackup(serializeProgressBackup(state, new Date('2026-10-05T12:00:00.000Z')));

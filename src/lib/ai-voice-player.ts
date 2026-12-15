@@ -21,6 +21,8 @@ type PreparedAudio = {
 };
 
 const preparedAudioCache = new Map<AiVoiceAudio, PreparedAudio>();
+const pendingPreparations = new Set<Promise<PreparedAudio>>();
+let playbackGeneration = 0;
 
 function normalizedPlaybackRate(playbackRate: number) {
   if (!Number.isFinite(playbackRate)) return 1;
@@ -121,6 +123,7 @@ async function getPreparedAudio(
   keepAudioSessionActive: boolean,
   normalizeAiVoiceAudio: boolean,
 ) {
+  const generation = playbackGeneration;
   const cached = preparedAudioCache.get(audio);
   if (cached) {
     if (
@@ -139,6 +142,9 @@ async function getPreparedAudio(
   }
 
   const prepared = await createPreparedAudio(audio, keepAudioSessionActive, normalizeAiVoiceAudio);
+  // The normalizer can finish after deletion. Its caller disposes this one-shot
+  // player without touching any replacement prepared after the clear.
+  if (generation !== playbackGeneration) return prepared;
   // A superseding speech request can prepare the same cached audio while the
   // first normalization is still running. Keep one cache owner and dispose the
   // duplicate rather than leaking its native player and temporary files.
@@ -159,10 +165,26 @@ async function getPreparedAudio(
   return prepared;
 }
 
-export function clearAiVoicePlaybackCache() {
+export async function clearAiVoicePlaybackCache() {
+  playbackGeneration += 1;
   for (const prepared of [...preparedAudioCache.values()]) {
     disposePreparedAudio(prepared);
   }
+  if (pendingPreparations.size) await Promise.allSettled([...pendingPreparations]);
+  // The OS can kill the process without giving us a chance to release its
+  // last players. Only remove files named by createPreparedAudio and the
+  // native normalizer. Never recursively delete anything in the shared cache.
+  const current = new Set([...preparedAudioCache.values()].flatMap(({ files }) => files.map((file) => file.uri)));
+  let failed = false;
+  for (const entry of Paths.cache.list()) {
+    if (!(entry instanceof File) || !/^bolo-ai-voice-\d+-[a-z0-9]*\.(?:mp3|normalized\.caf)$/u.test(entry.name) || current.has(entry.uri)) continue;
+    try {
+      if (entry.exists) entry.delete();
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) throw new Error('Bolo could not remove all cached voice audio. Try deleting your data again.');
 }
 
 export async function playAiVoiceAudio(
@@ -174,14 +196,22 @@ export async function playAiVoiceAudio(
 ): Promise<void> {
   if (signal.aborted) return;
   const keepAudioSessionActive = audioMode === 'realtimePlayback';
-  const prepared = await getPreparedAudio(
+  const generation = playbackGeneration;
+  const preparing = getPreparedAudio(
     audio,
     keepAudioSessionActive,
     // Live replies remain normalized. Typed-chat replies opt in without
     // retaining the WebRTC session or changing the standalone audio mode.
     keepAudioSessionActive || normalizeGeneratedChatReply,
   );
-  if (signal.aborted) {
+  pendingPreparations.add(preparing);
+  let prepared: PreparedAudio;
+  try {
+    prepared = await preparing;
+  } finally {
+    pendingPreparations.delete(preparing);
+  }
+  if (signal.aborted || generation !== playbackGeneration) {
     if (!prepared.cached) disposePreparedAudio(prepared);
     return;
   }
@@ -197,8 +227,8 @@ export async function playAiVoiceAudio(
       audioMode === 'realtimePlayback' ? Promise.resolve() : setVoiceAudioMode(audioMode),
       prepared.hasStarted ? prepared.player.seekTo(0) : Promise.resolve(),
     ]);
+    if (signal.aborted || generation !== playbackGeneration) return;
     prepared.player.setPlaybackRate?.(rate);
-    if (signal.aborted) return;
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;

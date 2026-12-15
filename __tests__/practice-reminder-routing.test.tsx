@@ -7,7 +7,7 @@ const mockGetLastResponse = jest.fn();
 const mockSetNotificationHandler = jest.fn((_handler: { handleNotification(): Promise<unknown> }) => undefined);
 type MockNotificationResponse = {
   actionIdentifier: string;
-  notification: { request: { content: { data: { url: unknown } }; identifier: string } };
+  notification: { date?: number; request: { content: { data: { url: unknown } }; identifier: string } };
 };
 let responseListener: ((value: MockNotificationResponse) => void) | null = null;
 
@@ -53,9 +53,16 @@ describe('practice reminder routing', () => {
     expect(practiceReminderRoute(response('3', '/review', 'dismiss'), 'default')).toBeNull();
   });
 
+  it('opens Today instead of an empty review when no phrases are available', async () => {
+    mockGetLastResponse.mockResolvedValue(response());
+    await renderHook(() => usePracticeReminderRouting(true, false));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/'));
+    expect(mockClearLastResponse).toHaveBeenCalledTimes(1);
+  });
+
   it('opens a cold-start reminder response after hydration', async () => {
     mockGetLastResponse.mockResolvedValue(response());
-    await renderHook(() => usePracticeReminderRouting(true));
+    await renderHook(() => usePracticeReminderRouting(true, true));
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/review'));
     expect(mockClearLastResponse).toHaveBeenCalledTimes(1);
     expect(mockSetNotificationHandler).toHaveBeenCalledWith({
@@ -69,8 +76,25 @@ describe('practice reminder routing', () => {
     });
   });
 
+  it('ignores a duplicate cold-start tap but accepts tomorrow’s tap on the same schedule', async () => {
+    const first = response();
+    first.notification.date = Date.UTC(2026, 11, 14);
+    const next = response();
+    next.notification.date = Date.UTC(2026, 11, 15);
+    mockGetLastResponse.mockResolvedValue(first);
+    await renderHook(() => usePracticeReminderRouting(true, true));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      responseListener?.(first);
+      responseListener?.(next);
+      responseListener?.(next);
+    });
+    expect(mockPush.mock.calls).toEqual([['/review'], ['/review']]);
+    expect(mockClearLastResponse).toHaveBeenCalledTimes(2);
+  });
+
   it('handles a foreground response once and removes its listener', async () => {
-    const hook = await renderHook(() => usePracticeReminderRouting(true));
+    const hook = await renderHook(() => usePracticeReminderRouting(true, true));
     await waitFor(() => expect(responseListener).not.toBeNull());
 
     await act(async () => {

@@ -10,49 +10,76 @@ tags:
       EXDevMenuShowsAtLaunch: false
       EXDevMenuShowFloatingActionButton: false
     clearState: true
-    clearKeychain: true
     permissions:
       microphone: deny
 - runFlow: ../subflows/enter-development-build.yaml
 - assertVisible: "Hear this"
+- runFlow: ../subflows/quick-tour.yaml
 - runFlow: ../subflows/complete-onboarding.yaml
 - stopApp
 - launchApp:
+    permissions:
+      microphone: deny
     arguments:
       EXDevMenuIsOnboardingFinished: true
       EXDevMenuShowsAtLaunch: false
       EXDevMenuShowFloatingActionButton: false
 - runFlow: ../subflows/dismiss-dev-menu.yaml
+- extendedWaitUntil:
+    visible:
+      id: "today-next-step"
+    timeout: 20000
 - assertNotVisible: "Hear this"
 - setAirplaneMode: enabled
-- scrollUntilVisible:
-    element:
-      text: "Start speaking, plan 1 of 10, 0 of 10 lessons complete"
-    direction: DOWN
-    visibilityPercentage: 50
-    centerElement: true
+- tapOn:
+    id: "today-preview"
+- extendedWaitUntil:
+    visible:
+      id: "lesson-intro-start"
     timeout: 20000
-- tapOn: "Start speaking, plan 1 of 10, 0 of 10 lessons complete"
-- scrollUntilVisible:
-    element:
-      text: "A warm hello, lesson 1 of 10, Next lesson"
-    direction: DOWN
-    visibilityPercentage: 50
-    centerElement: true
-    timeout: 20000
-- tapOn: "A warm hello, lesson 1 of 10, Next lesson"
-- assertVisible: "Turn 1 of 3"
-- scrollUntilVisible:
-    element:
-      text: "Hear Asha"
-    direction: DOWN
-    timeout: 20000
-- tapOn: "Hear Asha"
-- runFlow: ../subflows/dismiss-dev-menu.yaml
-- scrollUntilVisible:
-    element:
-      text: ".*नमस्ते।.*"
-    direction: DOWN
-    timeout: 20000
+- tapOn:
+    id: "lesson-intro-start"
+- assertVisible: "Turn 1 of [0-9]+"
+- tapOn:
+    id: "scene-listen"
+- tapOn:
+    id: "scene-listen-slow"
+- tapOn:
+    id: "scene-translate"
+- assertVisible: "Hello."
 - assertVisible: ".*नमस्ते।.*"
+- tapOn:
+    id: "scene-choice-0"
+- scrollUntilVisible:
+    element:
+      id: "scene-continue"
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: "scene-continue"
+- assertVisible: "Turn 2 of [0-9]+"
+- tapOn:
+    id: "scene-say-it-mic"
+- tapOn:
+    text: "Don.t allow"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "scene-say-it-self"
+    timeout: 15000
+- assertVisible:
+    id: "scene-say-it-status"
+    text: ".*microphone and speech recognition.*"
+- tapOn:
+    id: "scene-say-it-self"
+- tapOn:
+    id: "scene-continue"
+- assertVisible: "Turn 3 of [0-9]+"
+- tapOn:
+    id: "scene-choice-0"
+- tapOn:
+    id: "scene-continue"
+- assertVisible:
+    id: "scene-completion-title"
+- assertNotVisible: ".*Offline lesson audio failed.*"
 - setAirplaneMode: disabled

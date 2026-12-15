@@ -1,7 +1,7 @@
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
 import { SearchField } from 'heroui-native/search-field';
-import { BookOpen, Trash2, Volume2 } from 'lucide-react-native';
+import { BookOpen, ChevronRight, Mic, Trash2, Volume2 } from 'lucide-react-native';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Platform, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,13 +14,13 @@ import { useCalendarDay } from '@/hooks/use-calendar-day';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { useSpeakText } from '@/hooks/use-speak-text';
 import { showAppAlert } from '@/lib/app-alert';
-import { learnerPhraseLatin } from '@/lib/learner-phrase-display';
-import { dueSavedPhrases } from '@/lib/learning';
+import { phraseCardLines } from '@/lib/phrase-card-lines';
+import { dueReviewPhrases } from '@/lib/learning';
 import { hasOfflineSpeech, stopSpeaking } from '@/lib/speech';
 import { defaultLearnerProfile } from '@/lib/storage';
 import { useAppState } from '@/state/app-state';
 import type { SavedPhrase } from '@/state/app-state-types';
-import { displayFont, hindiType, makeStyles, maxContentWidth, radius, spacing, useSharedStyles, useTheme, type, buttons } from '@/theme';
+import { displayFont, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, useSharedStyles, useTheme, type, buttons, lift } from '@/theme';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
 type Filter = 'All' | SceneCategory;
@@ -57,16 +57,15 @@ export default function PhrasesScreen() {
   const largeTextLayout = useLargeTextLayout();
   const insets = useSafeAreaInsets();
   const { aiConsent, learnerProfile, phraseReviews, phrases, removePhrase, updateLearnerProfile, sceneProgress: savedSceneProgress } = useAppState();
-  const { audioError, clearAudioError, speak } = useSpeakText();
+  const { audioError, clearAudioError, speak } = useSpeakText(aiConsent && learnerProfile?.ashaNamePlayback ? learnerProfile.displayName : null);
   const [audioPhrase, setAudioPhrase] = useState('');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('All');
   // `calendarDay` re-runs the due check after midnight: this tab stays mounted,
   // and what is due depends on today's date, not only on the saved reviews.
   const calendarDay = useCalendarDay();
-  // List all due phrases here, not the 5-phrase review-session cap from duePhrases.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay invalidates the clock-based due check.
-  const due = useMemo(() => dueSavedPhrases(phrases, phraseReviews ?? {}, Infinity), [phraseReviews, phrases, calendarDay]);
+  const due = useMemo(() => dueReviewPhrases(phrases, phraseReviews ?? {}, savedSceneProgress), [phraseReviews, phrases, savedSceneProgress, calendarDay]);
   const reviews = phraseReviews ?? {};
   const profile = learnerProfile ?? { ...defaultLearnerProfile(), completed: true };
   const sceneProgress = useMemo(() => savedSceneProgress ?? {}, [savedSceneProgress]);
@@ -84,8 +83,8 @@ export default function PhrasesScreen() {
     const present = new Set(phrases.map((phrase) => phraseCategories.get(phrase.hi)).filter((category): category is SceneCategory => Boolean(category)));
     return (Object.keys(categoryLabels) as SceneCategory[]).filter((category) => present.has(category)).map((category) => ({ label: categoryLabels[category], value: category as Filter }));
   }, [phrases]);
-  // A filter whose last phrase was removed falls back to All instead of showing an empty list.
-  const activeFilter: Filter = filter !== 'All' && filterOptions.some((option) => option.value === filter) ? filter : 'All';
+  // A filter whose last phrase was removed — or when fewer than two categories remain and the chip bar hides — falls back to All.
+  const activeFilter: Filter = filter !== 'All' && filterOptions.length >= 2 && filterOptions.some((option) => option.value === filter) ? filter : 'All';
   // Forget the stale choice too, so saving into that category later doesn't silently re-filter the list.
   if (activeFilter !== filter) setFilter('All');
   const visible = useMemo(() => {
@@ -128,7 +127,7 @@ export default function PhrasesScreen() {
         <View style={[styles.headerRow, largeTextLayout && styles.headerRowLarge]}>
           <JournalDisplay style={styles.headerTitle}>Phrases</JournalDisplay>
           {phrases.length > 0 ? (
-            <View style={styles.headerMeta}>
+            <View style={[styles.headerMeta, largeTextLayout && styles.headerMetaLarge]}>
               <Text style={styles.savedCount}>{savedCount}</Text>
               {/* One shared Listen speed, like a podcast player. Tapping cycles Slower, Slow, Normal. */}
               <Pressable accessibilityHint="Changes how fast Listen plays" accessibilityLabel={`Playback speed: ${currentSpeed.label}`} accessibilityRole="button" onPress={() => updateLearnerProfile({ phrasePlaybackRate: nextSpeed.rate })} style={styles.speedButton} testID="phrases-playback-speed">
@@ -139,16 +138,26 @@ export default function PhrasesScreen() {
         </View>
         <Text style={[styles.headerSubtitle, largeTextLayout && styles.headerSubtitleLarge]}>Words you want to keep.</Text>
       </View>
-      {phrases.length > 0 ? (
-        <>
-          <PressableFeedback accessibilityLabel={due.length ? `Review ${due.length} phrase${due.length === 1 ? '' : 's'} due today` : 'All phrases reviewed for today. Practice them again'} accessibilityRole="button" onPress={() => router.push('/review' as Href)} style={[styles.dueCard, largeTextLayout && styles.dueCardLarge]}>
+      <Pressable accessibilityHint="Opens the pronunciation scorer" accessibilityLabel="Pronunciation practice. Say a phrase and get a word-by-word score" accessibilityRole="button" onPress={() => router.push('/pronunciation' as Href)} style={styles.pronunciationLink} testID="phrases-pronunciation-link">
+        <Mic color={colors.brandText} size={20} />
+        <View style={styles.pronunciationCopy}>
+          <Text style={styles.pronunciationTitle}>Pronunciation practice</Text>
+          <Text style={styles.pronunciationBody}>Say a phrase and get a word-by-word score.</Text>
+        </View>
+        <ChevronRight color={colors.mutedSoft} size={layout.chevronIconSize} />
+      </Pressable>
+      {phrases.length > 0 || due.length > 0 ? (
+          <PressableFeedback accessibilityLabel={due.length ? `Review ${due.length} phrase${due.length === 1 ? '' : 's'} due today` : 'All phrases reviewed for today. Practice them again'} accessibilityRole="button" onPress={() => router.push('/review' as Href)} style={[styles.dueCard, largeTextLayout && styles.dueCardLarge]} testID="phrases-due-card">
             <Text style={styles.dueCount}>{due.length}</Text>
-            <View style={styles.dueCopy}>
+            <View style={[styles.dueCopy, largeTextLayout && styles.dueCopyLarge]} testID="phrases-due-copy">
               <Text style={styles.dueTitle}>{due.length ? 'Ready for review' : 'All caught up'}</Text>
               <Text style={styles.dueBody}>{due.length ? `A quick practice keeps ${due.length} phrase${due.length === 1 ? '' : 's'} fresh.` : 'New phrases come back for review tomorrow.'}</Text>
             </View>
             <View style={styles.dueAction}><Text style={styles.dueActionText}>{due.length ? 'Review' : 'Practice'}</Text></View>
           </PressableFeedback>
+      ) : null}
+      {phrases.length > 0 ? (
+        <>
           <SearchField onChange={setQuery} style={styles.searchField} value={query}>
             <SearchField.Group style={styles.searchRow}>
               <SearchField.SearchIcon iconProps={{ color: colors.muted, size: 18 }} />
@@ -185,6 +194,7 @@ export default function PhrasesScreen() {
         contentContainerStyle={[
           styles.content,
           Platform.OS === 'android' && { paddingTop: insets.top + 18, paddingBottom: insets.bottom + spacing.xxl },
+          Platform.OS === 'web' && { paddingTop: spacing.lg + layout.webTabBarInset },
         ]}
         data={visible}
         keyboardDismissMode="on-drag"
@@ -225,13 +235,19 @@ export default function PhrasesScreen() {
           const review = reviews[item.hi];
           const mastery = review?.mastery ?? 0;
           const isDue = dueSet.has(item.hi);
+          const lines = phraseCardLines({
+            devanagari: item.hi,
+            romanized: item.latin,
+            english: item.en,
+            scriptPreference: profile.scriptPreference,
+          });
           return (
             <View style={[styles.card, largeTextLayout && styles.cardLarge]}>
               <View style={[styles.cardMain, largeTextLayout && styles.cardMainLarge]}>
-                <View style={styles.copy}>
-                  {profile.scriptPreference !== 'latin' && item.hi.trim().toLocaleLowerCase() !== item.latin.trim().toLocaleLowerCase() ? <Text accessibilityLanguage="hi-IN" style={styles.hindi}>{item.hi}</Text> : null}
-                  <Text style={styles.latin}>{learnerPhraseLatin(item.hi, item.latin)}</Text>
-                  <Text style={styles.english}>{item.en}</Text>
+                <View style={[styles.copy, largeTextLayout && styles.copyLarge]} testID="saved-phrase-copy">
+                  {lines.devanagari ? <Text accessibilityLanguage="hi-IN" style={styles.hindi}>{lines.devanagari}</Text> : null}
+                  {lines.romanized ? <Text style={styles.latin}>{lines.romanized}</Text> : null}
+                  {lines.english ? <Text style={styles.english}>{lines.english}</Text> : null}
                   <View style={styles.masteryRow}>
                     <MasteryMeter mastery={mastery} />
                     <Text style={[styles.mastery, isDue && styles.masteryDue]}>{isDue ? 'Due now' : `${mastery}/5`}</Text>
@@ -262,6 +278,10 @@ const useStyles = makeStyles((c) => ({
   header: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', alignItems: 'center', gap: spacing.lg, marginBottom: spacing.lg },
   headerHero: { width: '100%', alignItems: 'stretch', justifyContent: 'center', gap: spacing.xs, paddingTop: spacing.sm },
   headerHeroLarge: { alignItems: 'stretch' },
+  pronunciationLink: { width: '100%', minHeight: layout.nextRowMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), paddingVertical: spacing.md, paddingHorizontal: spacing.lg },
+  pronunciationCopy: { flex: 1, gap: spacing.xs },
+  pronunciationTitle: { ...type.label, color: c.ink },
+  pronunciationBody: { ...type.caption, color: c.muted },
   headerRow: { width: '100%', flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: spacing.md },
   headerRowLarge: { flexDirection: 'column', alignItems: 'flex-start' },
   headerTitle: { ...type.display },
@@ -269,9 +289,10 @@ const useStyles = makeStyles((c) => ({
   headerSubtitleLarge: { maxWidth: '100%' },
   savedCount: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'], paddingBottom: spacing.xs },
   dueCard: { width: '100%', minHeight: 76, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brandSoft, flexDirection: 'row', alignItems: 'center', gap: spacing.lg, paddingVertical: spacing.lg, paddingLeft: spacing.lg, paddingRight: spacing.lg },
-  dueCardLarge: { alignItems: 'flex-start', flexDirection: 'column' },
+  dueCardLarge: { minHeight: 0, alignItems: 'flex-start', flexDirection: 'column' },
   dueCount: { color: c.ink, fontFamily: displayFont, fontSize: 44, lineHeight: 48, fontWeight: '700', fontVariant: ['lining-nums', 'tabular-nums'] },  // Exception to the type scale: hero numeral.
   dueCopy: { minWidth: 0, flex: 1, alignItems: 'flex-start', gap: spacing.xs },
+  dueCopyLarge: { flex: 0, flexBasis: 'auto', width: '100%' },
   dueTitle: { ...type.label, color: c.ink, textAlign: 'left' },
   dueBody: { ...type.caption, color: c.muted, textAlign: 'left' },
   dueAction: { ...buttons.primary, minHeight: 44 },
@@ -280,7 +301,7 @@ const useStyles = makeStyles((c) => ({
   searchRow: { width: '100%', minHeight: 48 },
   search: { ...type.body, minWidth: 0, flex: 1, minHeight: 48, borderRadius: radius.md, borderCurve: 'continuous', borderWidth: 1, borderColor: c.inputBorder, backgroundColor: c.paperRaised, color: c.ink, paddingVertical: spacing.sm },
   error: { ...type.caption, color: c.danger },
-  card: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', alignItems: 'stretch', backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', gap: spacing.md, paddingVertical: spacing.lg, paddingLeft: spacing.lg, paddingRight: spacing.lg },
+  card: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', alignItems: 'stretch', backgroundColor: c.paperRaised, borderRadius: radius.lg, borderCurve: 'continuous', gap: spacing.md, paddingVertical: spacing.lg, paddingLeft: spacing.lg, paddingRight: spacing.lg, ...lift(c) },
   cardLarge: { gap: spacing.md },
   cardMain: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   cardMainLarge: { flexDirection: 'column', alignItems: 'stretch' },
@@ -288,6 +309,7 @@ const useStyles = makeStyles((c) => ({
   cardActionsLarge: { flexDirection: 'row', justifyContent: 'flex-end' },
   listenButton: { width: 44, height: 44, minHeight: 44, borderRadius: radius.pill, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center' },
   copy: { minWidth: 0, flex: 1, alignItems: 'flex-start', gap: spacing.xs },
+  copyLarge: { flex: 0, flexBasis: 'auto', width: '100%' },
   hindi: { ...hindiType(20), color: c.ink, textAlign: 'left' },
   latin: { ...type.label, color: c.brand, textAlign: 'left' },
   english: { ...type.caption, color: c.muted, textAlign: 'left' },
@@ -299,12 +321,13 @@ const useStyles = makeStyles((c) => ({
   masteryDue: { color: c.brandText },
   removeButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   headerMeta: { alignItems: 'flex-end', gap: spacing.xs },
-  speedButton: { ...buttons.secondary, minHeight: 36, paddingHorizontal: spacing.md },
+  headerMetaLarge: { alignItems: 'flex-start' },
+  speedButton: { ...buttons.secondary, minHeight: layout.touchTarget, paddingHorizontal: spacing.md },
   speedButtonText: { ...buttons.secondaryText, ...type.caption, fontWeight: '600' },
   chipRow: { width: '100%', flexGrow: 0 },
   chips: { gap: spacing.sm, paddingRight: spacing.lg },
-  chip: { minHeight: 36, justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', borderWidth: 1, borderColor: c.lineStrong, backgroundColor: c.paper, paddingHorizontal: spacing.md },
-  chipSelected: { backgroundColor: c.ink, borderColor: c.ink },
+  chip: { minHeight: layout.touchTarget, justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingHorizontal: spacing.lg, ...lift(c) },
+  chipSelected: { backgroundColor: c.ink },
   chipText: { ...type.label, color: c.ink },
   chipTextSelected: { color: c.white },
   disabled: { opacity: 0.4 },

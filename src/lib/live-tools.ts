@@ -14,7 +14,8 @@ import { romanizeDevanagari } from '@/lib/devanagari-romanization';
 import { knownHindiDisplayPhrase, knownSavedPhrase } from '@/lib/known-hindi-phrases';
 import { recommendedScenes } from '@/lib/learning';
 import type { LiveCallContext, LiveMode, LiveVocabularyItem } from '@/services/bolo-api';
-import type { LearnerProfile, SavedPhrase, SceneProgress } from '@/state/app-state-types';
+import { sanitizeStructuredCorrection } from '@/lib/structured-reply';
+import type { LearnerProfile, SavedPhrase, SceneProgress, StructuredCorrection } from '@/state/app-state-types';
 
 export const LIVE_TOOL_NAMES = [
   'read_active_lesson',
@@ -25,6 +26,7 @@ export const LIVE_TOOL_NAMES = [
   'save_confirmed_phrase',
   'update_completed_progress',
   'create_session_recap',
+  'show_learner_correction',
 ] as const;
 export type LiveToolName = (typeof LIVE_TOOL_NAMES)[number];
 
@@ -42,6 +44,8 @@ export type LiveClientEvent =
   | { type: 'response.create'; event_id: string };
 
 export type LiveToolSnapshot = {
+  /** One locally selected curriculum phrase. No mistake log or learner answers. */
+  review?: { scene: Scene; phrase: SavedPhrase };
   profile: LearnerProfile;
   phrases: SavedPhrase[];
   sceneProgress: Record<string, SceneProgress>;
@@ -66,6 +70,11 @@ export type LiveToolEnvironment = {
   savePhrase: (phrase: SavedPhrase) => Promise<boolean>;
   /** Records conversation practice for an existing lesson id. */
   recordLessonPractice: (lessonId: string) => void;
+  /**
+   * Shows a correction under the learner's line in the transcript. Returns false
+   * when it could not be kept. Absent on hosts that have no transcript to show it in.
+   */
+  showCorrection?: (correction: StructuredCorrection) => boolean;
   maxOutputBytes?: number;
 };
 
@@ -148,6 +157,85 @@ function hasDevanagari(text: string) {
   return /[ऀ-ॿ]/u.test(text);
 }
 
+function hasLatin(text: string) {
+  return /[A-Za-z]/u.test(text);
+}
+
+function parseYouSaid(text: string): { devanagari?: string; romanized?: string } {
+  const devanagari = hasDevanagari(text);
+  const latin = hasLatin(text);
+  if (devanagari && latin) {
+    // Split "<devanagari> (<latin>)" when the model provides both scripts together.
+    const parenthetical = /^([^(]+?)\s*\(([^()]+)\)$/u.exec(text);
+    if (parenthetical) {
+      const left = parenthetical[1]!.trim();
+      const right = parenthetical[2]!.trim();
+      if (hasDevanagari(left) && !hasLatin(left) && hasLatin(right) && !hasDevanagari(right)) {
+        return { devanagari: left, romanized: right };
+      }
+    }
+    // Hinglish mixed-script phrase: romanize Devanagari parts so it validates and matches Latin spans.
+    return { romanized: romanizeDevanagari(text) };
+  }
+  return devanagari ? { devanagari: text } : { romanized: text };
+}
+
+function cleanSayDevanagari(text: string): string {
+  if (hasDevanagari(text) && hasLatin(text)) {
+    const parenthetical = /^([^(]+?)\s*\(([^()]+)\)$/u.exec(text);
+    if (parenthetical) {
+      const left = parenthetical[1]!.trim();
+      const right = parenthetical[2]!.trim();
+      if (hasDevanagari(left) && !hasLatin(left) && hasLatin(right) && !hasDevanagari(right)) return left;
+    }
+  }
+  return text;
+}
+
+function cleanSayRomanized(text: string, devanagari: string): string {
+  if (hasDevanagari(text) && hasLatin(text)) {
+    const parenthetical = /^([^(]+?)\s*\(([^()]+)\)$/u.exec(text);
+    if (parenthetical) {
+      const left = parenthetical[1]!.trim();
+      const right = parenthetical[2]!.trim();
+      if (hasLatin(left) && !hasDevanagari(left) && hasDevanagari(right) && !hasLatin(right)) return left;
+      if (hasDevanagari(left) && !hasLatin(left) && hasLatin(right) && !hasDevanagari(right)) return right;
+    }
+  }
+  if ((hasDevanagari(text) || !hasLatin(text)) && hasDevanagari(devanagari) && !hasLatin(devanagari)) {
+    const derived = romanizeDevanagari(devanagari).trim();
+    if (hasLatin(derived) && !hasDevanagari(derived)) return derived;
+  }
+  return text;
+}
+
+export type LearnerCorrectionFields = {
+  youSaid: string;
+  sayDevanagari: string;
+  sayRomanized: string;
+  sayEnglish?: string;
+  note?: string;
+};
+
+/**
+ * Turns the flat correction fields Asha's backend reports, through the
+ * `show_learner_correction` tool or the per-line correction check, into a
+ * correction the transcript can draw. Null when they break the display rules.
+ */
+export function learnerCorrectionFromFields(fields: LearnerCorrectionFields): StructuredCorrection | null {
+  const youSaid = parseYouSaid(fields.youSaid);
+  const sayDevanagari = cleanSayDevanagari(fields.sayDevanagari);
+  const sayRomanized = cleanSayRomanized(fields.sayRomanized, sayDevanagari);
+  const baseSay = { devanagari: sayDevanagari, romanized: sayRomanized };
+  const fullSay = fields.sayEnglish ? { ...baseSay, english: fields.sayEnglish } : baseSay;
+  const withNote = fields.note ? { note: fields.note } : {};
+  // Optional `sayEnglish` and `note` are display colour: drop either or both independently if they break display rules.
+  return sanitizeStructuredCorrection({ youSaid, say: fullSay, ...withNote })
+    ?? (fields.note ? sanitizeStructuredCorrection({ youSaid, say: fullSay }) : null)
+    ?? (fields.sayEnglish && fields.note ? sanitizeStructuredCorrection({ youSaid, say: baseSay, ...withNote }) : null)
+    ?? (fields.sayEnglish ? sanitizeStructuredCorrection({ youSaid, say: baseSay }) : null);
+}
+
 function validSavedPhrase(phrase: SavedPhrase | undefined | null): phrase is SavedPhrase {
   return Boolean(phrase
     && typeof phrase.hi === 'string' && hasDevanagari(phrase.hi) && phrase.hi.trim().length <= 500
@@ -164,8 +252,22 @@ export function activeLessonFor(profile: LearnerProfile, progress: Record<string
   return recommendedScenes(profile, progress, 1)[0];
 }
 
+/** Focus on a due phrase without displacing a lesson the learner is in the middle of. */
+function practiceFor(snapshot: LiveToolSnapshot) {
+  const active = activeLessonFor(snapshot.profile, snapshot.sceneProgress);
+  const review = snapshot.review;
+  if (!review || (active && active.id !== review.scene.id && snapshot.sceneProgress[active.id]?.lastBeatIndex)) {
+    return { scene: active, learningObjective: active?.subtitle, focus: undefined };
+  }
+  return {
+    scene: review.scene,
+    learningObjective: `Recall “${review.phrase.en}” in a new situation, with a chance to reply in Hindi before hearing the answer.`,
+    focus: review.phrase,
+  };
+}
+
 /** Key words and correct target phrases for a lesson, deduplicated by Devanagari. */
-export function lessonVocabulary(scene: Scene, limit = VOCABULARY_LIMIT): LiveVocabularyItem[] {
+export function lessonVocabulary(scene: Scene, limit = VOCABULARY_LIMIT, focus?: SavedPhrase): LiveVocabularyItem[] {
   const items: LiveVocabularyItem[] = [];
   const seen = new Set<string>();
   const add = (item: LiveVocabularyItem) => {
@@ -173,7 +275,8 @@ export function lessonVocabulary(scene: Scene, limit = VOCABULARY_LIMIT): LiveVo
     seen.add(item.devanagari);
     items.push(item);
   };
-  // Single key words first keep the list short and useful for a spoken lesson.
+  if (focus) add(phraseView(focus));
+  // Single key words keep the list short and useful for a spoken lesson.
   scene.words.forEach((word) => add({ devanagari: word, romanization: romanizeDevanagari(word) }));
   for (const beat of scene.beats) {
     for (const choice of beat.choices) {
@@ -203,7 +306,7 @@ function lessonSummary(scene: Scene, progress?: SceneProgress) {
 function findLessonForTopic(topic: string, snapshot: LiveToolSnapshot): Scene | undefined {
   const key = normalizeKey(topic);
   if (['active', 'current', 'active lesson', 'current lesson', 'lesson', 'this lesson'].includes(key)) {
-    return activeLessonFor(snapshot.profile, snapshot.sceneProgress);
+    return practiceFor(snapshot).scene;
   }
   const exact = getScene(topic);
   if (exact) return exact;
@@ -256,9 +359,9 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
     read_active_lesson(raw) {
       parseArguments(raw, {});
       const snapshot = environment.getSnapshot();
-      const scene = activeLessonFor(snapshot.profile, snapshot.sceneProgress);
+      const { scene, learningObjective, focus } = practiceFor(snapshot);
       if (!scene) return { lesson: null };
-      return { lesson: { ...lessonSummary(scene, snapshot.sceneProgress[scene.id]), keyWords: lessonVocabulary(scene, 6) } };
+      return { lesson: { ...lessonSummary(scene, snapshot.sceneProgress[scene.id]), learningObjective, keyWords: lessonVocabulary(scene, 6, focus) } };
     },
     load_topic_vocabulary(raw) {
       const { topic } = parseArguments(raw, { topic: { type: 'string', max: 120, required: true } });
@@ -290,6 +393,7 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
         lessonsCompleted: Object.values(snapshot.sceneProgress).filter((progress) => progress.completions > 0).length,
         savedPhraseCount: snapshot.phrases.length,
         phrasesDueForReview: snapshot.duePhraseCount,
+        ...(snapshot.review ? { suggestedPractice: phraseView(snapshot.review.phrase) } : {}),
         recentLessons: practiced.slice(0, 3).flatMap(([id, progress]) => {
           const scene = getScene(id);
           return scene ? [{ lessonId: id, title: scene.title, completions: progress.completions, bestAccuracy: progress.bestAccuracy }] : [];
@@ -369,6 +473,25 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
       ];
       return { summary: parts.join(' '), savedPhrases: saved, progressUpdates: progress };
     },
+    show_learner_correction(raw) {
+      const args = parseArguments(raw, {
+        youSaid: { type: 'string', max: 200, required: true },
+        sayDevanagari: { type: 'string', max: 200, required: true },
+        sayRomanized: { type: 'string', max: 200, required: true },
+        sayEnglish: { type: 'string', max: 200 },
+        note: { type: 'string', max: 300 },
+      });
+      if (!environment.showCorrection) return { error: 'display_unavailable' };
+      const correction = learnerCorrectionFromFields({
+        youSaid: args.youSaid as string,
+        sayDevanagari: args.sayDevanagari as string,
+        sayRomanized: args.sayRomanized as string,
+        ...(args.sayEnglish ? { sayEnglish: args.sayEnglish as string } : {}),
+        ...(args.note ? { note: args.note as string } : {}),
+      });
+      if (!correction) return { error: 'invalid_correction' };
+      return environment.showCorrection(correction) ? { status: 'shown' } : { status: 'not_shown', reason: 'limit_reached' };
+    },
   };
 
   async function execute(call: LiveFunctionCall): Promise<ToolResult> {
@@ -409,15 +532,16 @@ export function createLiveToolExecutor(environment: LiveToolEnvironment): LiveTo
 
 /** Builds the bounded mode and lesson context sent when a live session starts. */
 export function buildLiveSessionContext(snapshot: LiveToolSnapshot): { mode: LiveMode; context: LiveCallContext } {
-  const scene = activeLessonFor(snapshot.profile, snapshot.sceneProgress);
+  const { scene, learningObjective, focus } = practiceFor(snapshot);
   const savedVocabulary = snapshot.phrases.slice(-4).reverse().map(phraseView);
-  const lessonItems = scene ? lessonVocabulary(scene, 8) : [];
+  const lessonItems = scene ? lessonVocabulary(scene, 8, focus) : [];
   const vocabulary = [...lessonItems, ...savedVocabulary.filter((item) => !lessonItems.some((lesson) => lesson.devanagari === item.devanagari))];
+  const mode = snapshot.profile.level === 'intermediate' ? 'conversation' : 'beginner';
   return {
-    mode: snapshot.profile.level === 'intermediate' ? 'conversation' : 'beginner',
+    mode: focus ? 'lesson' : mode,
     context: {
       learnerLevel: snapshot.profile.level,
-      ...(scene ? { lessonId: scene.id, lessonTitle: scene.title, learningObjective: scene.subtitle } : {}),
+      ...(scene ? { lessonId: scene.id, lessonTitle: scene.title, learningObjective } : {}),
       ...(vocabulary.length ? { relevantVocabulary: vocabulary.slice(0, 12) } : {}),
     },
   };

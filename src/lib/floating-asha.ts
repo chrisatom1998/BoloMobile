@@ -22,6 +22,8 @@ export function floatingAshaBounds(input: {
   topInset: number;
   bottomInset: number;
   tabBarHeight: number;
+  /** Top inset reserved on platforms (such as Web) where the tab bar sits at the top of the viewport. */
+  topTabBarHeight?: number;
   bubbleSize?: number;
   margin?: number;
 }): FloatingAshaBounds {
@@ -30,7 +32,7 @@ export function floatingAshaBounds(input: {
   const margin = input.margin ?? FLOATING_ASHA_EDGE_MARGIN;
   const minX = margin;
   const maxX = Math.max(minX, input.width - size - margin);
-  const minY = input.topInset + margin;
+  const minY = input.topInset + (input.topTabBarHeight ?? 0) + margin;
   const maxY = Math.max(minY, input.height - size - input.bottomInset - input.tabBarHeight - margin);
   return { minX, maxX, minY, maxY };
 }
@@ -57,6 +59,7 @@ export function initialFloatingAshaPosition(
   bubbleSize = FLOATING_ASHA_BUBBLE_SIZE,
 ): { x: number; y: number } {
   'worklet';
-  const y = Math.min(bounds.maxY, Math.max(bounds.minY, (screenHeight - bubbleSize) / 2));
+  // Leave the centered explanation and “Bring Asha back” button clear.
+  const y = screenHeight * 0.75 - bubbleSize / 2;
   return snapFloatingAshaPosition(screenWidth, y, screenWidth, bounds, bubbleSize);
 }

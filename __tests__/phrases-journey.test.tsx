@@ -1,10 +1,16 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
 
+import PhrasesScreen from '../src/app/(tabs)/phrases';
+import { showAppAlert } from '../src/lib/app-alert';
+import { learnerPhraseLatin } from '../src/lib/learner-phrase-display';
+import { speakText, stopSpeaking } from '../src/lib/speech';
+import type { SceneAttempt } from '../src/state/app-state-types';
+
 const mockRouterPush = jest.fn();
 
 jest.mock('expo-router', () => {
-  const React = require('react') as typeof import('react');
+  const React = jest.requireActual<typeof import('react')>('react');
   return {
     useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
     useRouter: () => ({ push: mockRouterPush }),
@@ -24,17 +30,19 @@ const reviewedTomorrow = () => {
 };
 const mockAppState = {
   aiConsent: true,
-  learnerProfile: { scriptPreference: 'devanagari', phrasePlaybackRate: 1 },
+  learnerProfile: { scriptPreference: 'both' as 'both' | 'devanagari' | 'latin', phrasePlaybackRate: 1 },
   updateLearnerProfile: mockUpdateLearnerProfile,
   phraseReviews: {} as ReturnType<typeof reviewedTomorrow>,
   phrases: [] as (typeof mockPhrase)[],
   removePhrase: mockRemovePhrase,
-  sceneProgress: {} as Record<string, { completions: number; lastBeatIndex: number; lastPracticedAt: string | null }>,
+  sceneProgress: {} as Record<string, { attempt?: SceneAttempt; completions: number; lastBeatIndex: number; lastPracticedAt: string | null }>,
 };
 
 jest.mock('lucide-react-native', () => ({
   BookOpen: () => null,
+  ChevronRight: () => null,
   Leaf: () => null,
+  Mic: () => null,
   Search: () => null,
   Trash2: () => null,
   Volume2: () => null,
@@ -62,11 +70,6 @@ jest.mock('@/state/app-state', () => ({
   useAppState: () => mockAppState,
 }));
 
-import { learnerPhraseLatin } from '../src/lib/learner-phrase-display';
-import PhrasesScreen from '../src/app/(tabs)/phrases';
-import { showAppAlert } from '../src/lib/app-alert';
-import { speakText, stopSpeaking } from '../src/lib/speech';
-
 const showAppAlertMock = showAppAlert as jest.MockedFunction<typeof showAppAlert>;
 const speakTextMock = speakText as jest.MockedFunction<typeof speakText>;
 const stopSpeakingMock = stopSpeaking as jest.MockedFunction<typeof stopSpeaking>;
@@ -80,6 +83,8 @@ describe('PhrasesScreen primary journey', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockAppState.aiConsent = true;
+    mockAppState.learnerProfile.scriptPreference = 'both';
+    mockAppState.learnerProfile.phrasePlaybackRate = 1;
     mockAppState.phraseReviews = reviewedTomorrow();
     mockAppState.phrases = [];
     mockAppState.sceneProgress = {};
@@ -102,9 +107,17 @@ describe('PhrasesScreen primary journey', () => {
     });
   });
 
+  it('opens pronunciation practice from the Phrases header, with or without saved phrases', async () => {
+    const view = await render(<PhrasesScreen />);
+
+    await fireEvent.press(view.getByTestId('phrases-pronunciation-link'));
+    expect(mockRouterPush).toHaveBeenCalledWith('/pronunciation');
+  });
+
   it('continues the learner’s in-progress lesson from the empty state', async () => {
     mockAppState.sceneProgress = {
       'plan-essentials-03': {
+        attempt: { id: 'attempt', total: 2, correct: 2, score: 100, seconds: 15, weakPhrases: [], answeredBeatIndex: 1, turns: 7 },
         completions: 0,
         lastBeatIndex: 2,
         lastPracticedAt: '2026-07-28T18:00:00.000Z',
@@ -183,6 +196,50 @@ describe('PhrasesScreen primary journey', () => {
     await fireEvent.press(view.getByLabelText('Hear नमस्ते'));
     await waitFor(() => expect(view.getByRole('alert').props.children).toBe('AI voice playback failed.'));
   });
+
+  it('respects devanagari-only and latin-only script preferences on saved phrase cards', async () => {
+    mockAppState.phrases = [
+      mockPhrase,
+      { en: 'Just Latin', hi: 'Chai please', latin: 'Chai please' },
+    ];
+    mockAppState.learnerProfile.scriptPreference = 'devanagari';
+    const devanagariView = await render(<PhrasesScreen />);
+
+    expect(devanagariView.getByText('नमस्ते')).toBeTruthy();
+    expect(devanagariView.queryByText(learnerPhraseLatin(mockPhrase.hi, mockPhrase.latin))).toBeNull();
+    expect(devanagariView.getByText('Hello')).toBeTruthy();
+    // Pure-Latin saved phrases still render instead of turning blank.
+    expect(devanagariView.getByText('Chai please')).toBeTruthy();
+    await devanagariView.unmount();
+
+    mockAppState.learnerProfile.scriptPreference = 'latin';
+    const latinView = await render(<PhrasesScreen />);
+    expect(latinView.queryByText('नमस्ते')).toBeNull();
+    expect(latinView.getByText(learnerPhraseLatin(mockPhrase.hi, mockPhrase.latin))).toBeTruthy();
+    expect(latinView.getByText('Hello')).toBeTruthy();
+  });
+
+  it('resets the active category filter to All when category count drops from 2 to 1', async () => {
+    const foodPhrase = { hi: 'एक चाय दीजिए।', latin: 'Ek chai dijiye.', en: 'One tea, please.' };
+    const travelPhrase = { hi: 'स्टेशन जाना है।', latin: 'Station jaana hai.', en: 'I want to go to the station.' };
+    const uncategorizedPhrase = { hi: 'सब ठीक है।', latin: 'Sab theek hai.', en: 'Everything is fine.' };
+    mockAppState.phrases = [foodPhrase, travelPhrase, uncategorizedPhrase];
+
+    const view = await render(<PhrasesScreen />);
+    // Chip bar appears when 2+ categories are present.
+    await fireEvent.press(view.getByLabelText('Phrase category: Food'));
+    expect(view.getByText('One tea, please.')).toBeTruthy();
+    expect(view.queryByText('I want to go to the station.')).toBeNull();
+    expect(view.queryByText('Everything is fine.')).toBeNull();
+
+    // Unsaving the last Travel phrase drops categories from 2 -> 1 and hides the chip bar;
+    // the filter must reset to All so uncategorized phrases are not stuck hidden.
+    mockAppState.phrases = [foodPhrase, uncategorizedPhrase];
+    await view.rerender(<PhrasesScreen />);
+    expect(view.queryByLabelText('Phrase category: Food')).toBeNull();
+    expect(view.getByText('One tea, please.')).toBeTruthy();
+    expect(view.getByText('Everything is fine.')).toBeTruthy();
+  });
 });
 
 
@@ -201,6 +258,7 @@ it('uses the remembered playback speed for Listen and highlights it', async () =
 it('shows the saved audit spelling while sending canonical Hindi to speech', async () => {
   const phrase = { hi: 'कृपया पानी दीजिए।', latin: 'Kripayaa paanee dijiye.', en: 'Please give me water.' };
   mockAppState.aiConsent = true;
+  mockAppState.learnerProfile.scriptPreference = 'both';
   mockAppState.phrases = [phrase];
   const view = await render(<PhrasesScreen />);
   expect(view.getByText(phrase.latin)).toBeTruthy();

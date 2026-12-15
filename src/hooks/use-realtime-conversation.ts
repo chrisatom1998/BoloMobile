@@ -1,17 +1,18 @@
-import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
 import * as Device from 'expo-device';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { isAshaSessionEndReason, type AshaSessionEndReason, type AshaSessionEvent } from '@/lib/asha-session-log';
-import { countLiveEvent, liveDiagnosticsEnabled, noteLiveAudioEvent, recordLiveMicStats, resetLiveDiagnostics, updateLiveDiagnostics } from '@/lib/live-diagnostics';
-import { createLiveToolExecutor,type LiveToolEnvironment, type LiveToolExecutor } from '@/lib/live-tools';
+import { countLiveEvent, liveDiagnosticsEnabled, noteLiveAudioEvent, noteLiveToolCall, recordLiveMicStats, resetLiveDiagnostics, updateLiveDiagnostics } from '@/lib/live-diagnostics';
+import { createLiveToolExecutor, parseCompletedFunctionCall, type LiveToolEnvironment, type LiveToolExecutor } from '@/lib/live-tools';
 import { createLiveTranscriptStore, type LiveTranscriptRow } from '@/lib/live-transcripts';
 import { createRealtimePeerSession } from '@/lib/realtime-peer';
 import type { RealtimePeerSession } from '@/lib/realtime-peer.types';
 import { stopSpeaking } from '@/lib/speech';
 import { drainAudioSessionEvents, getVoiceAudioMode, getVoiceSessionStatus, reactivateRealtimeVoiceSession, readAudioSessionState, registerRealtimeVoiceOwner, resetVoiceAudioMode, setVoiceAudioMode } from '@/lib/voice';
 import { LIVE_MIC_PERMISSION_MESSAGE } from '@/lib/live-permission';
+import { observe } from '@/lib/observability';
 import { createLiveCall, type LiveCallContext, LIVE_TRANSLATE_MODE, type LiveCallMode } from '@/services/bolo-api';
 import type { AshaResponseLanguage } from '@/state/app-state-types';
 
@@ -19,6 +20,22 @@ import type { AshaResponseLanguage } from '@/state/app-state-types';
 export type { LiveTranscriptRow } from '@/lib/live-transcripts';
 export type RealtimeVoiceStatus = 'disconnected' | 'connecting' | 'ready' | 'recording' | 'responding';
 export type RealtimeTranscriptUpdate = { speaker: 'you' | 'asha'; text: string };
+export type RealtimeCommandCancelReason = 'session_ended' | 'superseded';
+
+/** Benign rejection when a pending mic command is canceled by hangup or a newer toggle. */
+export class RealtimeCommandCanceledError extends Error {
+  readonly reason: RealtimeCommandCancelReason;
+
+  constructor(reason: RealtimeCommandCancelReason) {
+    super(reason === 'superseded' ? 'The microphone command was superseded.' : 'The live voice session ended.');
+    this.name = 'RealtimeCommandCanceledError';
+    this.reason = reason;
+  }
+}
+
+export function isRealtimeCommandCanceledError(cause: unknown): cause is RealtimeCommandCanceledError {
+  return cause instanceof RealtimeCommandCanceledError;
+}
 /** Startup-only session setup, read once when a live session connects. */
 export type LiveSessionSetup = {
   mode?: LiveCallMode;
@@ -31,7 +48,9 @@ type Options = {
   enabled?: boolean;
   responseLanguage?: AshaResponseLanguage;
   history?: { role: 'you' | 'asha'; text: string }[];
-  liveSession?: () => LiveSessionSetup | null;
+  /** Read once per connection, after `onConnectionStart`; wins over `history` when it returns rows. */
+  getHistory?: () => { role: 'you' | 'asha'; text: string }[] | undefined;
+  liveSession?: (continuingChat: boolean) => LiveSessionSetup | null;
   /** Live Translate shows the reply as text only, so the session's voice is never played. */
   muteAssistantAudio?: boolean;
   /** Runs once per new connection, before any transport or transcript can arrive. */
@@ -118,7 +137,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     pendingCommandRef.current = null;
     if (pending) {
       clearTimeout(pending.timer);
-      pending.reject(new Error('The live voice session ended.'));
+      pending.reject(new RealtimeCommandCanceledError('session_ended'));
     }
     toolExecutorRef.current?.dispose();
     toolExecutorRef.current = null;
@@ -148,10 +167,26 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     try { event = JSON.parse(raw) as LiveEvent; }
     catch { callbacksRef.current.onError('The live voice service returned an unreadable event.'); return; }
     if (!event || typeof event !== 'object') return;
+    if (event.type === 'session.delegation.created') observe('live_delegation_received');
+    if (event.type === 'response.event') {
+      const inner = (event as { event?: { type?: unknown } }).event;
+      if (inner && typeof inner === 'object' && inner.type === 'response.output_item.done') {
+        observe('live_response_event_received');
+      }
+    }
     const executor = toolExecutorRef.current;
     const toolWork = executor?.handleEvent(event);
     if (toolWork) {
+      const callName = parseCompletedFunctionCall(event)?.name ?? '?';
+      observe('live_tool_call_received');
       void toolWork.then((outgoing) => {
+        const output = outgoing[0]?.type === 'response.item.create' ? outgoing[0].item.output : undefined;
+        if (liveDiagnosticsEnabled) noteLiveToolCall(callName, output);
+        if (callName === 'show_learner_correction' && outgoing.length > 0) {
+          let shown = false;
+          try { shown = (JSON.parse(output ?? '') as { status?: unknown }).status === 'shown'; } catch { /* leave false */ }
+          observe(shown ? 'live_correction_tool_executed' : 'live_correction_tool_rejected');
+        }
         if (toolExecutorRef.current !== executor) return;
         for (const command of outgoing) peerRef.current?.send(command);
       }).catch(() => {
@@ -205,29 +240,52 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     let failStartup: ((error: Error) => void) | undefined;
     const queued: string[] = [];
     let live = false;
-    updateStatus('connecting');
     resetLiveDiagnostics();
     transcriptsRef.current = createLiveTranscriptStore(`live-${Date.now()}-${lifecycle}`);
-    let setup: LiveSessionSetup | null = null;
-    try { setup = callbacksRef.current.liveSession?.() ?? null; } catch { setup = null; }
     toolExecutorRef.current?.dispose();
-    const executor = setup?.toolEnvironment ? createLiveToolExecutor(setup.toolEnvironment) : null;
-    toolExecutorRef.current = executor;
+    toolExecutorRef.current = null;
     let serverSessionId: string | undefined;
-    sessionOpenRef.current = true;
-    callbacksRef.current.onSessionEvent?.({ type: 'starting', mode: setup?.mode === LIVE_TRANSLATE_MODE ? undefined : setup?.mode, lessonId: setup?.context?.lessonId });
+    const reportStart = (setup: LiveSessionSetup | null) => {
+      sessionOpenRef.current = true;
+      callbacksRef.current.onSessionEvent?.({ type: 'starting', mode: setup?.mode === LIVE_TRANSLATE_MODE ? undefined : setup?.mode, lessonId: setup?.context?.lessonId });
+    };
     const promise = (async () => {
-      await callbacksRef.current.onConnectionStart?.(controller.signal);
-      if (!current()) return;
+      // A simulator cannot start a call. Leave the current chat untouched.
       if (Platform.OS === 'ios' && !Device.isDevice) {
         throw new Error('Live voice requires a physical iPhone because iOS Simulator cannot safely initialize microphone audio.');
       }
-      if (Platform.OS !== 'web') {
-        const permission = await requestRecordingPermissionsAsync();
+      // Resolve access before archiving the open chat. Asha checks on tap,
+      // but Translate may be the first place the learner uses the mic.
+      // iOS can briefly go inactive for the prompt. On Android a permission
+      // activity can background the app, so show Connecting after it closes.
+      if (Platform.OS === 'ios') updateStatus('connecting');
+      if (Platform.OS === 'android' || Platform.OS === 'ios') {
+        const existing = await getRecordingPermissionsAsync();
+        if (!current()) return;
+        const permission = existing.granted || !existing.canAskAgain
+          ? existing
+          : await requestRecordingPermissionsAsync();
         if (!current()) return;
         updateLiveDiagnostics({ permission: permission.status });
         if (!permission.granted) throw new Error(LIVE_MIC_PERMISSION_MESSAGE);
+        if (AppState.currentState === 'background' || (Platform.OS === 'android' && AppState.currentState !== 'active')) {
+          throw new Error('Return to Bolo and tap again to start the microphone.');
+        }
       }
+      if (Platform.OS !== 'ios') updateStatus('connecting');
+      await callbacksRef.current.onConnectionStart?.(controller.signal);
+      if (!current()) return;
+      // Only the completed chat reset can tell us whether this is a continuation.
+      // Choose the mode, vocabulary and tools together so they agree throughout the call.
+      const history = callbacksRef.current.getHistory?.() ?? callbacksRef.current.history;
+      let setup: LiveSessionSetup | null = null;
+      try { setup = callbacksRef.current.liveSession?.(Boolean(history?.length)) ?? null; } catch { setup = null; }
+      const executor = setup?.toolEnvironment ? createLiveToolExecutor(setup.toolEnvironment) : null;
+      toolExecutorRef.current = executor;
+      if (executor && setup?.toolEnvironment?.showCorrection) observe('live_tools_declared');
+      updateLiveDiagnostics({ toolsDeclared: !executor ? 'none' : setup?.toolEnvironment?.showCorrection ? 'tools+corrections' : 'tools only' });
+      reportStart(setup);
+      if (!current()) return;
       await stopSpeaking();
       if (!current()) return;
       await applyRealtimeAudioMode();
@@ -238,10 +296,10 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
             clientId,
             offerSdp,
             responseLanguage,
-            history: callbacksRef.current.history,
+            history,
             ...(setup?.mode ? { mode: setup.mode } : {}),
             ...(setup?.context ? { context: setup.context } : {}),
-            ...(executor ? { clientTools: true } : {}),
+            ...(executor ? { clientTools: true, inlineCorrections: Boolean(setup?.toolEnvironment?.showCorrection) } : {}),
           }, signal);
           serverSessionId = call.sessionId;
           return call.answerSdp;
@@ -314,6 +372,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     const tracked = promise.catch((cause: unknown) => {
       attemptPeer?.close();
       if (!current()) return;
+      if (!sessionOpenRef.current) reportStart(null);
       disconnect(live ? 'connection_lost' : 'start_failed');
       throw cause;
     }).finally(() => {
@@ -330,7 +389,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     if (previous) {
       clearTimeout(previous.timer);
       pendingCommandRef.current = null;
-      previous.reject(new Error('The microphone command was superseded.'));
+      previous.reject(new RealtimeCommandCanceledError('superseded'));
     }
     // Disable capture immediately, including while the server confirms a mute.
     // Enable only after Live accepts the matching unmute command.
@@ -381,6 +440,9 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
   }, [connect, disconnect, setInputEnabled]);
 
   const finishTurn = useCallback(() => setInputEnabled(false), [setInputEnabled]);
+  const clearTranscript = useCallback(() => {
+    transcriptsRef.current.clear();
+  }, []);
 
   // While connected, this call owns the shared audio session. Another recorder (a lesson's
   // pronunciation check while Asha is minimized) ends the call through this before recording.
@@ -422,5 +484,5 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
   // Withdrawn consent must end a session that is still mounted.
   useEffect(() => enabled ? () => disconnect('config_changed') : undefined, [enabled, disconnect]);
 
-  return { connect, disconnect, finishTurn, startTurn, status, microphoneEnabled, isPlaying };
+  return { clearTranscript, connect, disconnect, finishTurn, startTurn, status, microphoneEnabled, isPlaying };
 }

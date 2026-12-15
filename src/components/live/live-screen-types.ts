@@ -21,6 +21,7 @@ type LiveSession = ReturnType<typeof useAshaLiveSession>;
 
 export type LiveScreenViewProps = {
   accessibilityCompact: boolean;
+  activeMode: 'voice' | 'chat';
   aiConsent: boolean;
   animatedFollowRef: RefObject<boolean>;
   audioError: string;
@@ -50,6 +51,7 @@ export type LiveScreenViewProps = {
   confirmClearChat: () => void;
   conversationStarted: boolean;
   discardReport: (entryId: string) => void;
+  endVoiceCall: () => void;
   error: string;
   finishPhraseSheet: () => void;
   finishWordSheet: () => void;
@@ -79,7 +81,7 @@ export type LiveScreenViewProps = {
   phraseMessage: { message: ChatMessage; prefill?: StructuredPhrase; selectedText?: string; sourceText?: string } | null;
   phraseSheetVisible: boolean;
   playPhrase: (message: ChatMessage, phrase: StructuredPhrase) => void | Promise<void>;
-  playReply: (message: ChatMessage) => void;
+  playReply: (message: ChatMessage, playbackRate?: number) => void;
   playingPhrase: string | null;
   pressComposerMic: () => void;
   queuedReports: ReadonlyMap<string, OutboxEntry>;
@@ -102,11 +104,13 @@ export type LiveScreenViewProps = {
   saveTranscriptPhrase: (phrase: SavedPhrase) => void;
   screenFocused: boolean;
   scrollToChat: () => void;
-  sendText: (raw: string) => Promise<boolean>;
+  sendText: (raw: string, keepUnsent?: (text: string) => void) => Promise<boolean>;
+  setActiveMode: (mode: 'voice' | 'chat') => void;
   setChipClipWidth: Dispatch<SetStateAction<number>>;
   setChipWidths: Dispatch<SetStateAction<number[]>>;
   setConsentSheetOpen: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string>>;
+  setHideSuggestionsChipWidth: Dispatch<SetStateAction<number>>;
   setLanguageMenuOpen: Dispatch<SetStateAction<boolean>>;
   setMicrophonePhase: Dispatch<SetStateAction<LiveMicrophonePhase>>;
   setScrolledCompact: Dispatch<SetStateAction<boolean>>;
@@ -117,7 +121,9 @@ export type LiveScreenViewProps = {
   speak: (text: string) => Promise<boolean>;
   speechCaption: { speaker: 'asha' | 'you'; text: string } | null;
   startNewChat: () => Promise<void>;
+  stopReplyAudio?: () => void;
   startNewConversation: (signal: AbortSignal) => Promise<void>;
+  getContinuedChatHistory: () => { role: 'you' | 'asha'; text: string }[] | undefined;
   studioPhrase: SavedPhrase;
   studioPhraseMastery: number;
   styles: LiveStyles;
@@ -130,5 +136,6 @@ export type LiveScreenViewProps = {
   voiceHeroTitle: string;
   wordDefinitionPhrase: string | null;
   wordSheetVisible: boolean;
+  wrapHeaderForMinimize: boolean;
   children: ReactNode;
 };

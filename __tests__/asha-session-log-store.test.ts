@@ -126,10 +126,20 @@ async function runSession(store: Store, id: string, startedAt: string, rows = [r
   await flush();
 }
 
+// Fixtures are dated late October 2026 and retention keeps 30 days, so pin the
+// clock: with the real date these sessions age out and the suite breaks.
+const FIXTURE_NOW = new Date('2026-11-01T12:00:00.000Z');
+const REAL_TIMERS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask'] as const;
+
 describe('Asha session log store', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     asyncStorage.__store.clear();
+    jest.useRealTimers();
+    jest.useFakeTimers({ now: FIXTURE_NOW, doNotFake: [...REAL_TIMERS] });
+  });
+
+  afterEach(() => {
     jest.useRealTimers();
   });
 
@@ -394,6 +404,27 @@ describe('Asha session log store', () => {
   });
 
   describe('explicit Clear chat', () => {
+    it('clears the final version when the call ends behind a slow disk write', async () => {
+      const store = loadStore();
+      await store.ensureAshaSessionLogLoaded();
+      const slowWrite = deferred<void>();
+      asyncStorage.setItem.mockImplementationOnce(async (key: string, value: string) => {
+        await slowWrite.promise;
+        asyncStorage.__store.set(key, value);
+      });
+      store.logAshaSessionEvent({ type: 'starting' }, 'en', { id: 'finishing' });
+      store.logAshaSessionSnapshot([row('live-finishing-0', 'you', 'Private')]);
+      await flush();
+      const clearing = store.clearAshaSessionContent();
+      await flush();
+      store.logAshaSessionEvent({ type: 'ended', reason: 'user_ended' }, 'en');
+      slowWrite.resolve();
+      await clearing;
+      await flush();
+      expect(storedRecord('finishing')).toMatchObject({ rows: [], state: 'ended', endReason: 'user_ended' });
+      expect(store.getAshaSessions()[0]?.rows).toEqual([]);
+    });
+
     it('removes rows and tool content from every saved session, keeps metadata, persists each record, and leaves the index alone', async () => {
       seed(endedRecord);
       seed({ ...endedRecord, id: 'older', startedAt: '2026-10-29T09:00:00.000Z' });
@@ -445,6 +476,34 @@ describe('Asha session log store', () => {
   });
 
   describe('deleting one past chat', () => {
+    it('stops a delete on a general storage outage even after choosing readable copies', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      seed(endedRecord);
+      const store = loadStore();
+      asyncStorage.getAllKeys.mockRejectedValueOnce(new Error('temporarily offline'));
+      await expect(store.clearAshaSessionContentForRows(['live-a-0'], { readableOnly: true })).rejects.toThrow('load the call history');
+      expect(storedRecord(endedRecord.id)?.rows).toEqual(endedRecord.rows);
+      await store.clearAshaSessionContentForRows([endedRecord.rows[0]!.id]);
+      expect(storedRecord(endedRecord.id)?.rows).toEqual([]);
+    });
+
+    it('rechecks the selected chat in the write queue before erasing any transcript', async () => {
+      const store = loadStore();
+      await store.ensureAshaSessionLogLoaded();
+      await runSession(store, 'session-1', '2026-10-31T10:00:00.000Z');
+      const slowSave = deferred<void>();
+      asyncStorage.setItem.mockImplementationOnce(() => slowSave.promise);
+      store.logAshaSessionEvent({ type: 'starting' }, 'en', { id: 'session-2', at: '2026-10-31T11:00:00.000Z' });
+      store.logAshaSessionSnapshot([row('live-session-2-0', 'you', 'Other chat')]);
+      let current = true;
+      const deletion = store.clearAshaSessionContentForRows(['live-session-1-0'], { stillSelected: () => current });
+      await flush();
+      current = false;
+      slowSave.resolve();
+      await expect(deletion).rejects.toThrow('selected chat changed');
+      expect(storedRecord('session-1')?.rows).toHaveLength(1);
+    });
+
     it('clears only the saved session that holds those transcript rows, and never the call in progress', async () => {
       const store = loadStore();
       await store.ensureAshaSessionLogLoaded();
@@ -475,6 +534,9 @@ describe('Asha session log store', () => {
       await runSession(store, 'session-1', '2026-10-31T10:00:00.000Z');
       asyncStorage.setItem.mockRejectedValueOnce(new Error('disk full'));
       await expect(store.clearAshaSessionContentForRows(['live-session-1-0'])).rejects.toThrow('disk full');
+      expect(store.getAshaSessions()[0]?.rows).toHaveLength(1);
+      await store.clearAshaSessionContentForRows(['live-session-1-0']);
+      expect(storedRecord('session-1')?.rows).toEqual([]);
       warning.mockRestore();
     });
   });

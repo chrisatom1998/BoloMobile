@@ -1,40 +1,48 @@
 import { Redirect, useRouter, type Href } from 'expo-router';
 import { Image } from 'expo-image';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
-import { ArrowRight, Check, ChevronDown, ChevronUp, Flame, Mic, Play, Settings } from 'lucide-react-native';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { FlatList, Platform, StatusBar, Text, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import { BookOpen, ChevronDown, ChevronRight, Flame, Mic, Play, Settings } from 'lucide-react-native';
+import { useCallback, useMemo, useState } from 'react';
+import { FlatList, Platform, StatusBar, Text, useWindowDimensions, View } from 'react-native';
+import Svg, { Circle, Path } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { JournalDisplay } from '@/components/journal-chrome';
 import { MotionReveal } from '@/components/motion';
+import { PlanPickerSheet } from '@/components/plan-picker-sheet';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
-import { TodayAshaHero } from '@/components/today-asha-hero';
 import { getScene } from '@/data/scenes';
-import { lessonPlans } from '@/data/lesson-plans';
+import { lessonPlans, type LessonPlan } from '@/data/lesson-plans';
+import { SceneIllustration } from '@/components/lesson/scene-illustration';
+import { lessonArt } from '@/lib/lesson-art';
+import { announceAshaChatSwitch } from '@/lib/asha-chat-archive-store';
+import { FLOATING_ASHA_BUBBLE_SIZE, FLOATING_ASHA_TAB_BAR_HEIGHT } from '@/lib/floating-asha';
+import { beatPart, lessonCheckpoint, lessonMinutes, lessonPartLabels } from '@/lib/lesson-parts';
+import { lessonPose } from '@/lib/lesson-pose';
 import { selectNextLesson } from '@/lib/lesson-path';
 import { useCalendarDay } from '@/hooks/use-calendar-day';
 import { useLargeTextLayout } from '@/hooks/use-large-text-layout';
 import { useMotionPreference } from '@/hooks/use-motion-preference';
-import { learnerPhraseLatin } from '@/lib/learner-phrase-display';
-import { dueSavedPhrases } from '@/lib/learning';
+import { dueReviewPhrases } from '@/lib/learning';
 import { DEFAULT_MOTION_PREFERENCE } from '@/lib/storage';
-import { buildTodayPlan, completedLessonIds, isFirstRun, type TodayStep } from '@/lib/today-plan';
+import { buildTodayPlan, completedLessonIds, isFirstRun } from '@/lib/today-plan';
 import { useAppState } from '@/state/app-state';
 import { useAshaVoiceSession } from '@/state/asha-voice-session';
-import { createButtonStyles, hindiType, layout, makeStyles, maxContentWidth, radius, spacing, type NamedStyles, type, useSharedStyles, useTheme } from '@/theme';
+import { brandLift, createButtonStyles, layout, lift, makeStyles, maxContentWidth, radius, spacing, type NamedStyles, type, useSharedStyles, useTheme } from '@/theme';
+import { ashaFaceSource as ashaFace, ashaPoseSources } from '@/components/asha-pose-image';
 import { StatusBarScrim } from '@/components/status-bar-scrim';
 
-const ashaPortrait = require('../../../assets/images/asha-portrait.png');
-const goalRingSize = layout.touchTarget;
-const goalRingStroke = 4;
-const goalRingRadius = (goalRingSize - goalRingStroke) / 2;
-const goalRingLength = 2 * Math.PI * goalRingRadius;
-/** Due phrases previewed on the review step; the last one fades to hint at the rest. */
-const reviewPreviewLimit = 3;
-/** The lesson step's estimate in the steps list; the first-run row reads it as "about 4 min". */
-const lessonMinutes = '4 min';
-const lessonEstimate = `about ${lessonMinutes}`;
+/** Asha's floating button in Today's bottom corner. */
+const ashaBubbleSize = 68;
+// The 64 pt ring leaves room for the two-line lesson count.
+const ringSize = 64;
+const ringRadius = ringSize / 2 - spacing.xs;
+const circumference = 2 * Math.PI * ringRadius;
+// The path winds under the card, with connectors centred on each 64 pt thumbnail.
+const thumbWidth = 64;
+const pathOffsets = [spacing.xs, spacing.xs + spacing.xxl] as const;
+/** Native bottom tab bar height (iOS UITabBar / Liquid Glass & Android bottom bar) above the system safe-area inset. */
+const nativeTabBarClearance = 64;
 
 function plural(count: number, word: string) {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -50,39 +58,27 @@ export default function HomeScreen() {
   const { colors } = useTheme();
   const sharedStyles = useSharedStyles();
   const styles = useStyles();
-  // On web the tab bar is a fixed pill at the top of the page, so Today's date line and greeting start below it.
+  const insets = useSafeAreaInsets();
+  // On web the tab bar is a fixed pill at the top of the page, so Today's plan controls start below it.
   const contentTopPadding = Platform.OS === 'android'
     ? Math.max(spacing.lg, (StatusBar.currentHeight ?? 0) + spacing.md)
     : Platform.OS === 'web'
       ? spacing.lg + layout.webTabBarInset
       : spacing.lg;
+  // Native tabs on iOS can report the whole bar in the bottom inset.
+  // The classic iPhone SE bar measures 49pt. Only add the fallback for smaller safe areas.
+  const bottomInset = Platform.OS === 'ios' && insets.bottom >= FLOATING_ASHA_TAB_BAR_HEIGHT
+    ? insets.bottom
+    : insets.bottom + nativeTabBarClearance;
+  const contentBottomPadding = Platform.OS === 'web' ? spacing.xxl : bottomInset + spacing.xxl;
   const largeTextLayout = useLargeTextLayout();
-  const { width: windowWidth } = useWindowDimensions();
-  const stackedTopbarLayout = largeTextLayout || windowWidth <= 380;
-  const compactHero = largeTextLayout || windowWidth <= 380;
-  const { goal, learnerProfile, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews, phrases, practice, practiceHistory, reviewStreakDays, sceneProgress: savedSceneProgress, streak, streakDays } = state;
+  const { width: screenWidth, height: screenHeight, fontScale } = useWindowDimensions();
+  const { goal, learnerProfile, motionPreference = DEFAULT_MOTION_PREFERENCE, phraseReviews, phrases, practice, practiceHistory, reviewStreakDays, sceneProgress: savedSceneProgress, streak, streakDays, updateLearnerProfile } = state;
   const { mode: motionMode } = useMotionPreference(motionPreference);
   const sceneProgress = useMemo(() => savedSceneProgress ?? {}, [savedSceneProgress]);
-  const [nextExpanded, setNextExpanded] = useState(false);
-  const listRef = useRef<FlatList<never>>(null);
-  // The card's offset inside the list header, so an opened panel can scroll the row to the top.
-  const nextCardTopRef = useRef(0);
-  // Set when the panel opens; its first layout then scrolls the card into view.
-  const revealPendingRef = useRef(false);
-  const toggleNext = useCallback(() => setNextExpanded((expanded) => {
-    revealPendingRef.current = !expanded;
-    return !expanded;
-  }), []);
-  const measureNextCard = useCallback((event: LayoutChangeEvent) => {
-    nextCardTopRef.current = event.nativeEvent.layout.y;
-  }, []);
-  // The card sits near the bottom of a phone screen, so an opened panel would otherwise land below the fold.
-  const revealDetails = useCallback(() => {
-    if (!revealPendingRef.current) return;
-    revealPendingRef.current = false;
-    listRef.current?.scrollToOffset({ animated: motionMode !== 'reduced', offset: Math.max(0, contentTopPadding + nextCardTopRef.current - spacing.lg) });
-  }, [contentTopPadding, motionMode]);
-  const openLesson = useCallback((lessonId: string) => router.push({ pathname: '/scene/[id]', params: { id: lessonId } }), [router]);
+  const [plansOpen, setPlansOpen] = useState(false);
+  const openLesson = (id: string, entry?: 'start' | 'preview') =>
+    router.push({ pathname: '/scene/[id]', params: entry ? { id, entry } : { id } });
   const openPlan = useCallback((planId: string) => router.push({ pathname: '/lesson-plans', params: { planId } }), [router]);
   // A minimized session expands the way the floating bubble does, which also brings the Asha screen back.
   const openAsha = useCallback(() => {
@@ -90,240 +86,165 @@ export default function HomeScreen() {
       floatingAsha.expand();
       return;
     }
+    announceAshaChatSwitch('voice');
     router.push('/live' as Href);
   }, [floatingAsha, router]);
-  // Whole minutes drive both the label and the ring so they never disagree.
   const minutesToday = Math.floor(practice.seconds / 60);
-  const goalPercent = Math.min(100, Math.round(minutesToday / goal * 100));
   // Past the goal the caption shows "15+" rather than a lopsided "911 of 15 min".
   const goalExceeded = minutesToday > goal;
-  // At the goal the ring closes and shows a check instead of an arc.
-  const goalReached = minutesToday >= goal;
   const minutesLine = goalExceeded ? `${goal}+ min today` : `${minutesToday} of ${goal} min today`;
-  // Every due phrase counts here, not the 5-phrase review-session cap from duePhrases.
+  // Count the full review queue, including missed phrases without a bookmark.
   // `calendarDay` re-runs these after midnight: this tab stays mounted, and
   // phrases can fall due overnight without their references changing.
   const calendarDay = useCalendarDay();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay invalidates the clock-based due check.
-  const duePhraseList = useMemo(() => dueSavedPhrases(phrases, phraseReviews ?? {}, Infinity), [phraseReviews, phrases, calendarDay]);
-  const dueCount = duePhraseList.length;
-  const showLatinPreview = learnerProfile?.scriptPreference === 'latin';
-  const reviewPreview = useMemo(() => duePhraseList.slice(0, reviewPreviewLimit).map((phrase) => ({
-    key: phrase.hi,
-    text: showLatinPreview ? learnerPhraseLatin(phrase.hi, phrase.latin) : phrase.hi,
-  })), [duePhraseList, showLatinPreview]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay is the only input to today's date line.
-  const dateLine = useMemo(() => new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }), [calendarDay]);
+  const dueCount = useMemo(() => dueReviewPhrases(phrases, phraseReviews ?? {}, sceneProgress).length, [phraseReviews, phrases, sceneProgress, calendarDay]);
   const todayPlan = useMemo(
     () => buildTodayPlan({ dueCount, practice, practiceHistory, reviewStreakDays, sceneProgress }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay rolls the plan over at midnight.
     [calendarDay, dueCount, practice, practiceHistory, reviewStreakDays, sceneProgress],
   );
-  // Nothing practised yet: no streak pill or goal ring, one first step, and a welcome under the portrait.
   const firstRun = useMemo(
     () => isFirstRun({ practice, practiceHistory, reviewStreakDays, sceneProgress, streak, streakDays }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- calendarDay re-checks whether today's minutes are today's.
     [calendarDay, practice, practiceHistory, reviewStreakDays, sceneProgress, streak, streakDays],
   );
-  const lessonSelection = useMemo(() => {
-    const { lessonId, mode, plan } = selectNextLesson(sceneProgress, learnerProfile);
-    const scene = getScene(lessonId);
-
-    return {
-      action: mode === 'continue' ? 'Continue' : mode === 'next' ? 'Start lesson' : 'Review lesson',
-      hint: mode === 'continue' ? 'Continues the lesson' : mode === 'next' ? 'Starts the lesson' : 'Opens the lesson again',
-      kicker: mode === 'continue' ? 'CONTINUE LESSON' : mode === 'next' ? 'NEXT LESSON' : 'REVIEW LESSON',
-      lessonId,
-      plan,
-      scene,
-      title: scene?.title ?? plan.title,
-    };
-  }, [learnerProfile, sceneProgress]);
-  const currentPlan = lessonSelection.plan;
-  const heroScene = lessonSelection.scene;
-
-  const currentStep = todayPlan.nextStep;
-  // A review step with nothing due is not shown, so a new learner never sees a struck-out "Skipped" row.
-  const visibleSteps = useMemo(() => todayPlan.steps.filter((step) => !step.skipped), [todayPlan.steps]);
-  const stepKicker = useCallback((key: TodayStep['key'], label: string) => {
-    const position = visibleSteps.findIndex((step) => step.key === key) + 1;
-    return position > 0 ? `STEP ${position} OF ${visibleSteps.length} · ${label}` : label;
-  }, [visibleSteps]);
-  const lessonNumber = lessonSelection.plan.lessonIds.indexOf(lessonSelection.lessonId) + 1;
-  const hero = useMemo(() => {
-    // `context` leads the row's one caption ("Lesson 1 of 10 · 4 of 10 min today"); the plan title waits in the panel's Your path section.
-    const lessonStep = {
-      action: lessonSelection.action,
-      chips: (heroScene?.words ?? []).map((word) => ({ key: word, latin: false, text: word })),
-      context: lessonNumber > 0 ? `Lesson ${lessonNumber} of ${lessonSelection.plan.lessonIds.length}` : undefined,
-      hint: lessonSelection.hint,
-      kicker: stepKicker('lesson', lessonSelection.kicker),
-      onPress: () => openLesson(lessonSelection.lessonId),
-      subtitle: heroScene?.subtitle ? `New phrase: “${heroScene.subtitle.replace(/[.!?]$/u, '')}”` : undefined,
-      title: lessonSelection.title,
-    };
-    // First run: one first step, the lesson, with its own estimate instead of today's minutes.
-    if (firstRun) {
-      return {
-        ...lessonStep,
-        context: lessonStep.context ? `${lessonStep.context} · ${lessonEstimate}` : lessonEstimate,
-        kicker: 'YOUR FIRST STEP',
-      };
+  const { plan: currentPlan, lessonId, mode } = useMemo(
+    () => selectNextLesson(sceneProgress, learnerProfile),
+    [learnerProfile, sceneProgress],
+  );
+  // Picking a plan in the sheet puts it at the front of the path, so Today stays put and redraws.
+  // A finished plan has nothing left to put on Today, so it opens its lesson list to review instead.
+  const pickPlan = useCallback((plan: LessonPlan) => {
+    setPlansOpen(false);
+    if (plan.id === currentPlan.id) return;
+    if (plan.lessonIds.every((lessonId) => (sceneProgress[lessonId]?.completions ?? 0) > 0)) {
+      openPlan(plan.id);
+      return;
     }
-    switch (currentStep) {
-      case 'review':
-        return {
-          action: 'Start review',
-          chips: reviewPreview.map((item) => ({ ...item, latin: showLatinPreview })),
-          context: `${plural(dueCount, 'phrase')} due`,
-          hint: 'Starts the review',
-          kicker: stepKicker('review', 'REVIEW'),
-          onPress: () => router.push('/review' as Href),
-          subtitle: `${plural(dueCount, 'phrase')} due. A quick recall keeps them fresh.`,
-          title: 'Review your phrases',
-        };
-      case 'lesson':
-        return lessonStep;
-      case 'asha':
-        // "Practice", not "Talk": the hero's filled Talk with Asha button already owns that verb, and this step is practising the lesson lines.
-        return {
-          action: 'Practice with Asha',
-          chips: [],
-          context: 'Short chat',
-          hint: 'Opens the Asha screen',
-          kicker: stepKicker('asha', 'SPEAK'),
-          onPress: openAsha,
-          subtitle: 'Try today’s lesson lines out loud in a short chat with Asha.',
-          title: 'Say it out loud',
-        };
-      default:
-        return {
-          ...lessonStep,
-          action: 'Keep going',
-          chips: [],
-          // Only the minutes on a finished day; "Keep going" shows once, on the panel's button.
-          context: undefined,
-          hint: 'Starts the next lesson',
-          kicker: 'DONE FOR TODAY',
-          subtitle: `Today’s practice is complete. ${streak > 0 ? `${plural(streak, 'day')} in a row. ` : ''}More is optional.`,
-          title: 'Shabaash!',
-        };
-    }
-  }, [dueCount, firstRun, heroScene, lessonNumber, lessonSelection, openAsha, openLesson, reviewPreview, router, showLatinPreview, stepKicker, streak, currentStep]);
-  const dayComplete = currentStep === null;
-  // The row keeps to three lines (kicker, title, caption); every step's subtitle opens the panel instead.
-  const detailsSubtitle = hero.subtitle;
-  // One caption carries the step's context and the minutes; the row's VoiceOver label reads the action and the bare minutes.
-  // On first run the context already ends with the lesson estimate, and the label reads that instead of "0 of 10 min today".
-  const rowMinutes = firstRun ? lessonEstimate : minutesLine;
-  const goalCaption = firstRun ? hero.context ?? lessonEstimate : hero.context ? `${hero.context} · ${minutesLine}` : minutesLine;
-
-  const stepCopy = useCallback((step: TodayStep) => {
-    if (step.key === 'review') {
-      if (step.skipped) return { label: 'No phrases due', meta: 'Skipped' };
-      return step.status === 'done' ? { label: 'Reviewed phrases', meta: 'Done' } : { label: 'Review saved phrases', meta: '2 min' };
-    }
-    if (step.key === 'lesson') {
-      return step.status === 'done' ? { label: 'Finished a lesson', meta: 'Done' } : { label: `Lesson: ${lessonSelection.title}`, meta: lessonMinutes };
-    }
-    return step.status === 'done' ? { label: 'Spoke with Asha', meta: 'Done' } : { label: 'Chat with Asha', meta: '3 min' };
-  }, [lessonSelection.title]);
-  // The step after the current one, shown as a compact "Then:" row while the card is collapsed. None on first run or a done day.
-  const nextUpStep = useMemo(() => {
-    if (firstRun || dayComplete) return null;
-    const currentIndex = visibleSteps.findIndex((step) => step.status === 'current');
-    const following = currentIndex >= 0 ? visibleSteps[currentIndex + 1] : undefined;
-    return following?.status === 'upcoming' ? { index: currentIndex + 1, ...stepCopy(following) } : null;
-  }, [dayComplete, firstRun, stepCopy, visibleSteps]);
-
-  const planDetails = useMemo(() => {
-    const completedIds = completedLessonIds(currentPlan.lessonIds, sceneProgress);
-    const completed = completedIds.length;
-    const selectedLessonIndex = currentPlan.lessonIds.indexOf(lessonSelection.lessonId);
-    const selectedProgress = sceneProgress[lessonSelection.lessonId];
-    const selectedLessonIsInProgress = selectedLessonIndex >= 0
-      && (selectedProgress?.completions ?? 0) === 0
-      && (selectedProgress?.lastBeatIndex ?? 0) > 0;
-    const planMeta = selectedLessonIsInProgress
-      ? `Lesson ${selectedLessonIndex + 1} in progress`
-      : `${completed} of ${currentPlan.lessonIds.length} lessons`;
-    return { completed, completedIds, planMeta, selectedLessonIsInProgress };
-  }, [currentPlan, lessonSelection.lessonId, sceneProgress]);
-
+    updateLearnerProfile({ focusPlanId: plan.id });
+  }, [currentPlan.id, openPlan, sceneProgress, updateLearnerProfile]);
   if (learnerProfile?.completed === false) return <Redirect href={'/onboarding' as Href} />;
 
-  // Hidden from VoiceOver inside the row: the row's own label already reads the minutes. No ring on first run: there is no progress to show yet.
-  const goalDial = firstRun ? null : (
-    <View
-      accessible={false}
-      accessibilityElementsHidden
-      accessibilityLabel={`${goalPercent} percent of daily goal complete`}
-      accessibilityRole="progressbar"
-      accessibilityValue={{ min: 0, max: 100, now: goalPercent }}
-      importantForAccessibility="no-hide-descendants"
-      style={styles.goalDial}
-      testID="today-goal-dial"
+  const scene = getScene(lessonId);
+  const lessonIndex = currentPlan.lessonIds.indexOf(lessonId);
+  const lessonCount = currentPlan.lessonIds.length;
+  const completed = completedLessonIds(currentPlan.lessonIds, sceneProgress).length;
+  const title = scene?.title ?? currentPlan.title;
+  const checkpoint = lessonCheckpoint(scene, sceneProgress[lessonId]);
+  const savedTurn = checkpoint?.started ? scene?.beats[checkpoint.index] : undefined;
+  const action = savedTurn ? 'Continue' : mode === 'review' ? 'Review lesson' : 'Start lesson';
+  const detail = savedTurn ? lessonPartLabels[beatPart(savedTurn)]
+    : scene ? `${lessonMinutes(scene.beats)} min` : currentPlan.title;
+  const goalCaption = firstRun ? 'Your first Hindi lesson' : minutesLine;
+  const planLabel = `${currentPlan.title}, plan ${currentPlan.order} of ${lessonPlans.length}, ${completed} of ${lessonCount} lessons complete${firstRun ? '' : ', ' + goalCaption}`;
+  // Someone can start a later lesson first. Keep earlier unfinished lessons reachable, in plan order.
+  const upcoming = currentPlan.lessonIds
+    .map((id, index) => ({ id, index }))
+    .filter(({ id }) => id !== lessonId && !sceneProgress[id]?.completions);
+  const stack = largeTextLayout || screenWidth < layout.headerStackBelow;
+  const pillOffset = (index: number) => stack ? 0 : pathOffsets[index % pathOffsets.length]!;
+  // A minimized live session already shows its own floating Asha bubble, so Today's steps aside.
+  const showAshaBubble = !(floatingAsha.available && floatingAsha.minimized);
+
+  // On short screens a floating shortcut used to reserve a blank strip across
+  // the whole list. Put the same action in the toolbar so the lesson can use it.
+  const compactAsha = stack || screenHeight < 800 || screenHeight < screenWidth || fontScale > 1.15;
+  // The minimized call has its own, slightly larger draggable bubble on every screen.
+  const bubbleClearance = !showAshaBubble ? FLOATING_ASHA_BUBBLE_SIZE : compactAsha ? 0 : ashaBubbleSize;
+  const pillLimit = showAshaBubble && !compactAsha
+    ? screenWidth - 2 * spacing.gutter - Math.max(...pathOffsets) - ashaBubbleSize - spacing.sm
+    : undefined;
+  const ashaButton = showAshaBubble ? (
+    <Pressable
+      accessibilityHint="Opens the Asha screen"
+      accessibilityLabel="Talk with Asha"
+      accessibilityRole="button"
+      onPress={openAsha}
+      style={[styles.ashaBubble, compactAsha ? styles.headerAsha : [styles.floatingAsha, { bottom: contentBottomPadding - spacing.md }]]}
+      testID="today-talk-with-asha"
     >
-      <Svg aria-hidden height={goalRingSize} pointerEvents="none" style={styles.goalRing} viewBox={`0 0 ${goalRingSize} ${goalRingSize}`} width={goalRingSize}>
-        <Circle cx={goalRingSize / 2} cy={goalRingSize / 2} fill="none" r={goalRingRadius} stroke={colors.track} strokeWidth={goalRingStroke} />
-        {goalReached ? (
-          <Circle cx={goalRingSize / 2} cy={goalRingSize / 2} fill="none" r={goalRingRadius} stroke={colors.brand} strokeWidth={goalRingStroke} />
-        ) : goalPercent > 0 ? (
-          <Circle
-            cx={goalRingSize / 2}
-            cy={goalRingSize / 2}
-            fill="none"
-            r={goalRingRadius}
-            stroke={colors.brand}
-            strokeDasharray={`${goalRingLength * goalPercent / 100} ${goalRingLength}`}
-            strokeLinecap="round"
-            strokeWidth={goalRingStroke}
-          />
-        ) : null}
-      </Svg>
-      {/* No numeral: the ring only shows progress, and the caption beside it carries the minutes. A check marks a met goal. */}
-      {goalReached ? (
-        <View pointerEvents="none" style={styles.goalCheck} testID="today-goal-check">
-          <Check color={colors.brand} size={layout.goalCheckIconSize} strokeWidth={3} />
-        </View>
-      ) : null}
-    </View>
-  );
-  // Three lines: kicker, title, one caption. Subtitles live in the panel.
-  const nextCopy = (
-    <View style={[styles.nextCopy, largeTextLayout && styles.nextCopyLarge]} testID="today-next-practice">
-      <Text numberOfLines={2} style={[styles.nextKicker, dayComplete && styles.nextKickerDone]}>{hero.kicker}</Text>
-      <Text style={styles.nextTitle}>{hero.title}</Text>
-      <Text style={styles.goalLine} testID="today-goal-value">{goalCaption}</Text>
-    </View>
-  );
-  // Decorative: the row's label already names the action, so VoiceOver skips this. Icon only, so the text column keeps its width at 393pt. The 44pt wrapper gives the glyph a full-size footprint inside the row's single tap target.
-  const nextAffordance = (
-    <View accessible={false} importantForAccessibility="no" style={styles.nextAffordance} testID="today-next-start">
-      <View style={styles.playCircle} testID="today-next-start-circle">
-        <Play color={colors.brand} fill={colors.brand} size={layout.playIconSize} strokeWidth={2} />
+      <Image
+        accessible={Platform.OS === 'web' ? undefined : false}
+        aria-hidden={Platform.OS === 'web' ? true : undefined}
+        cachePolicy="memory-disk"
+        contentFit="cover"
+        importantForAccessibility="no"
+        source={ashaFace}
+        style={styles.ashaBubbleImage}
+        testID="today-asha-portrait"
+        transition={0}
+      />
+      <View style={[styles.ashaBubbleMic, compactAsha && styles.headerAshaMic]}>
+        <Mic color={colors.white} size={compactAsha ? 11 : 14} strokeWidth={2.4} />
       </View>
-    </View>
+    </Pressable>
+  ) : null;
+
+  function illustration(id: string, featured = false) {
+    const art = lessonArt(id);
+    const style = featured ? [styles.heroArt, (dueCount > 0 || screenHeight < 700) && styles.heroArtCompact] : styles.thumbnail;
+    const testID = featured ? 'today-lesson-art' : `today-art-${id}`;
+    if (art !== undefined) return <SceneIllustration source={art} style={style} testID={testID} />;
+    return (
+      <Image
+        accessible={Platform.OS === 'web' ? undefined : false}
+        aria-hidden={Platform.OS === 'web' ? true : undefined}
+        importantForAccessibility="no"
+        contentFit={featured ? 'contain' : 'cover'}
+        source={ashaPoseSources[lessonPose(id)]}
+        style={style}
+        testID={testID}
+      />
+    );
+  }
+
+  const lessonCard = (
+    <MotionReveal mode={motionMode} motionKey={lessonId} style={styles.stepCard} testID="today-next-card">
+      {illustration(lessonId, true)}
+      <View style={styles.stepBody}>
+        <Text style={styles.stepKicker}>Lesson {lessonIndex + 1} · {detail}</Text>
+        <Text accessibilityRole="header" style={styles.stepTitle}>{title}</Text>
+        <View style={[styles.actions, stack && styles.stacked]}>
+          <Pressable
+            accessibilityLabel={`${action}, ${title}, ${detail}`}
+            accessibilityRole="button"
+            onPress={() => openLesson(lessonId, 'start')}
+            style={[styles.stepButton, !stack && styles.flex]}
+            testID="today-next-step"
+          >
+            <Play color={colors.ink} fill={colors.ink} size={layout.playIconSize} strokeWidth={2} />
+            <Text style={styles.stepButtonText}>{action}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel={`Preview ${title}`}
+            accessibilityRole="button"
+            onPress={() => openLesson(lessonId, 'preview')}
+            style={styles.preview}
+            testID="today-preview"
+          >
+            <Text style={styles.previewText}>Preview</Text>
+          </Pressable>
+        </View>
+      </View>
+    </MotionReveal>
   );
 
+  // Re-measure native text when Dynamic Type changes with the screen already open.
   const header = (
-    <View style={styles.headerContent}>
-      <View style={[styles.topbar, stackedTopbarLayout && styles.topbarLarge]} testID="today-topbar">
-        <View style={styles.greetingCopy}>
-          <Text style={styles.dateLine}>{dateLine}</Text>
-          <View style={styles.greetingRow}>
-            {/* Capped like the Asha header title, so the stacked header leaves room for the streak and settings row. */}
-            <JournalDisplay maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.greeting}>Namaste</JournalDisplay>
-            <Text accessibilityLanguage="hi-IN" maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.greetingHindi}>नमस्ते</Text>
-          </View>
-        </View>
-        {/* Stacked: the streak pill and gear share their own left-aligned row under the greeting. */}
-        <View style={[styles.topbarActions, stackedTopbarLayout && styles.topbarActionsLarge]} testID="today-topbar-actions">
+    <View key={fontScale} style={styles.headerContent}>
+      <View style={styles.topbar} testID="today-topbar">
+        <Pressable accessibilityHint="Shows the lesson plans to switch between" accessibilityLabel={`Plan ${currentPlan.order} of ${lessonPlans.length}, ${currentPlan.title}`} accessibilityRole="button" accessibilityState={{ expanded: plansOpen }} onPress={() => setPlansOpen(true)} style={styles.chip} testID="today-plan-catalog">
+          <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.chipText}>Plans</Text>
+          <ChevronDown color={colors.muted} size={16} strokeWidth={2.4} />
+        </Pressable>
+        <View style={styles.topbarActions} testID="today-topbar-actions">
+          {compactAsha ? ashaButton : null}
           {/* No "0 days" before the first practice; a streak that later drops to 0 still shows. */}
           {firstRun ? null : (
-            <Pressable accessibilityLabel={`${streak} day practice streak`} accessibilityRole="button" hitSlop={4} onPress={() => router.push('/progress' as Href)} style={styles.streakPill} testID="today-streak">
-              <Flame color={colors.goldIcon} size={layout.streakIconSize} strokeWidth={2.2} />
-              <Text style={styles.streakText}>{streak} day{streak === 1 ? '' : 's'}</Text>
+            <Pressable accessibilityLabel={`${streak} day practice streak`} accessibilityRole="button" hitSlop={4} onPress={() => router.push('/progress' as Href)} style={styles.chip} testID="today-streak">
+              <Flame color={colors.goldIcon} fill={colors.gold} size={layout.streakIconSize} strokeWidth={2.2} />
+              <Text maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.chipText}>{streak}</Text>
             </Pressable>
           )}
           <Pressable accessibilityLabel="Settings" accessibilityRole="button" onPress={() => router.push('/settings')} style={styles.settingsButton} testID="today-settings">
@@ -332,278 +253,196 @@ export default function HomeScreen() {
         </View>
       </View>
 
-      <MotionReveal mode={motionMode} style={styles.heroBlock} testID="today-primary-motion">
-        <TodayAshaHero compact={compactHero} onPress={openAsha} status={floatingAsha.status} welcome={firstRun} />
-        <Pressable accessibilityRole="button" onPress={openAsha} style={styles.talkButton} testID="today-talk-with-asha">
-          <Mic color={colors.white} size={20} strokeWidth={2.2} />
-          <Text style={styles.talkButtonText}>Talk with Asha</Text>
-        </Pressable>
-      </MotionReveal>
-
-      <View onLayout={measureNextCard} style={styles.nextCard} testID="today-next-card">
-        <View style={[styles.nextCardRow, largeTextLayout && styles.nextCardRowLarge]} testID="today-next-card-row">
-          {/* The row body is the step action itself; the chevron beside it is the only expand control. */}
-          <Pressable
-            accessibilityHint={hero.hint}
-            accessibilityLabel={`${hero.action}, ${hero.title}, ${rowMinutes}`}
-            accessibilityRole="button"
-            onPress={hero.onPress}
-            style={[styles.nextRow, largeTextLayout && styles.nextRowLarge]}
-            testID="today-next-row"
-          >
-            {largeTextLayout ? (
-              <>
-                {/* Accessibility sizes: ring left and play right on one line, with the chevron at that line's trailing end, so the text column below gets the full card width. */}
-                <View style={[styles.nextTopLine, firstRun && styles.nextTopLineNoRing]} testID="today-next-top-line">
-                  {goalDial}
-                  {nextAffordance}
-                </View>
-                {nextCopy}
-              </>
-            ) : (
-              <>
-                {goalDial}
-                {nextCopy}
-                {nextAffordance}
-              </>
-            )}
-          </Pressable>
-          <Pressable
-            accessibilityLabel={`Next lesson, ${hero.title}, ${nextExpanded ? 'expanded' : 'collapsed'}`}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: nextExpanded }}
-            onPress={toggleNext}
-            style={[styles.nextToggle, largeTextLayout && styles.nextToggleLarge]}
-            testID="today-next-toggle"
-          >
-            {nextExpanded
-              ? <ChevronUp color={colors.muted} size={layout.chevronIconSize} strokeWidth={2.2} />
-              : <ChevronDown color={colors.muted} size={layout.chevronIconSize} strokeWidth={2.2} />}
-          </Pressable>
+      <Pressable
+        accessibilityLabel={planLabel}
+        accessibilityRole="button"
+        onPress={() => openPlan(currentPlan.id)}
+        style={styles.unitHeader}
+        testID="today-current-plan"
+      >
+        <View style={styles.unitCopy}>
+          <Text style={styles.unitKicker}>Plan {currentPlan.order}</Text>
+          <JournalDisplay maxFontSizeMultiplier={layout.headerFontScaleCap} style={styles.unitTitle}>{currentPlan.title}</JournalDisplay>
+          <Text style={styles.unitMeta} testID="today-goal-value">{goalCaption}</Text>
         </View>
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.ring} testID="today-plan-segments">
+          <Svg width={ringSize} height={ringSize} style={styles.ringArt} viewBox="0 0 64 64">
+            <Circle cx={32} cy={32} r={ringRadius} fill="none" stroke={colors.line} strokeWidth={5} />
+            {completed > 0 ? (
+              <Circle
+                cx={32} cy={32} r={ringRadius} fill="none" stroke={colors.brand} strokeWidth={5}
+                strokeLinecap="round" transform="rotate(-90 32 32)"
+                strokeDasharray={[circumference * completed / lessonCount, circumference]}
+                testID="today-ring-fill"
+              />
+            ) : null}
+          </Svg>
+          <Text allowFontScaling={false} style={styles.ringCount}>{completed}<Text style={styles.unitMeta}>/{lessonCount}</Text></Text>
+          <Text allowFontScaling={false} style={styles.ringLabel}>{lessonCount === 1 ? 'lesson' : 'lessons'}</Text>
+        </View>
+      </Pressable>
 
-        {/* The step after this one, in the room under the row; the open panel lists every step, so it hides then. Informational, not a button. */}
-        {nextUpStep && !nextExpanded ? (
-          <View
-            accessible
-            accessibilityLabel={`Then: Step ${nextUpStep.index + 1} of ${visibleSteps.length}, ${nextUpStep.label}, ${nextUpStep.meta}`}
-            style={styles.nextUpRow}
-            testID="today-next-up-row"
-          >
-            <View style={styles.stepDot} />
-            <Text style={styles.nextUpLabel}>{nextUpStep.label}</Text>
-            <Text style={styles.stepMeta}>{nextUpStep.meta}</Text>
+      {dueCount > 0 ? (
+        <Pressable accessibilityLabel={`Review ${plural(dueCount, 'phrase')}`} accessibilityRole="button"
+          onPress={() => router.push('/review' as Href)} style={styles.review} testID="today-review">
+          <View style={styles.reviewIcon}><BookOpen color={colors.brandText} size={22} /></View>
+          <View style={[styles.reviewCopy, stack && styles.stacked]}>
+            <Text style={styles.rowTitle}>{plural(dueCount, 'phrase')} due</Text>
+            <Text style={styles.linkText}>Review now</Text>
           </View>
-        ) : null}
+          <ChevronRight color={colors.brandText} size={18} />
+        </Pressable>
+      ) : null}
 
-        {nextExpanded ? (
-          <View onLayout={revealDetails} style={styles.nextDetails} testID="today-next-details">
-            <MotionReveal mode={motionMode} motionKey={currentStep ?? 'done'} style={styles.details}>
-              {detailsSubtitle ? <Text style={styles.detailsSubtitle}>{detailsSubtitle}</Text> : null}
+      {todayPlan.nextStep === 'asha' && !firstRun ? (
+        <Pressable accessibilityRole="button" accessibilityHint="Opens the Asha screen" onPress={openAsha}
+          style={styles.review} testID="today-practice-asha">
+          <View style={styles.reviewIcon}><Mic color={colors.brandText} size={22} /></View>
+          <View style={styles.flex}>
+            <Text style={styles.rowTitle}>Practice with Asha</Text>
+            <Text style={styles.unitMeta}>Try today’s lesson lines out loud in a short chat with Asha.</Text>
+          </View>
+          <ChevronRight color={colors.brandText} size={18} />
+        </Pressable>
+      ) : null}
+      {todayPlan.nextStep === null ? (
+        <View style={styles.done}>
+          <Text style={styles.sectionTitle}>Shabaash!</Text>
+          <Text style={styles.unitMeta}>Today’s practice is complete. {streak > 0 ? `${plural(streak, 'day')} in a row. ` : ''}More is optional.</Text>
+        </View>
+      ) : null}
 
-              {hero.chips.length > 0 ? (
-                <View style={styles.heroWords} testID={currentStep === 'review' ? 'today-review-preview' : 'today-lesson-words'}>
-                  {hero.chips.map((chip, index) => (
-                    <View key={chip.key} style={[styles.heroWord, currentStep === 'review' && index === reviewPreviewLimit - 1 && styles.heroWordFaded]}>
-                      <Text accessibilityLanguage={chip.latin ? undefined : 'hi-IN'} ellipsizeMode="tail" numberOfLines={1} style={chip.latin ? styles.heroWordLatin : styles.heroWordText}>{chip.text}</Text>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
+      {lessonCard}
 
-              {currentStep === 'asha' ? (
-                <View style={styles.ashaInvite}>
-                  <Image accessible={false} cachePolicy="memory-disk" contentFit="cover" source={ashaPortrait} style={styles.ashaInvitePortrait} testID="today-asha-invite-portrait" transition={0} />
-                  <Text style={styles.ashaInviteText}>“Ready? Greet me like a neighbor and tell me your name.”</Text>
-                </View>
-              ) : null}
-
-              <View accessibilityLabel="Today’s practice steps" accessibilityRole="list" style={styles.steps} testID="today-steps">
-                {visibleSteps.map((step, index) => {
-                  const copy = stepCopy(step);
-                  const done = step.status === 'done';
-                  const current = step.status === 'current';
-                  return (
-                    <View
-                      key={step.key}
-                      accessible
-                      accessibilityLabel={`Step ${index + 1} of ${visibleSteps.length}, ${copy.label}, ${done ? 'done' : current ? 'up next' : 'later'}`}
-                      style={styles.stepRow}
-                      testID={`today-step-${step.key}`}
-                    >
-                      <View style={[styles.stepDot, done && styles.stepDotDone, current && styles.stepDotCurrent]}>
-                        {done ? <Check color={colors.ink} size={13} strokeWidth={3.2} /> : null}
-                      </View>
-                      <Text style={[styles.stepLabel, done && styles.stepLabelDone, current && styles.stepLabelCurrent]}>{copy.label}</Text>
-                      <Text style={styles.stepMeta}>{copy.meta}</Text>
-                    </View>
-                  );
-                })}
-              </View>
-
-              <View style={styles.planCell} testID="today-current-plan">
-                <View style={[styles.pathHeading, largeTextLayout && styles.pathHeadingLarge]}>
-                  <JournalDisplay style={styles.pathTitle}>Your path</JournalDisplay>
-                  <PressableFeedback accessibilityLabel={`Browse all ${lessonPlans.length} plans`} accessibilityRole="button" onPress={() => router.push('/lesson-plans' as Href)} style={styles.allPlans} testID="today-plan-catalog">
-                    <Text style={styles.allPlansText}>All plans</Text>
-                  </PressableFeedback>
-                </View>
-                <PressableFeedback
-                  accessibilityLabel={`${currentPlan.title}, plan ${currentPlan.order} of ${lessonPlans.length}, ${planDetails.selectedLessonIsInProgress ? `${planDetails.planMeta.toLowerCase()}, ` : ''}${planDetails.completed} of ${currentPlan.lessonIds.length} lessons complete`}
+      <View style={styles.upcoming}>
+        <View style={[styles.sectionHeader, stack && styles.stacked]}>
+          {upcoming.length > 0 ? <Text accessibilityRole="header" style={styles.sectionTitle}>Up next</Text> : null}
+          <PressableFeedback accessibilityHint="Opens the list of lesson plans and their lessons" accessibilityLabel="See all lessons" accessibilityRole="button" onPress={() => router.push('/lesson-plans' as Href)} style={styles.allLessons} testID="today-all-lessons">
+            <Text style={styles.linkText}>See all lessons</Text>
+            <ChevronRight color={colors.brandText} size={16} />
+          </PressableFeedback>
+        </View>
+        <View accessibilityLabel={`${currentPlan.title} lessons`} accessibilityRole="list" testID="today-path">
+          {upcoming.map(({ id, index }, position) => {
+            const name = getScene(id)?.title ?? `Lesson ${index + 1}`;
+            const from = pillOffset(position);
+            const to = pillOffset(position + 1);
+            const width = Math.abs(to - from) + 4;
+            const start = from <= to ? 2 : width - 2;
+            const end = width - start;
+            return (
+              <View key={id} testID={`today-path-row-${index}`}>
+                <Pressable
+                  accessibilityLabel={`Lesson ${index + 1}, ${name}`}
                   accessibilityRole="button"
-                  onPress={() => openPlan(currentPlan.id)}
-                  style={styles.planRow}
+                  onPress={() => openLesson(id)}
+                  style={[styles.pill, stack && styles.pillLarge, { marginLeft: from, maxWidth: pillLimit }]}
+                  testID={`today-path-lesson-${index}`}
                 >
-                  <View style={[styles.planCopy, largeTextLayout && styles.planCopyLarge]}>
-                    <Text style={styles.planTitle}>{currentPlan.title}</Text>
-                    <Text style={styles.planMeta}>{planDetails.planMeta}</Text>
+                  {illustration(id)}
+                  <View style={styles.flex}>
+                    <Text style={styles.unitMeta}>Lesson {index + 1}</Text>
+                    <Text style={styles.rowTitle}>{name}</Text>
                   </View>
-                  <View style={styles.planSegments} testID="today-plan-segments">
-                    {currentPlan.lessonIds.map((lessonId, index) => {
-                      const done = planDetails.completedIds.includes(lessonId);
-                      const current = !done && lessonId === lessonSelection.lessonId;
-                      return <View key={lessonId} style={[styles.planSegment, done && styles.planSegmentDone, current && styles.planSegmentCurrent]} testID={`today-plan-segment-${index}`} />;
-                    })}
+                </Pressable>
+                {position < upcoming.length - 1 ? (
+                  <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ marginLeft: Math.min(from, to) + spacing.md + thumbWidth / 2 - 2 }} testID={`today-path-connector-${position}`}>
+                    <Svg width={width} height={spacing.lg} viewBox={`0 0 ${width} ${spacing.lg}`}>
+                      <Path d={`M ${start} 0 C ${start} ${spacing.lg / 2}, ${end} ${spacing.lg / 2}, ${end} ${spacing.lg}`} fill="none" stroke={colors.lineStrong} strokeWidth={2} />
+                    </Svg>
                   </View>
-                </PressableFeedback>
+                ) : null}
               </View>
-
-              <View style={[styles.detailsFooter, largeTextLayout && styles.detailsFooterLarge]} testID="today-hero-footer">
-                <PressableFeedback accessibilityLabel={hero.action} accessibilityRole="button" onPress={hero.onPress} style={styles.nextStepButton} testID="today-next-step">
-                  <Text style={styles.nextStepButtonText}>{hero.action}</Text>
-                  <ArrowRight color={colors.brand} size={layout.arrowIconSize} strokeWidth={2.2} />
-                </PressableFeedback>
-              </View>
-            </MotionReveal>
-          </View>
-        ) : null}
+            );
+          })}
+        </View>
       </View>
-
-      {/* Always visible, so every lesson is one tap away without opening the card above. */}
-      <PressableFeedback accessibilityHint="Opens the list of lesson plans and their lessons" accessibilityLabel="See all lessons" accessibilityRole="button" onPress={() => router.push('/lesson-plans' as Href)} style={styles.allLessons} testID="today-all-lessons">
-        <Text style={styles.allLessonsText}>See all lessons</Text>
-      </PressableFeedback>
     </View>
   );
 
+  // The list has to be the screen's first child: the native tab bar insets the first scroll view
+  // it finds there for the status bar, and a wrapping View hides the list from it, which left
+  // the top bar under the clock on iPhone.
   return (
     <>
-      {/* The panel lives in the header so it shares the row's card; the list itself only scrolls. */}
       <FlatList
-        ref={listRef}
         contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={[styles.list, { paddingTop: contentTopPadding }]}
+        contentContainerStyle={[styles.list, { paddingTop: contentTopPadding, paddingBottom: contentBottomPadding + bubbleClearance }]}
         data={[]}
         renderItem={() => null}
         ListHeaderComponent={header}
         style={sharedStyles.screen}
         testID="today-guided-plan-list"
       />
+      {!compactAsha ? ashaButton : null}
       <StatusBarScrim />
+      <PlanPickerSheet
+        currentPlanId={currentPlan.id}
+        motionMode={motionMode}
+        onClose={() => setPlansOpen(false)}
+        onPick={pickPlan}
+        onSeeAll={() => { setPlansOpen(false); router.push('/lesson-plans' as Href); }}
+        sceneProgress={sceneProgress}
+        visible={plansOpen}
+      />
     </>
   );
 }
 
 const useStyles = makeStyles((c) => {
   const button = createButtonStyles(c);
+  const raised = lift(c);
   return {
   list: { width: '100%', alignItems: 'stretch', paddingHorizontal: spacing.gutter, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
-  headerContent: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', minWidth: 0, alignItems: 'stretch', gap: spacing.md, marginBottom: spacing.lg },
-  // Wraps, so a streak-and-gear row that no longer fits beside the greeting drops below it instead of overlapping.
-  topbar: { width: '100%', minHeight: 56, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
-  topbarLarge: { minHeight: 0, flexDirection: 'column', alignItems: 'stretch', gap: spacing.md, paddingRight: 0 },
-  greetingCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
-  dateLine: { ...type.caption, color: c.muted },
-  greetingRow: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: spacing.sm },
-  greeting: { ...type.display },
-  greetingHindi: { ...hindiType(20), color: c.brand },
-  topbarActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  // Its own row under the greeting, left-aligned; wraps rather than overflowing if the pill grows.
-  topbarActionsLarge: { alignSelf: 'flex-start', justifyContent: 'flex-start', flexWrap: 'wrap' },
-  streakPill: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, paddingLeft: spacing.md, paddingRight: spacing.md },
-  streakText: { ...type.label, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
-  settingsButton: { width: 44, height: 44, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1 },
-  // Tight so the Next lesson card's top lands near 480pt on a 393x852 phone.
-  heroBlock: { width: '100%', alignItems: 'stretch', gap: spacing.md },
-  talkButton: { ...button.primary, alignSelf: 'stretch' },
-  talkButtonText: button.primaryText,
-  // One white card holds the row, the expand toggle and, when open, the details panel.
-  nextCard: { width: '100%', borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1 },
-  // Less padding on the trailing edge: the 44pt toggle supplies its own.
-  nextCardRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.lg, paddingRight: spacing.sm },
-  // Accessibility sizes: the row body takes the full card width and the chevron is placed at the top line's trailing end.
-  nextCardRowLarge: { flexDirection: 'column', alignItems: 'stretch', paddingRight: spacing.lg },
-  nextRow: { minWidth: 0, flex: 1, minHeight: layout.nextRowMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
-  nextRowLarge: { flexDirection: 'column', alignItems: 'stretch' },
-  // Ring left, play right; the trailing padding keeps the play circle clear of the chevron sitting over this line's end.
-  nextTopLine: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: layout.touchTarget },
-  // First run has no ring, so the play affordance alone keeps to the trailing end.
-  nextTopLineNoRing: { justifyContent: 'flex-end' },
-  nextToggle: { width: layout.touchTarget, height: layout.touchTarget, minWidth: layout.touchTarget, minHeight: layout.touchTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill },
-  // Sits on the top line's trailing end, level with the ring (the row's own vertical padding), still a separate 44pt button.
-  nextToggleLarge: { position: 'absolute', top: spacing.md, right: spacing.sm },
-  goalDial: { width: goalRingSize, height: goalRingSize, alignItems: 'center', justifyContent: 'center' },
-  // Rotating the whole ring starts the arc at 12 o'clock without SVG transform props, which web rejects.
-  goalRing: { transform: [{ rotate: '-90deg' }] },
-  goalCheck: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
-  goalLine: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
-  nextCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
-  // Full width below the top line in the column layout, so long titles wrap at the card's width.
-  nextCopyLarge: { width: '100%', flexGrow: 0, flexBasis: 'auto' },
-  // Play glyph in a brand-soft circle, centred in a 44pt box: says the row itself starts the step without taking width from the text column.
-  nextAffordance: { width: layout.touchTarget, height: layout.touchTarget, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
-  playCircle: { width: layout.playCircleSize, height: layout.playCircleSize, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brandSoft },
-  nextKicker: { ...type.eyebrow, color: c.muted },
-  // Rust, not forest: Today keeps to the brand palette, and a finished day is a celebration rather than a graded answer.
-  nextKickerDone: { color: c.brandText },
-  nextTitle: { ...type.label, color: c.ink },
-  // The "Then:" row under the main row: the card's hairline above it, muted copy, no fixed height so large text wraps.
-  nextUpRow: { minHeight: layout.nextUpRowMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderTopColor: c.line, borderTopWidth: 1, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
-  nextUpLabel: { ...type.caption, minWidth: 0, flex: 1, color: c.muted },
-  // A hairline separates the panel from the row inside the same card.
-  nextDetails: { borderTopColor: c.line, borderTopWidth: 1, paddingHorizontal: spacing.lg, paddingVertical: spacing.lg },
-  details: { width: '100%', gap: spacing.lg },
-  detailsSubtitle: { ...type.body, color: c.ink },
-  heroWords: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  heroWord: { maxWidth: '100%', borderRadius: radius.sm, backgroundColor: c.brandSoft, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
-  heroWordFaded: { opacity: 0.5 },
-  heroWordText: { ...hindiType(17), color: c.brandText },
-  heroWordLatin: { ...type.body, color: c.brandText },
-  ashaInvite: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.md, borderCurve: 'continuous', backgroundColor: c.paper, borderColor: c.line, borderWidth: 1, paddingVertical: spacing.md, paddingHorizontal: spacing.md },
-  ashaInvitePortrait: { width: layout.ashaInvitePortraitSize, height: layout.ashaInvitePortraitSize, borderRadius: radius.pill, borderColor: c.gold, borderWidth: 2, backgroundColor: c.brandSoft },
-  ashaInviteText: { ...type.body, minWidth: 0, flex: 1, color: c.ink },
-  steps: { gap: spacing.xs, borderTopColor: c.line, borderTopWidth: 1, paddingTop: spacing.md },
-  stepRow: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  stepDot: { width: layout.stepDotSize, height: layout.stepDotSize, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, borderColor: c.lineStrong, borderWidth: 2 },
-  stepDotDone: { backgroundColor: c.gold, borderColor: c.gold },
-  stepDotCurrent: { backgroundColor: c.goldSoft, borderColor: c.goldIcon },
-  stepLabel: { ...type.body, minWidth: 0, flex: 1, color: c.ink },
-  // Struck through but still ink: the line already says it is done, and muted ink on top read too faint.
-  stepLabelDone: { color: c.ink, textDecorationLine: 'line-through' },
-  stepLabelCurrent: { fontWeight: '600' },
-  stepMeta: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
-  detailsFooter: { flexDirection: 'row' },
-  detailsFooterLarge: { flexDirection: 'column', alignItems: 'stretch' },
-  // Rust outline on the shared secondary 1pt border: Talk with Asha keeps the screen's one filled button, so the panel's closing action reads as secondary.
-  nextStepButton: { ...button.secondary, flex: 1, backgroundColor: 'transparent', borderColor: c.brand },
-  nextStepButtonText: { ...button.secondaryText, color: c.brandText },
-  planCell: { width: '100%', gap: spacing.md },
-  pathHeading: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
-  pathHeadingLarge: { flexDirection: 'column', alignItems: 'flex-start' },
-  pathTitle: { ...type.headline },
-  allPlans: button.quiet,
-  allPlansText: button.quietText,
-  allLessons: { ...button.secondary, alignSelf: 'stretch' },
-  allLessonsText: button.secondaryText,
-  // A hairline, not a card inside the card.
-  planRow: { width: '100%', minHeight: 48, gap: spacing.md, borderTopColor: c.line, borderTopWidth: 1, paddingTop: spacing.md },
-  planCopy: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm },
-  planCopyLarge: { flexDirection: 'column', alignItems: 'flex-start' },
-  planTitle: { ...type.label, minWidth: 0, flexShrink: 1, color: c.ink },
-  planMeta: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
-  planSegments: { flexDirection: 'row', gap: spacing.xs },
-  planSegment: { minWidth: 0, flex: 1, height: 6, borderRadius: radius.pill, backgroundColor: c.line },
-  planSegmentDone: { backgroundColor: c.brand },
-  planSegmentCurrent: { backgroundColor: c.goldIcon },
+  headerContent: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', minWidth: 0, alignItems: 'stretch', gap: spacing.lg, marginBottom: spacing.lg },
+  // Wraps, so chips that no longer fit on one row at large text drop below instead of overlapping.
+  topbar: { width: '100%', minHeight: layout.touchTarget, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  topbarActions: { flexDirection: 'row', flexWrap: 'wrap', maxWidth: '100%', alignItems: 'center', gap: spacing.sm },
+  chip: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingHorizontal: spacing.md, ...raised },
+  chipText: { ...type.label, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
+  settingsButton: { width: layout.touchTarget, height: layout.touchTarget, minWidth: layout.touchTarget, minHeight: layout.touchTarget, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...raised },
+  flex: { flex: 1, minWidth: 0 },
+  stacked: { flexDirection: 'column', alignItems: 'stretch' },
+  unitHeader: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.xs },
+  unitCopy: { flex: 1, gap: spacing.xs },
+  unitKicker: { ...type.eyebrow, color: c.brandText },
+  unitTitle: { ...type.display },
+  unitMeta: { ...type.caption, color: c.muted, fontVariant: ['lining-nums', 'tabular-nums'] },
+  ring: { width: ringSize, height: ringSize, alignItems: 'center', justifyContent: 'center' },
+  ringArt: { position: 'absolute' },
+  ringCount: { ...type.label, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
+  // The small fixed legend shares its accessible, scalable text equivalent with the plan button.
+  ringLabel: { ...type.caption, fontSize: 11, lineHeight: 14, color: c.muted },
+  review: { minHeight: layout.touchTarget, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, backgroundColor: c.paperRaised, borderRadius: radius.lg, ...raised },
+  reviewIcon: { width: layout.touchTarget, height: layout.touchTarget, borderRadius: radius.pill, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center' },
+  reviewCopy: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
+  done: { gap: spacing.xs },
+  stepCard: { backgroundColor: c.brand, borderRadius: radius.xl, borderCurve: 'continuous', ...brandLift(c) },
+  // A wider crop beside a due review keeps the lesson action near the top of the screen.
+  heroArt: { width: '100%', aspectRatio: 2.05, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl },
+  heroArtCompact: { aspectRatio: 3.2 },
+  stepBody: { padding: spacing.gutter, paddingTop: spacing.lg },
+  stepKicker: { ...type.eyebrow, color: c.onBrandText },
+  stepTitle: { ...type.title, color: c.white, marginTop: spacing.xs },
+  actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.lg },
+  stepButton: { ...button.primaryOnBrand, backgroundColor: c.white, paddingVertical: spacing.sm },
+  stepButtonText: { ...button.primaryOnBrandText, flexShrink: 1 },
+  preview: { ...button.quiet, paddingHorizontal: spacing.lg },
+  previewText: { ...type.label, color: c.white },
+  upcoming: { marginTop: -spacing.sm, gap: spacing.xs },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' },
+  sectionTitle: { ...type.headline, color: c.ink },
+  allLessons: { ...button.quiet, paddingHorizontal: 0 },
+  linkText: { ...button.quietText, flexShrink: 1 },
+  pill: { width: '70%', minHeight: layout.nextRowMinHeight, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.xxl, borderCurve: 'continuous', backgroundColor: c.paperRaised, paddingVertical: spacing.sm, paddingLeft: spacing.md, paddingRight: spacing.lg, ...raised },
+  pillLarge: { width: '100%' },
+  thumbnail: { width: thumbWidth, height: button.primary.minHeight, borderRadius: radius.lg },
+  rowTitle: { ...type.label, flexShrink: 1, color: c.ink },
+  ashaBubble: { borderRadius: radius.pill, backgroundColor: c.paperRaised, borderColor: c.gold, borderWidth: 3, ...brandLift(c) },
+  floatingAsha: { position: 'absolute', right: spacing.gutter, width: ashaBubbleSize, height: ashaBubbleSize },
+  headerAsha: { width: layout.touchTarget, height: layout.touchTarget, borderWidth: 2 },
+  headerAshaMic: { width: 20, height: 20 },
+  ashaBubbleImage: { width: '100%', height: '100%', borderRadius: radius.pill },
+  ashaBubbleMic: { position: 'absolute', right: -spacing.xs, bottom: -spacing.xs, width: 26, height: 26, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.brand, borderColor: c.background, borderWidth: 2 },
   } satisfies NamedStyles;
 });

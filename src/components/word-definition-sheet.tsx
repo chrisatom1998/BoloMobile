@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useSheetDismiss } from '@/components/sheet-exit';
@@ -10,7 +10,7 @@ import { romanizeDevanagari } from '@/lib/devanagari-romanization';
 import { alignedHindiWordLabels, displayHindiTranscript } from '@/lib/learner-phrase-display';
 import { getContextualWordDefinition } from '@/services/bolo-api';
 import type { ScriptPreference } from '@/state/app-state-types';
-import { hindiType, makeStyles, radius, spacing, type, buttons } from '@/theme';
+import { hindiType, makeStyles, radius, spacing, type, buttons, lift } from '@/theme';
 
 type DefinitionState = {
   explanation?: string;
@@ -128,9 +128,15 @@ export function WordDefinitionSheet({
     void explain(initialWord);
   }, [explain, initialWord, visible, words]);
 
+  const prepareExcerptDisabled = sourceLoading || !currentExcerpt.draft.trim() || currentExcerpt.draft.trim().length > excerptLimit;
+
   return (
     <Modal animationType={reducedMotion ? 'fade' : 'slide'} onDismiss={finishDismiss} onRequestClose={onClose} presentationStyle="pageSheet" visible={visible}>
-      <View style={styles.screen}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+        style={styles.screen}
+        testID="word-definition-keyboard-avoiding"
+      >
         <View style={[styles.header, Platform.OS === 'android' && { paddingTop: insets.top + spacing.md }]}>
           <View style={styles.headerCopy}>
             <Text style={styles.eyebrow}>Word by word</Text>
@@ -140,7 +146,14 @@ export function WordDefinitionSheet({
             <Text style={styles.closeText}>Done</Text>
           </Pressable>
         </View>
-        <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, Platform.OS === 'android' && { paddingBottom: insets.bottom + spacing.xxl }]}>
+        <ScrollView
+          automaticallyAdjustKeyboardInsets
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={[styles.content, Platform.OS === 'android' && { paddingBottom: insets.bottom + spacing.xxl }]}
+          keyboardDismissMode="interactive"
+          keyboardShouldPersistTaps="handled"
+          testID="word-definition-scroll"
+        >
           <View style={styles.sourceCard}>
             <Text style={styles.sourceLabel}>Source phrase</Text>
             <Text selectable style={[styles.sourcePhrase, scriptPreference !== 'latin' && sourcePhrase ? styles.sourcePhraseHindi : null]}>{displaySource || (sourceLoading ? 'Preparing the Hindi words…' : sourceError ? 'Hindi words are not ready yet.' : 'No Hindi words were found in this message.')}</Text>
@@ -152,7 +165,7 @@ export function WordDefinitionSheet({
               <Text style={styles.sourceLabel}>Keep the words you want to explore</Text>
               <TextInput accessibilityLabel="Hindi excerpt for word meanings" multiline onChangeText={(draft) => setExcerpt({ ...currentExcerpt, draft })} style={styles.excerptInput} value={currentExcerpt.draft} />
               <Text style={styles.guidance}>{currentExcerpt.draft.trim().length}/{excerptLimit} characters</Text>
-              <Pressable accessibilityLabel="Prepare words from excerpt" accessibilityRole="button" accessibilityState={{ disabled: sourceLoading || !currentExcerpt.draft.trim() || currentExcerpt.draft.trim().length > excerptLimit }} disabled={sourceLoading || !currentExcerpt.draft.trim() || currentExcerpt.draft.trim().length > excerptLimit} onPress={() => setExcerpt({ ...currentExcerpt, submitted: currentExcerpt.draft.trim() })} style={styles.retryButton}><Text style={styles.retryText}>Prepare words</Text></Pressable>
+              <Pressable accessibilityLabel="Prepare words from excerpt" accessibilityRole="button" accessibilityState={{ disabled: prepareExcerptDisabled }} disabled={prepareExcerptDisabled} onPress={() => setExcerpt({ ...currentExcerpt, submitted: currentExcerpt.draft.trim() })} style={[styles.retryButton, prepareExcerptDisabled && styles.disabled]}><Text style={styles.retryText}>Prepare words</Text></Pressable>
             </View> : null}
             {showRomanization ? <Text selectable style={styles.romanization}>{romanization}</Text> : null}
           </View>
@@ -196,7 +209,7 @@ export function WordDefinitionSheet({
             </View>
           ) : <Text style={styles.guidance}>Choose a Hindi word above. English stays here in the explanation, not in the word tray.</Text>}
         </ScrollView>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -210,7 +223,7 @@ const useStyles = makeStyles((c) => ({
   closeButton: { ...buttons.quiet, minWidth: 52 },
   closeText: buttons.quietText,
   content: { gap: spacing.lg, padding: spacing.lg, paddingBottom: spacing.xxl },
-  sourceCard: { gap: spacing.xs, borderRadius: radius.lg, borderCurve: 'continuous', borderColor: c.line, borderWidth: 1, backgroundColor: c.paperRaised, padding: spacing.lg },
+  sourceCard: { gap: spacing.xs, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: c.paperRaised, ...lift(c), padding: spacing.lg },
   excerptEditor: { gap: spacing.sm },
   excerptInput: { ...type.body, minHeight: 120, maxHeight: 240, borderWidth: 1, borderColor: c.inputBorder, borderRadius: radius.md, color: c.ink, padding: spacing.sm },
   sourceLabel: { ...type.eyebrow, color: c.brandText },
@@ -232,4 +245,5 @@ const useStyles = makeStyles((c) => ({
   error: { ...type.body, color: c.danger },
   retryButton: { alignSelf: 'flex-start', minHeight: 44, borderRadius: radius.pill, backgroundColor: c.paperRaised, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md },
   retryText: buttons.quietText,
+  disabled: { opacity: 0.45 },
 }));

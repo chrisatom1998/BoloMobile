@@ -50,6 +50,20 @@ describe('live voice privacy copy', () => {
     expect(declarations).toMatch(/support form does collect the optional name and email address/iu);
   });
 
+  it('discloses that each spoken turn’s caption text is checked for a correction through Bolo’s backend', () => {
+    const consent = read('src/components/ai-consent-gate.tsx');
+    const inAppPolicy = read('src/app/privacy.tsx');
+    const declarations = read('store/privacy-declarations.md');
+    for (const disclosure of [consent, inAppPolicy, declarations]) {
+      expect(disclosure).toMatch(/after each spoken turn[\s\S]{0,200}caption text[\s\S]{0,200}OpenAI/iu);
+      expect(disclosure).toMatch(/check (?:can|may) (?:be sent|go out)[\s\S]{0,60}after (?:a|the) call ends/iu);
+    }
+    expect(inAppPolicy).toMatch(/caption text[\s\S]{0,120}random app identifier[\s\S]{0,60}Bolo&apos;s backend/iu);
+    expect(inAppPolicy).toMatch(/Bolo&apos;s backend does not keep this text/u);
+    expect(declarations).toMatch(/caption text[\s\S]{0,120}installation identifier[\s\S]{0,60}Bolo backend/iu);
+    expect(declarations).toMatch(/consent notice version: 11\. Version 11[\s\S]{0,160}caption text of each spoken turn/iu);
+  });
+
   it('discloses bounded local chat retention and deletion', () => {
     const consent = read('src/components/ai-consent-gate.tsx');
     const inAppPolicy = read('src/app/privacy.tsx');

@@ -11,7 +11,11 @@ module.exports = {
   },
   "testPathIgnorePatterns": [
     "/node_modules/",
-    "/src/app/"
+    "/src/app/",
+    "/.claude/"
+  ],
+  "modulePathIgnorePatterns": [
+    "/.claude/"
   ],
   "restoreMocks": true,
   "clearMocks": true,

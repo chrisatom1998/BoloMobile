@@ -1,6 +1,6 @@
 import { router, type ErrorBoundaryProps } from 'expo-router';
-import { Component, type ErrorInfo, type PropsWithChildren } from 'react';
-import { Text, View } from 'react-native';
+import { Component, useEffect, type ErrorInfo, type PropsWithChildren } from 'react';
+import { Platform, ScrollView, Text, View } from 'react-native';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { observe } from '@/lib/observability';
@@ -35,11 +35,19 @@ export class AppErrorBoundary extends Component<PropsWithChildren, State> {
  * offers a way back to Today instead of re-rendering the same broken screen.
  */
 export function RouteErrorBoundary({ error, retry }: ErrorBoundaryProps) {
-  if (__DEV__) console.error(error);
+  useEffect(() => {
+    if (__DEV__) console.error(error);
+    observe('runtime_error');
+    releaseSplashScreen();
+  }, [error]);
+
   return (
     <ErrorFallback
       onRetry={() => void retry()}
-      onHome={() => router.replace('/')}
+      onHome={() => {
+        router.replace('/');
+        void retry();
+      }}
     />
   );
 }
@@ -47,26 +55,41 @@ export function RouteErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 function ErrorFallback({ onRetry, onHome }: { onRetry: () => void; onHome?: () => void }) {
   const styles = useStyles();
   return (
-    <View accessibilityRole="alert" style={styles.screen}>
-      <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.mark}>
-        <Text maxFontSizeMultiplier={1.2} style={styles.markText}>ब</Text>
-      </View>
-      <Text accessibilityRole="header" style={styles.title}>Bolo needs a fresh start</Text>
-      <Text style={styles.body}>Your saved progress is still on this device. Try loading the screen again.</Text>
-      <Pressable accessibilityRole="button" onPress={onRetry} style={styles.button}>
-        <Text style={styles.buttonText}>Try again</Text>
-      </Pressable>
-      {onHome ? (
-        <Pressable accessibilityRole="button" onPress={onHome} style={styles.secondaryButton}>
-          <Text style={styles.secondaryButtonText}>Back to Today</Text>
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={styles.scrollContent}
+      style={styles.scroll}
+      testID="error-fallback-scroll"
+    >
+      <View accessibilityRole="alert" style={styles.screen}>
+        <View
+          accessibilityElementsHidden
+          accessible={Platform.OS === 'web' ? undefined : false}
+          aria-hidden={Platform.OS === 'web' ? true : undefined}
+          importantForAccessibility="no-hide-descendants"
+          style={styles.mark}
+        >
+          <Text maxFontSizeMultiplier={1.2} style={styles.markText}>ब</Text>
+        </View>
+        <Text accessibilityRole="header" style={styles.title}>Bolo needs a fresh start</Text>
+        <Text style={styles.body}>Your saved progress is still on this device. Try loading the screen again.</Text>
+        <Pressable accessibilityRole="button" onPress={onRetry} style={styles.button}>
+          <Text style={styles.buttonText}>Try again</Text>
         </Pressable>
-      ) : null}
-    </View>
+        {onHome ? (
+          <Pressable accessibilityRole="button" onPress={onHome} style={styles.secondaryButton}>
+            <Text style={styles.secondaryButtonText}>Back to Today</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </ScrollView>
   );
 }
 
 const useStyles = makeStyles((c) => ({
-  screen: { flex: 1, backgroundColor: c.background, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, padding: spacing.xl },
+  scroll: { flex: 1, backgroundColor: c.background },
+  scrollContent: { flexGrow: 1, justifyContent: 'center' },
+  screen: { alignItems: 'center', justifyContent: 'center', gap: spacing.lg, padding: spacing.xl },
   mark: { width: 64, height: 64, borderRadius: radius.xl, borderCurve: 'continuous', backgroundColor: c.brand, alignItems: 'center', justifyContent: 'center' },
   markText: { ...hindiType(28), color: c.white },
   title: { ...type.title, color: c.ink, textAlign: 'center' },

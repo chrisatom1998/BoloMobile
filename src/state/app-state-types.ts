@@ -13,6 +13,8 @@ export type LearningGoal = 'travel' | 'conversation' | 'family' | 'work';
 
 export type LearnerProfile = {
   displayName?: string;
+  /** Applies only to the current display name and still requires AI consent. */
+  ashaNamePlayback?: boolean;
   phrasePlaybackRate?: number;
   completed: boolean;
   level: LearnerLevel;
@@ -20,16 +22,23 @@ export type LearnerProfile = {
   primaryGoal: LearningGoal;
   responseLanguage: AshaResponseLanguage;
   microphoneTested: boolean;
+  /** The lesson plan picked from Today's Plans sheet. Unset until the learner picks one; setup clears it. */
+  focusPlanId?: string;
 };
 
 export type SceneAttempt = {
   id: string;
   score: number;
   correct: number;
+  /** Only graded turns count toward accuracy. Skips still advance the checkpoint. */
   total: number;
+  skippedBeats?: number[];
+  missedBeats?: number[];
   weakPhrases: string[];
   seconds: number;
   answeredBeatIndex: number | null;
+  /** How many turns the lesson had when this attempt was saved, so a rebuilt lesson restarts instead of resuming mid-way. */
+  turns?: number;
 };
 
 export type SceneProgress = {
@@ -104,4 +113,6 @@ export type ChatMessage = {
   language?: AshaResponseLanguage;
   /** Present only on Asha replies that arrived with a valid structured block. */
   structured?: StructuredReply;
+  /** Present only on a learner's voice line that Asha corrected during a live call. */
+  corrections?: StructuredCorrection[];
 };

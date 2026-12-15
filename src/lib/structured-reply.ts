@@ -70,6 +70,11 @@ function sanitizePhrase(value: unknown): StructuredPhrase | null {
   return { devanagari, romanized, english };
 }
 
+/** One "You said / Say" pair, or null when it is malformed. Also used for corrections Asha reports on a voice call. */
+export function sanitizeStructuredCorrection(value: unknown): StructuredCorrection | null {
+  return sanitizeCorrection(value);
+}
+
 function sanitizeCorrection(value: unknown): StructuredCorrection | null {
   if (!isRecord(value) || !isRecord(value.youSaid) || !isRecord(value.say)) return null;
   const youSaidDevanagari = optionalField(value.youSaid.devanagari, devanagariLine);

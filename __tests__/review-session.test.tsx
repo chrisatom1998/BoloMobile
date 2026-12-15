@@ -2,6 +2,10 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockRouterReplace = jest.fn();
 
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ bottom: 0, left: 0, right: 0, top: 0 }),
+}));
+
 jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
   useRouter: () => ({ replace: mockRouterReplace }),
@@ -107,6 +111,16 @@ describe('ReviewScreen session stability', () => {
     hasOfflineSpeechMock.mockReturnValue(false);
     speakTextMock.mockResolvedValue(true);
     checkPronunciationMock.mockResolvedValue({ outcome: 'speech', transcript: 'namaste', feedback: 'Keep the first vowel short.' });
+  });
+
+  it('grades the revealed phrase even when another card comes due at midnight', async () => {
+    const view = await render(<ReviewScreen />);
+    await fireEvent.press(view.getByRole('button', { name: 'Reveal answer' }));
+    mockAppState.duePhrases = [phraseC, phraseA];
+    await view.rerender(<ReviewScreen />);
+    await fireEvent.press(view.getByRole('button', { name: 'Got it' }));
+    expect(mockAppState.reviewPhrase).toHaveBeenCalledWith(phraseA.hi, true);
+    expect(view.getByText('Thank you')).toBeTruthy();
   });
 
   it('reviews every due phrase exactly once even as grading shrinks the due list', async () => {

@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
-import { Linking, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Linking, Platform, Text, View } from 'react-native';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { showAppAlert } from '@/lib/app-alert';
-import { NotificationPermissionError, schedulePracticeReminder } from '@/lib/practice-reminder';
+import { cancelPracticeReminder, NotificationPermissionError, schedulePracticeReminder, supportsPracticeReminders } from '@/lib/practice-reminder';
 import type { ReminderSettings } from '@/state/app-state-types';
 import { makeStyles, radius, spacing, type, buttons } from '@/theme';
 
@@ -22,32 +22,54 @@ export function LessonReminderOffer({ onAnswered, reminder }: LessonReminderOffe
   const styles = useStyles();
   const offeredAt = useMemo(() => new Date(), []);
   const [saving, setSaving] = useState(false);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+
+  useEffect(() => () => {
+    mountedRef.current = false;
+  }, []);
+
+  if (!supportsPracticeReminders()) return null;
+
   const hour = offeredAt.getHours();
   const minute = offeredAt.getMinutes();
   const timeLabel = formatReminderLabel(hour, minute);
 
   function decline() {
-    if (saving) return;
+    if (savingRef.current || saving) return;
     onAnswered({ ...reminder, offerAnswered: true });
   }
 
   async function accept() {
-    if (saving) return;
+    if (savingRef.current || saving) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       const next = await schedulePracticeReminder({ ...reminder, offerAnswered: true }, hour, minute);
+      if (!mountedRef.current) {
+        if (next.notificationId && next.notificationId !== reminder.notificationId) {
+          void cancelPracticeReminder(next).catch(() => undefined);
+        }
+        return;
+      }
       onAnswered(next);
     } catch (error) {
+      if (!mountedRef.current) return;
       const message = error instanceof Error ? error.message : 'Try again from Settings.';
       if (error instanceof NotificationPermissionError) {
-        showAppAlert('Could not set your reminder', message, [
-          { text: 'Not now', style: 'cancel' },
-          { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } },
-        ]);
+        const actions = Platform.OS === 'web'
+          ? [{ text: 'OK', style: 'cancel' as const }]
+          : [
+              { text: 'Not now', style: 'cancel' as const },
+              { text: 'Open Settings', onPress: () => { void Linking.openSettings().catch(() => {}); } },
+            ];
+        showAppAlert('Could not set your reminder', message, actions);
       } else {
         showAppAlert('Could not set your reminder', message);
       }
       setSaving(false);
+    } finally {
+      savingRef.current = false;
     }
   }
 

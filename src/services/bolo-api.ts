@@ -11,6 +11,10 @@ import { observe } from '@/lib/observability';
 
 const FALLBACK_API_URL = 'https://api-v2.appdeploy.ai/app/74e39779183cf78fed';
 const REQUEST_TIMEOUT_MS = 30_000;
+// A typed Asha reply normally lands in about 4 s. A first try that stalls far past
+// that is usually a dropped connection or a stuck upstream call, so it gets one
+// quick retry instead of leaving the learner on a 30 s spinner and an error.
+const MOBILE_CHAT_FIRST_TRY_TIMEOUT_MS = 20_000;
 const OFFLINE_MESSAGE = 'Bolo is unavailable right now. Check your connection and try again.';
 const TIMEOUT_MESSAGE = 'The request timed out. Check your connection and try again.';
 const CANCELED_MESSAGE = 'The request was canceled.';
@@ -107,6 +111,8 @@ export type LiveCallInput = {
   context?: LiveCallContext;
   /** Declares that this client executes Bolo function tools on the data channel. */
   clientTools?: boolean;
+  /** Declares that this client displays `show_learner_correction` results. Defaults to true when `clientTools` is true. */
+  inlineCorrections?: boolean;
 };
 
 export type LiveCallResponse = { answerSdp: string; sessionId: string };
@@ -251,6 +257,7 @@ async function post<T>(
   validate: (value: unknown) => value is T,
   signal?: AbortSignal,
   baseUrl = getBoloApiUrl(),
+  timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const startedAt = Date.now();
   const controller = new AbortController();
@@ -258,7 +265,7 @@ async function post<T>(
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, REQUEST_TIMEOUT_MS);
+  }, timeoutMs);
   const abort = () => controller.abort();
   if (signal?.aborted) controller.abort();
   else signal?.addEventListener('abort', abort, { once: true });
@@ -325,8 +332,11 @@ export function buildMobileChatPayload(input: MobileChatInput) {
       ? 'You are Asha, a calm Hindi conversation coach. Respond in English. Write every Hindi word or phrase in Devanagari so speech synthesis follows Hindi phonetics, and include a short Latin transliteration in parentheses only when it helps the learner. Check factual claims and calculations before answering; compute prices and change carefully. '
       : '';
   const text = input.text?.trim().slice(0, MAX_MOBILE_CHAT_TEXT_CHARACTERS);
+  // The server rejects any text over 500 characters, instruction included. A long
+  // message goes without the instruction; responseLanguage still sets the language.
+  const instructed = `${responseInstruction}${text ?? ''}`;
   return {
-    text: text ? `${responseInstruction}${text}` : undefined,
+    text: text ? (instructed.length <= MAX_MOBILE_CHAT_TEXT_CHARACTERS ? instructed : text) : undefined,
     audioBase64: input.audioBase64,
     mimeType: input.mimeType,
     // The deployed API still expects its legacy assistant discriminator.
@@ -345,7 +355,15 @@ export function buildMobileChatPayload(input: MobileChatInput) {
 }
 
 export async function sendMobileChat(input: MobileChatInput, signal?: AbortSignal): Promise<MobileChatResponse> {
-  const result = await post('/api/mobile-chat', buildMobileChatPayload(input), isMobileChatResponse, signal);
+  const payload = buildMobileChatPayload(input);
+  let result: MobileChatResponse;
+  try {
+    result = await post('/api/mobile-chat', payload, isMobileChatResponse, signal, getBoloApiUrl(), MOBILE_CHAT_FIRST_TRY_TIMEOUT_MS);
+  } catch (error) {
+    // Chat keeps no server state, so a stalled or dropped first try is safe to send once more.
+    if (signal?.aborted || !isOfflineBoloApiError(error)) throw error;
+    result = await post('/api/mobile-chat', payload, isMobileChatResponse, signal);
+  }
   return normalizeMobileChatResponse(result);
 }
 
@@ -495,19 +513,26 @@ export async function createLiveCall(input: LiveCallInput, signal?: AbortSignal)
     || (input.history !== undefined && (!Array.isArray(input.history)
       || input.history.some((row) => !isRecord(row) || !['you', 'asha'].includes(row.role) || typeof row.text !== 'string')))
     || (input.mode !== undefined && input.mode !== LIVE_TRANSLATE_MODE && !(LIVE_MODES as readonly string[]).includes(input.mode))
-    || (input.clientTools !== undefined && typeof input.clientTools !== 'boolean')) {
+    || (input.clientTools !== undefined && typeof input.clientTools !== 'boolean')
+    || (input.inlineCorrections !== undefined && typeof input.inlineCorrections !== 'boolean')) {
     return Promise.reject(new BoloApiError('Bolo could not start this live voice session.', { kind: 'invalid_payload' }));
   }
   const context = sanitizeLiveCallContext(input.context);
-  return post('/api/live-call', {
+  const body = {
     clientId: input.clientId,
     offerSdp: input.offerSdp,
     responseLanguage: input.responseLanguage,
     history: input.history?.filter((row) => row.text.trim()).slice(-10).map(({ role, text }) => ({ role, text: text.trim().slice(0, 600) })),
     ...(input.mode ? { mode: input.mode } : {}),
     ...(context ? { context } : {}),
-    ...(input.clientTools === true ? { clientTools: true } : {}),
-  }, isLiveCallResponse, signal, getBoloLiveApiUrl());
+    // A build that runs tools also runs `show_learner_correction` unless the caller opts out. Servers without it ignore the field.
+    ...(input.clientTools === true
+      ? { clientTools: true, ...(input.inlineCorrections === false ? {} : { inlineCorrections: true }) }
+      : {}),
+  };
+  // Starting a call is not repeated automatically: a dropped answer may already have
+  // opened a session and spent the learner's hourly allowance upstream.
+  return post('/api/live-call', body, isLiveCallResponse, signal, getBoloLiveApiUrl());
 }
 
 export function requestAiVoiceAudio(text: string, signal?: AbortSignal, language?: AshaResponseLanguage) {
@@ -540,6 +565,41 @@ export function reportGeneratedMessage(input: { clientId: string; message: strin
     message: input.message.trim().slice(0, 1200),
     reason: input.reason.trim().slice(0, 200),
   }, isReportResponse, signal);
+}
+
+/** The flat correction fields `/api/line-correction` returns, the same ones Asha's `show_learner_correction` tool sends. */
+export type LineCorrectionFields = {
+  youSaid: string;
+  sayDevanagari: string;
+  sayRomanized: string;
+  sayEnglish?: string;
+  note?: string;
+};
+
+function isLineCorrectionResponse(value: unknown): value is { correction: LineCorrectionFields | null } {
+  if (!isRecord(value)) return false;
+  const correction = value.correction;
+  if (correction === null) return true;
+  return isRecord(correction)
+    && typeof correction.youSaid === 'string' && typeof correction.sayDevanagari === 'string' && typeof correction.sayRomanized === 'string'
+    && (correction.sayEnglish === undefined || typeof correction.sayEnglish === 'string')
+    && (correction.note === undefined || typeof correction.note === 'string');
+}
+
+export const MAX_LINE_CORRECTION_LINE_CHARACTERS = 400;
+export const MAX_LINE_CORRECTION_REPLY_CHARACTERS = 1_200;
+
+/**
+ * Asks the live server whether Asha corrected the learner in one spoken turn:
+ * what the learner said, then what Asha replied. The server reports only a
+ * correction Asha gave; `correction` is null when she gave none.
+ */
+export function requestLineCorrection(input: { clientId: string; line: string; reply: string }, signal?: AbortSignal) {
+  return post('/api/line-correction', {
+    clientId: input.clientId,
+    line: input.line.slice(0, MAX_LINE_CORRECTION_LINE_CHARACTERS),
+    reply: input.reply.slice(0, MAX_LINE_CORRECTION_REPLY_CHARACTERS),
+  }, isLineCorrectionResponse, signal, getBoloLiveApiUrl());
 }
 
 export function deleteMobileData(clientId: string, signal?: AbortSignal) {

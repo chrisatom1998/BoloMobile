@@ -1,3 +1,4 @@
+import { onChatRequestCancellation } from '../src/lib/chat-requests';
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
@@ -6,7 +7,7 @@ import { revealSensitiveValue } from '../src/lib/sensitive-storage';
 import { defaultSceneProgress, storageKeys } from '../src/lib/storage';
 import { AppStateProvider, useAppState } from '../src/state/app-state';
 
-jest.mock('@/lib/ai-voice-player', () => ({ clearAiVoicePlaybackCache: jest.fn() }));
+jest.mock('@/lib/speech', () => ({ clearSpeechCache: jest.fn(async () => undefined) }));
 jest.mock('@react-native-async-storage/async-storage', () => {
   const store = new Map<string, string>();
   const storage = {
@@ -173,9 +174,14 @@ describe('chat history provider persistence', () => {
       phraseReviews: result.current.phraseReviews,
     };
 
+    const cancel = jest.fn();
+    const unsubscribe = onChatRequestCancellation(cancel);
     await act(async () => {
-      await expect(result.current.clearChatHistory()).resolves.toBe(true);
+      const pending = result.current.clearChatHistory();
+      expect(cancel).toHaveBeenCalledTimes(1);
+      await expect(pending).resolves.toBe(true);
     });
+    unsubscribe();
     expect(result.current.chatHistory).toEqual([]);
     expect({
       phrases: result.current.phrases,
@@ -189,6 +195,62 @@ describe('chat history provider persistence', () => {
     }
     expect(await storedChat()).toEqual([]);
     await unmount();
+  });
+
+  it('rejects a stale reopen before the latest message renders and swaps a current snapshot in one write', async () => {
+    const { result, unmount } = await renderHook(() => useAppState(), {
+      wrapper: ({ children }: { children: ReactNode }) => <AppStateProvider>{children}</AppStateProvider>,
+    });
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    const saved = [{ id: 'past', role: 'you' as const, text: 'A question from last week.' }];
+    const latest = [{ id: 'new', role: 'you' as const, text: 'What is chai?' }];
+    await act(async () => {
+      expect(await result.current.reopenChat(result.current.chatHistory, saved)).toBe(false);
+      expect(await result.current.setAiConsent(true)).toBe(true);
+    });
+    await act(async () => {
+      const before = result.current.chatHistory;
+      const append = result.current.appendChatMessages(latest);
+      expect(await result.current.reopenChat(before, saved)).toBe(false);
+      expect(await append).toBe(true);
+    });
+    expect(await storedChat()).toEqual(latest);
+    expect(result.current.chatHistory).toEqual(latest);
+    const open = result.current.chatHistory;
+    asyncStorage.multiSet.mockClear();
+    await act(async () => {
+      const pending = result.current.reopenChat(open, saved);
+      expect(await result.current.reopenChat(open, latest)).toBe(false);
+      expect(await pending).toBe(true);
+    });
+    expect(asyncStorage.multiSet.mock.calls.filter(([entries]) => entries.some(([key]: [string]) => key === storageKeys.chatHistory))).toHaveLength(1);
+    expect(await storedChat()).toEqual(saved);
+    expect(result.current.chatHistory).toEqual(saved);
+    await unmount();
+  });
+
+  it('restores the previous chat if the replacement write fails', async () => {
+    const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const before = [{ id: 'old', role: 'you', text: 'Keep this question.' }];
+    asyncStorage.__store.set(storageKeys.chatHistory, JSON.stringify(before));
+    const { result, unmount } = await renderHook(() => useAppState(), {
+      wrapper: ({ children }: { children: ReactNode }) => <AppStateProvider>{children}</AppStateProvider>,
+    });
+    try {
+      await waitFor(() => expect(result.current.hydrated).toBe(true));
+      await act(async () => { await result.current.setAiConsent(true); });
+      asyncStorage.multiSet.mockRejectedValueOnce(new Error('disk full'));
+      await act(async () => {
+        expect(await result.current.reopenChat(result.current.chatHistory, [
+          { id: 'past', role: 'you', text: 'Open this chat.' },
+        ])).toBe(false);
+      });
+      expect(result.current.chatHistory).toEqual(before);
+      expect(await storedChat()).toEqual(before);
+    } finally {
+      await unmount();
+      warning.mockRestore();
+    }
   });
 
   it('reports a failed clear and restores the transcript instead of claiming a fresh persisted chat', async () => {
@@ -355,4 +417,47 @@ describe('chat history provider persistence', () => {
     expect(asyncStorage.__store.get(storageKeys.clientId)).not.toBe(originalClientId);
     await view.unmount();
   }, 20_000);
+
+  it('preserves voice corrections in replaceLiveChatSnapshot and observes live_snapshot_with_corrections', async () => {
+    const wrapper = ({ children }: { children: ReactNode }) => <AppStateProvider>{children}</AppStateProvider>;
+    const { result, unmount } = await renderHook(() => useAppState(), { wrapper });
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    await act(async () => {
+      result.current.replaceLiveChatSnapshot([], [{
+        id: 'live-1-0',
+        role: 'you',
+        text: 'दो किताब खरीदा',
+        corrections: [{
+          youSaid: { devanagari: 'दो किताब खरीदा' },
+          say: { devanagari: 'दो किताबें खरीदीं', romanized: 'do kitaabein khareedeen' },
+        }],
+      }]);
+    });
+
+    expect(result.current.chatHistory[0]?.corrections).toHaveLength(1);
+    expect(observe).toHaveBeenCalledWith('live_snapshot_with_corrections');
+    const correctionCallsBefore = jest.mocked(observe).mock.calls.filter(([name]) => name === 'live_snapshot_with_corrections').length;
+    // Subsequent output-transcript deltas keeping the same correction must not flood observability.
+    await act(async () => {
+      result.current.replaceLiveChatSnapshot(['live-1-0'], [
+        {
+          id: 'live-1-0',
+          role: 'you',
+          text: 'दो किताब खरीदा',
+          corrections: [{
+            youSaid: { devanagari: 'दो किताब खरीदा' },
+            say: { devanagari: 'दो किताबें खरीदीं', romanized: 'do kitaabein khareedeen' },
+          }],
+        },
+        { id: 'live-1-1', role: 'asha', text: 'Use दो किताबें खरीदीं.', language: 'en' },
+      ]);
+    });
+    expect(jest.mocked(observe).mock.calls.filter(([name]) => name === 'live_snapshot_with_corrections')).toHaveLength(correctionCallsBefore);
+    await waitFor(async () => {
+      const saved = await storedChat() as { corrections?: unknown[] }[];
+      expect(saved[0]?.corrections).toHaveLength(1);
+    });
+    await unmount();
+  });
 });

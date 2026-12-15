@@ -1,6 +1,6 @@
 import { X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { Keyboard, Modal, Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useSheetDismiss } from '@/components/sheet-exit';
@@ -8,7 +8,7 @@ import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { prepareSavedPhraseFromText } from '@/services/bolo-api';
 import type { ChatMessage, SavedPhrase, StructuredPhrase } from '@/state/app-state-types';
 import { legacyTranscriptDisplay } from '@/lib/learner-phrase-display';
-import { makeStyles, radius, spacing, useTheme, type, buttons } from '@/theme';
+import { makeStyles, radius, spacing, useTheme, type, buttons, lift } from '@/theme';
 
 type TranscriptPhrasePickerProps = {
   aiConsent: boolean;
@@ -128,8 +128,12 @@ export function TranscriptPhrasePicker({ aiConsent, clientId, message, onClose, 
 
   return (
     <Modal animationType={reducedMotion ? 'fade' : 'slide'} onDismiss={finishDismiss} onRequestClose={close} presentationStyle="pageSheet" visible={visible}>
-      <View style={[styles.screen, Platform.OS === 'android' && { paddingTop: insets.top }]}>
-        <ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+        style={[styles.screen, Platform.OS === 'android' && { paddingTop: insets.top }]}
+        testID="transcript-phrase-picker-keyboard-avoiding"
+      >
+        <ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content} keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" testID="transcript-phrase-picker-scroll">
           <View style={styles.header}>
             <View style={styles.headerCopy}>
               <Text style={styles.eyebrow}>Saved phrases</Text>
@@ -192,7 +196,7 @@ export function TranscriptPhrasePicker({ aiConsent, clientId, message, onClose, 
             <Text style={styles.saveButtonText}>Save phrase</Text>
           </Pressable>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -205,7 +209,7 @@ const useStyles = makeStyles((c) => ({
   headerCopy: { minWidth: 0, flex: 1, gap: spacing.xs },
   eyebrow: { ...type.eyebrow, color: c.brandDark },
   title: { ...type.display, color: c.ink },
-  closeButton: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: c.paperRaised, borderColor: c.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  closeButton: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: c.paperRaised, ...lift(c), alignItems: 'center', justifyContent: 'center' },
   instructions: { ...type.body, color: c.muted },
   fieldGroup: { gap: spacing.sm },
   label: { ...type.caption, color: c.ink, fontWeight: '700' },

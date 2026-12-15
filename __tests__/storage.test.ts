@@ -85,6 +85,16 @@ describe('local progress storage', () => {
     expect(result['phrase-249']).toEqual(review);
   });
 
+  it('keeps all active lesson and saved schedules outside the limit on older review history', () => {
+    const stored = Object.fromEntries(Array.from({ length: 500 }, (_, index) => [`phrase-${index}`, { mastery: 1 }]));
+    const current = new Set(Object.keys(stored).slice(0, 245));
+    const result = sanitizePhraseReviews(JSON.stringify(stored), current);
+    expect(Object.keys(result)).toHaveLength(445);
+    expect(result['phrase-0']?.mastery).toBe(1);
+    expect(result['phrase-245']).toBeUndefined();
+    expect(result['phrase-499']?.mastery).toBe(1);
+  });
+
   it('deduplicates phrases and only keeps valid records', () => {
     const value = JSON.stringify([
       { hi: 'नमस्ते', latin: 'Namaste', en: 'Hello' },
@@ -206,11 +216,13 @@ describe('local progress storage', () => {
   it('requires the current versioned AI consent record', () => {
     const current = createAiConsentRecord(new Date('2026-07-13T20:00:00.000Z'));
 
-    expect(AI_CONSENT_VERSION).toBe(10);
+    expect(AI_CONSENT_VERSION).toBe(11);
     expect(current).toEqual({ version: AI_CONSENT_VERSION, acceptedAt: '2026-07-13T20:00:00.000Z' });
     expect(sanitizeAiConsent(JSON.stringify(current))).toEqual(current);
     expect(sanitizeAiConsent('true')).toBeNull();
     expect(sanitizeAiConsent(JSON.stringify({ ...current, version: 8 }))).toBeNull();
+    // Version 10 did not cover the per-turn caption check on live voice calls.
+    expect(sanitizeAiConsent(JSON.stringify({ ...current, version: 10 }))).toBeNull();
     expect(sanitizeAiConsent('{"version":0,"acceptedAt":"2026-07-13T20:00:00.000Z"}')).toBeNull();
     expect(sanitizeAiConsent('{"version":1,"acceptedAt":"not-a-date"}')).toBeNull();
   });
@@ -449,6 +461,10 @@ it.each([0.1, 0.25, 0.5, 0.75, 1])('retains supported saved-phrase speed %s and 
 
 it('falls back to normal phrase speed for invalid saved preferences', () => {
   expect(sanitizeLearnerProfile(JSON.stringify({ phrasePlaybackRate: 90 })).phrasePlaybackRate).toBe(1);
+  // The plan picked on Today survives a reload; anything that is not a plan id is dropped.
+  expect(sanitizeLearnerProfile(JSON.stringify({ focusPlanId: 'food' })).focusPlanId).toBe('food');
+  expect(sanitizeLearnerProfile(JSON.stringify({ focusPlanId: 42 }))).not.toHaveProperty('focusPlanId');
+  expect(sanitizeLearnerProfile(JSON.stringify({ focusPlanId: '<script>' }))).not.toHaveProperty('focusPlanId');
 });
 
 
@@ -459,4 +475,28 @@ it('drops attempt totals when the persisted checkpoint position is invalid', () 
     expect(progress.chai?.lastBeatIndex).toBe(0);
     expect(progress.chai?.attempt).toBeUndefined();
   }
+});
+
+describe('corrections on a learner voice line', () => {
+  it('keeps valid corrections, drops malformed ones, and never keeps them on an Asha line', () => {
+    const correction = { youSaid: { devanagari: 'डालो' }, say: { devanagari: 'डालिए', romanized: 'daaliye' }, note: 'Polite form.' };
+    const history = sanitizeChatHistory(JSON.stringify([
+      { id: 'you-voice', role: 'you', text: 'चाय में चीनी कम डालो', corrections: [correction, { youSaid: {}, say: {} }] },
+      { id: 'you-bad', role: 'you', text: 'namaste', corrections: 'nope' },
+      { id: 'asha-voice', role: 'asha', text: 'Say डालिए.', language: 'en', corrections: [correction] },
+    ]));
+    expect(history).toEqual([
+      { id: 'you-voice', role: 'you', text: 'चाय में चीनी कम डालो', corrections: [correction] },
+      { id: 'you-bad', role: 'you', text: 'namaste' },
+      { id: 'asha-voice', role: 'asha', text: 'Say डालिए.', language: 'en' },
+    ]);
+  });
+});
+
+it('keeps the explicit name playback choice and never infers it from a saved name', () => {
+  for (const ashaNamePlayback of [true, false]) {
+    expect(sanitizeLearnerProfile(JSON.stringify({ displayName: 'Priya', ashaNamePlayback })).ashaNamePlayback).toBe(ashaNamePlayback);
+  }
+  expect(sanitizeLearnerProfile(JSON.stringify({ displayName: 'Priya' })).ashaNamePlayback).toBeUndefined();
+  expect(sanitizeLearnerProfile(JSON.stringify({ displayName: 'Priya', ashaNamePlayback: 'true' })).ashaNamePlayback).toBeUndefined();
 });

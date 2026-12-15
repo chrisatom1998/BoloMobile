@@ -8,4 +8,4 @@ useDefault = true
 # pull request, so the renamed line still has to be allowlisted.
 [allowlist]
 description = "On-device storage account names, not credentials"
-regexes = ['''bolo-sensitive-key-v1''', '''bolo-history-seal-v1''']
+regexes = ['''bolo-sensitive-key-v1''', '''bolo-history-seal-v1''', '''bolo-live-diagnostics-v1''']

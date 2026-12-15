@@ -6,7 +6,7 @@ jest.mock('react-native-webrtc', () => ({
 import { mediaDevices, RTCPeerConnection } from 'react-native-webrtc';
 
 import { createRealtimePeerSession as createNativeSession } from '../src/lib/realtime-peer';
-import { createRealtimePeerSession as createWebSession } from '../src/lib/realtime-peer.web';
+import { createRealtimePeerSession as createWebSession, WEB_LIVE_VOICE_UNSUPPORTED_MESSAGE } from '../src/lib/realtime-peer.web';
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -609,5 +609,36 @@ describe('Realtime peer setup cleanup', () => {
       onMessage: jest.fn(),
       signal: new AbortController().signal,
     })).rejects.toThrow('Microphone access is required for live voice practice.');
+  });
+
+  it('maps unsupported browser media and WebRTC errors into a clear human-readable message', async () => {
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { mediaDevices: { getUserMedia: jest.fn(async () => { throw new Error('Not supported'); }) } },
+    });
+    await expect(createWebSession({
+      exchangeSdp: async () => 'live-answer',
+      onClose: jest.fn(),
+      onMessage: jest.fn(),
+    })).rejects.toThrow(WEB_LIVE_VOICE_UNSUPPORTED_MESSAGE);
+
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {},
+    });
+    await expect(createWebSession({
+      exchangeSdp: async () => 'live-answer',
+      onClose: jest.fn(),
+      onMessage: jest.fn(),
+    })).rejects.toThrow(WEB_LIVE_VOICE_UNSUPPORTED_MESSAGE);
+
+    const { microphone } = mountWebPeer();
+    globalThis.RTCPeerConnection = undefined as unknown as typeof globalThis.RTCPeerConnection;
+    await expect(createWebSession({
+      exchangeSdp: async () => 'live-answer',
+      onClose: jest.fn(),
+      onMessage: jest.fn(),
+    })).rejects.toThrow(WEB_LIVE_VOICE_UNSUPPORTED_MESSAGE);
+    expect(microphone.stop).toHaveBeenCalledTimes(1);
   });
 });

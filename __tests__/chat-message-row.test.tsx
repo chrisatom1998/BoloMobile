@@ -1,9 +1,12 @@
-import { fireEvent, render, within } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
+import * as mockReact from 'react';
+import { StyleSheet, View as MockView } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { createLiveStyles } from '../src/app/(tabs)/live';
-import { ChatMessageRow, phrasePlaybackKey } from '../src/components/chat-message-row';
+import { ChatMessageRow, phrasePlaybackKey, SLOW_REPLAY_RATE } from '../src/components/chat-message-row';
+import { inlineCorrectionKey } from '../src/lib/inline-corrections';
+import { SHEET_EXIT_FALLBACK_MS } from '../src/components/sheet-exit';
 import type { ChatMessage, ScriptPreference } from '../src/state/app-state-types';
 import { hindiFont, lightColors } from '../src/theme';
 
@@ -11,7 +14,7 @@ jest.mock('lucide-react-native', () => ({
   AlertCircle: () => null,
   BookmarkPlus: () => null,
   Ellipsis: () => null,
-  Flag: () => null,
+  Flag: ({ color }: { color?: string }) => mockReact.createElement(MockView, { accessibilityHint: color, testID: 'chat-flag-icon' }),
   Lock: () => null,
   MessageCircle: () => null,
   Mic: () => null,
@@ -157,35 +160,59 @@ describe('ChatMessageRow legacy messages', () => {
     expect(onOpenPhrasePicker.mock.calls[0]).toHaveLength(1);
   });
 
-  it('moves Words, Listen and Report into an accessible more menu', async () => {
-    const { onOpenWordDefinition, onPlayReply, onReport, view } = await renderRow(legacyMessage, 'both');
-    expect(view.queryByLabelText(/Read reply aloud:/u)).toBeNull();
-    const more = view.getByLabelText('More actions: You can say: chaay mein cheeni kam daaliye.');
-    expect(more.props.accessibilityRole).toBe('button');
-    expect(StyleSheet.flatten(more.props.style)).toMatchObject({ minWidth: 44, minHeight: 44 });
-    await fireEvent.press(more);
-    const menu = view.getByTestId('chat-menu-asha-1');
-    expect(within(menu).getByRole('header')).toHaveTextContent('Asha’s reply: You can say: chaay mein cheeni kam daaliye.');
-    for (const label of ['Explore Hindi words:', 'Read reply aloud:', 'Report reply:']) {
-      const item = view.getByLabelText(new RegExp(`^${label}`, 'u'));
-      expect(item.props.accessibilityRole).toBe('button');
-      expect(StyleSheet.flatten(item.props.style).minHeight).toBeGreaterThanOrEqual(44);
+  it('moves Words, Listen and Report into an accessible more menu and waits for dismissal before running actions', async () => {
+    jest.useFakeTimers();
+    try {
+      const { onOpenWordDefinition, onPlayReply, onReport, view } = await renderRow(legacyMessage, 'both');
+      expect(view.queryByLabelText(/Read reply aloud:/u)).toBeNull();
+      const more = view.getByLabelText('More actions: You can say: chaay mein cheeni kam daaliye.');
+      expect(more.props.accessibilityRole).toBe('button');
+      expect(StyleSheet.flatten(more.props.style)).toMatchObject({ minWidth: 44, minHeight: 44 });
+      await fireEvent.press(more);
+      const menu = view.getByTestId('chat-menu-asha-1');
+      expect(within(menu).getByRole('header')).toHaveTextContent('Asha’s reply: You can say: chaay mein cheeni kam daaliye.');
+      for (const label of ['Explore Hindi words:', 'Read reply aloud:', 'Report reply:']) {
+        const item = view.getByLabelText(new RegExp(`^${label}`, 'u'));
+        expect(item.props.accessibilityRole).toBe('button');
+        expect(StyleSheet.flatten(item.props.style).minHeight).toBeGreaterThanOrEqual(44);
+      }
+      await fireEvent.press(view.getByLabelText(/^Read reply aloud:/u));
+      expect(onPlayReply).not.toHaveBeenCalled();
+      expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onPlayReply).toHaveBeenCalledTimes(1);
+      expect(onPlayReply).toHaveBeenCalledWith(legacyMessage);
+
+      await fireEvent.press(more);
+      await fireEvent.press(view.getByLabelText(/^Explore Hindi words:/u));
+      expect(onOpenWordDefinition).not.toHaveBeenCalled();
+      expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onOpenWordDefinition).toHaveBeenCalledWith('चाय में चीनी कम डालिए');
+
+      await fireEvent.press(more);
+      await fireEvent.press(view.getByLabelText(/^Report reply:/u));
+      expect(onReport).not.toHaveBeenCalled();
+      expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onReport).toHaveBeenCalledWith(legacyMessage);
+
+      await fireEvent.press(more);
+      await fireEvent.press(view.getByLabelText('Close menu'));
+      expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onReport).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
     }
-    await fireEvent.press(view.getByLabelText(/^Read reply aloud:/u));
-    expect(onPlayReply).toHaveBeenCalledWith(legacyMessage);
-    expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+  });
 
-    await fireEvent.press(more);
-    await fireEvent.press(view.getByLabelText(/^Explore Hindi words:/u));
-    expect(onOpenWordDefinition).toHaveBeenCalledWith('चाय में चीनी कम डालिए');
-
-    await fireEvent.press(more);
-    await fireEvent.press(view.getByLabelText(/^Report reply:/u));
-    expect(onReport).toHaveBeenCalledWith(legacyMessage);
-
-    await fireEvent.press(more);
-    await fireEvent.press(view.getByLabelText('Close menu'));
-    expect(view.queryByTestId('chat-menu-asha-1')).toBeNull();
+  it('renders the failed queued report flag icon and label with high-contrast danger color', async () => {
+    const { view } = await renderRow(legacyMessage, 'both', {
+      queuedReport: { id: 'queued-1', state: 'failed', lastError: 'Rejected' },
+    });
+    expect(view.getByTestId('chat-flag-icon').props.accessibilityHint).toBe(lightColors.danger);
+    expect(StyleSheet.flatten(view.getByText('Couldn’t send').props.style).color).toBe(lightColors.danger);
   });
 
   it('reflects report state in the action row and disables the menu item', async () => {
@@ -271,9 +298,16 @@ describe('ChatMessageRow structured replies', () => {
     expect(onPlayPhrase).toHaveBeenCalledWith(structuredMessage, structuredMessage.structured!.phrases![0]);
     expect(onPlayReply).not.toHaveBeenCalled();
 
-    await fireEvent.press(view.getByLabelText(/^More actions:/u));
-    await fireEvent.press(view.getByLabelText(/^Read reply aloud:/u));
-    expect(onPlayReply).toHaveBeenCalledWith(structuredMessage);
+    jest.useFakeTimers();
+    try {
+      await fireEvent.press(view.getByLabelText(/^More actions:/u));
+      await fireEvent.press(view.getByLabelText(/^Read reply aloud:/u));
+      expect(onPlayReply).not.toHaveBeenCalled();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onPlayReply).toHaveBeenCalledWith(structuredMessage);
+    } finally {
+      jest.useRealTimers();
+    }
 
     const playing = await renderRow(structuredMessage, 'both', { playingPhrase: phrasePlaybackKey('asha-2', structuredMessage.structured!.phrases![0]!) });
     expect(playing.view.getByTestId('chat-phrase-asha-2-0-listen').props.accessibilityState).toMatchObject({ busy: true });
@@ -288,13 +322,21 @@ describe('ChatMessageRow structured replies', () => {
   });
 
   it('lets Save phrase choose between the taught phrase and the corrected form', async () => {
-    const { onOpenPhrasePicker, view } = await renderRow(structuredMessage, 'both');
-    await fireEvent.press(view.getByLabelText(/^Save phrase:/u));
-    expect(onOpenPhrasePicker).not.toHaveBeenCalled();
-    const menu = view.getByTestId('chat-menu-asha-2');
-    expect(within(menu).getByRole('header')).toHaveTextContent('Which phrase do you want to save?');
-    await fireEvent.press(view.getByLabelText('Save phrase: daaliye'));
-    expect(onOpenPhrasePicker).toHaveBeenCalledWith(structuredMessage, { devanagari: 'डालिए', romanized: 'daaliye', english: 'please put' });
+    jest.useFakeTimers();
+    try {
+      const { onOpenPhrasePicker, view } = await renderRow(structuredMessage, 'both');
+      await fireEvent.press(view.getByLabelText(/^Save phrase:/u));
+      expect(onOpenPhrasePicker).not.toHaveBeenCalled();
+      const menu = view.getByTestId('chat-menu-asha-2');
+      expect(within(menu).getByRole('header')).toHaveTextContent('Which phrase do you want to save?');
+      await fireEvent.press(view.getByLabelText('Save phrase: daaliye'));
+      expect(onOpenPhrasePicker).not.toHaveBeenCalled();
+      expect(view.queryByTestId('chat-menu-asha-2')).toBeNull();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      expect(onOpenPhrasePicker).toHaveBeenCalledWith(structuredMessage, { devanagari: 'डालिए', romanized: 'daaliye', english: 'please put' });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('saves the highlighted words instead of offering the structured phrases', async () => {
@@ -316,9 +358,172 @@ describe('ChatMessageRow structured replies', () => {
     const { onOpenPhrasePicker, onOpenWordDefinition, view } = await renderRow(single, 'latin');
     await fireEvent.press(view.getByLabelText(/^Save phrase:/u));
     expect(onOpenPhrasePicker).toHaveBeenCalledWith(single, structuredMessage.structured!.phrases![0]);
-    await fireEvent.press(view.getByLabelText(/^More actions:/u));
-    await fireEvent.press(view.getByLabelText(/^Explore Hindi words:/u));
-    // Words keeps the canonical Devanagari even for a latin-only learner.
-    expect(onOpenWordDefinition).toHaveBeenCalledWith('चाय में चीनी कम डालिए।');
+    jest.useFakeTimers();
+    try {
+      await fireEvent.press(view.getByLabelText(/^More actions:/u));
+      await fireEvent.press(view.getByLabelText(/^Explore Hindi words:/u));
+      expect(onOpenWordDefinition).not.toHaveBeenCalled();
+      await act(async () => { jest.advanceTimersByTime(SHEET_EXIT_FALLBACK_MS); });
+      // Words keeps the canonical Devanagari even for a latin-only learner.
+      expect(onOpenWordDefinition).toHaveBeenCalledWith('चाय में चीनी कम डालिए।');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('ChatMessageRow inline corrections', () => {
+  const learner: ChatMessage = { id: 'you-1', role: 'you', text: 'tum chai mein cheeni kam daalo' };
+  const corrections = [
+    structuredMessage.structured!.corrections![0]!,
+    { youSaid: { romanized: 'tum' }, say: { devanagari: 'आप', romanized: 'aap', english: 'you (polite)' }, note: 'Use aap with someone you do not know.' },
+  ];
+
+  it('underlines each corrected word in the learner line and keeps the cards closed', async () => {
+    const { view } = await renderRow(learner, 'both', { inlineCorrections: corrections, expandedCorrections: new Set(), onToggleCorrection: jest.fn() });
+    const line = view.getByTestId('chat-corrected-line-you-1');
+    expect(line.props.accessibilityLabel).toBe('You: tum chai mein cheeni kam daalo');
+    const word = view.getByTestId('chat-corrected-word-you-1-0');
+    expect(lineText(word)).toBe('daalo');
+    expect(StyleSheet.flatten(word.props.style)).toMatchObject({ textDecorationLine: 'underline', textDecorationColor: lightColors.gold });
+    expect(word.props.accessibilityState).toEqual({ expanded: false });
+    expect(lineText(view.getByTestId('chat-corrected-word-you-1-1'))).toBe('tum');
+    expect(view.queryByTestId('chat-inline-correction-you-1-0')).toBeNull();
+    expect(view.queryByTestId('chat-inline-correction-you-1-1')).toBeNull();
+  });
+
+  it('asks to toggle the tapped word only', async () => {
+    const onToggleCorrection = jest.fn();
+    const { view } = await renderRow(learner, 'both', { inlineCorrections: corrections, expandedCorrections: new Set(), onToggleCorrection });
+    await fireEvent.press(view.getByTestId('chat-corrected-word-you-1-1'));
+    expect(onToggleCorrection).toHaveBeenCalledTimes(1);
+    expect(onToggleCorrection).toHaveBeenCalledWith(inlineCorrectionKey('you-1', 1));
+  });
+
+  it('ignores invalid or unmatched accessibility action names and toggles valid matched ones', async () => {
+    const onToggleCorrection = jest.fn();
+    const { view } = await renderRow(learner, 'both', { inlineCorrections: corrections, expandedCorrections: new Set(), onToggleCorrection });
+    const line = view.getByTestId('chat-corrected-line-you-1');
+    for (const actionName of ['', 'activate', 'correction-', 'correction-99', 'correction-abc', 'correction-0.5']) {
+      await fireEvent(line, 'accessibilityAction', { nativeEvent: { actionName } });
+    }
+    expect(onToggleCorrection).not.toHaveBeenCalled();
+
+    await fireEvent(line, 'accessibilityAction', { nativeEvent: { actionName: 'correction-1' } });
+    expect(onToggleCorrection).toHaveBeenCalledTimes(1);
+    expect(onToggleCorrection).toHaveBeenCalledWith(inlineCorrectionKey('you-1', 1));
+  });
+
+  it('shows the said word, the corrected form and the note under the line when open', async () => {
+    const onToggleCorrection = jest.fn();
+    const { view } = await renderRow(learner, 'both', { inlineCorrections: corrections, expandedCorrections: new Set([inlineCorrectionKey('you-1', 0)]), onToggleCorrection });
+    const card = view.getByTestId('chat-inline-correction-you-1-0');
+    expect(within(card).getByText('daalo')).toBeTruthy();
+    expect(within(card).getByText('डालिए').props.accessibilityLanguage).toBe('hi-IN');
+    expect(within(card).getByText('daaliye')).toBeTruthy();
+    expect(within(card).getByText('daalo is for friends. With a waiter, use the polite ending.')).toBeTruthy();
+    expect(view.getByTestId('chat-corrected-word-you-1-0').props.accessibilityState).toEqual({ expanded: true });
+    // The other correction in the same line stays closed.
+    expect(view.queryByTestId('chat-inline-correction-you-1-1')).toBeNull();
+    await fireEvent.press(card);
+    expect(onToggleCorrection).toHaveBeenCalledWith(inlineCorrectionKey('you-1', 0));
+  });
+
+  it('keeps the selectable line when no correction is found in it', async () => {
+    const { view } = await renderRow({ ...learner, text: 'namaste' }, 'both', { inlineCorrections: corrections, expandedCorrections: new Set(), onToggleCorrection: jest.fn() });
+    expect(view.queryByTestId('chat-corrected-line-you-1')).toBeNull();
+    expect(view.getByLabelText('You: namaste').props.readOnly).toBe(true);
+  });
+
+  it('drops a correction from Asha\u2019s reply once it shows in the learner line', async () => {
+    const { view } = await renderRow(structuredMessage, 'both', { correctedLearnerText: 'chai mein cheeni kam daalo' });
+    expect(view.queryByTestId('chat-correction-asha-2-0')).toBeNull();
+    const unmatched = await renderRow(structuredMessage, 'both', { correctedLearnerText: 'namaste' });
+    expect(unmatched.view.getByTestId('chat-correction-asha-2-0')).toBeTruthy();
+  });
+});
+
+describe('ChatMessageRow Repeat and Slower', () => {
+  it.each([
+    'You can try that, and I’ll listen.',
+    'Hi! Let’s practice Hindi at normal speed.',
+    'Say "How are you?"',
+    'The phone rang. Try the main line again.',
+    'Great job, Kris! Try that again.',
+  ])('skips English coaching even in Hindi mode: %s', async (text) => {
+    const { view } = await renderRow({ ...legacyMessage, language: 'hi', text }, 'both');
+    expect(view.queryByTestId('chat-replay-asha-1')).toBeNull();
+  });
+
+  it.each(['Darvaazaa band kar do.', 'Paanee milegaa?', 'Say “shukriya” to thank them.'])('recognizes romanized Hindi in English mode: %s', async (text) => {
+    const { view } = await renderRow({ ...legacyMessage, text }, 'latin');
+    expect(view.getByTestId('chat-replay-asha-1')).toBeTruthy();
+  });
+
+  it('skips learner messages, pending messages and the welcome bubble', async () => {
+    const you = await renderRow({ ...legacyMessage, role: 'you' }, 'both');
+    expect(you.view.queryByTestId('chat-replay-asha-1')).toBeNull();
+    for (const flag of ['isPending', 'isWelcome']) {
+      const { view } = await renderRow(legacyMessage, 'both', { [flag]: true });
+      expect(view.queryByTestId('chat-replay-asha-1')).toBeNull();
+    }
+  });
+
+  it('checks the visible Hindi in a structured bubble, including in Latin mode', async () => {
+    const message = { ...structuredMessage, text: 'Nice try!' };
+    const phrase = await renderRow(message, 'latin');
+    expect(phrase.view.getByTestId('chat-replay-asha-2')).toBeTruthy();
+    const correctionOnly = { ...message, structured: { ...message.structured!, phrases: undefined, intro: 'Nice try!' } };
+    const visible = await renderRow(correctionOnly, 'both');
+    expect(visible.view.getByTestId('chat-replay-asha-2')).toBeTruthy();
+    const hidden = await renderRow(correctionOnly, 'both', { correctedLearnerText: 'daalo' });
+    expect(hidden.view.queryByTestId('chat-replay-asha-2')).toBeNull();
+  });
+
+  it('replays the line at normal speed and at the slower rate', async () => {
+    const { onPlayReply, view } = await renderRow(legacyMessage, 'both');
+    const repeat = view.getByTestId('chat-repeat-asha-1');
+    const slower = view.getByTestId('chat-slower-asha-1');
+    for (const button of [repeat, slower]) {
+      expect(StyleSheet.flatten(button.props.style).minHeight).toBeGreaterThanOrEqual(44);
+    }
+    await fireEvent.press(repeat);
+    expect(onPlayReply).toHaveBeenLastCalledWith(legacyMessage);
+    await fireEvent.press(slower);
+    expect(onPlayReply).toHaveBeenLastCalledWith(legacyMessage, SLOW_REPLAY_RATE);
+    expect(SLOW_REPLAY_RATE).toBeLessThan(1);
+  });
+
+  it('turns both buttons off while playback is locked', async () => {
+    const { onPlayReply, view } = await renderRow(legacyMessage, 'both', { playbackLocked: true });
+    const slower = view.getByTestId('chat-slower-asha-1');
+    expect(slower.props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(slower);
+    await fireEvent.press(view.getByTestId('chat-repeat-asha-1'));
+    expect(onPlayReply).not.toHaveBeenCalled();
+  });
+});
+
+describe('ChatMessageRow voice corrections', () => {
+  const voiceLine: ChatMessage = { id: 'you-9', role: 'you', text: 'main kal bazaar gaya' };
+  const unheard = [{ youSaid: { romanized: 'jata' }, say: { devanagari: 'जाती', romanized: 'jaati', english: 'go (feminine)' } }];
+
+  it('offers a link to a correction whose words the transcript did not catch', async () => {
+    const onToggleCorrection = jest.fn();
+    const { view } = await renderRow(voiceLine, 'both', { inlineCorrections: unheard, expandedCorrections: new Set(), onToggleCorrection, showUnmatchedCorrections: true });
+    const link = view.getByTestId('chat-correction-link-you-9-0');
+    expect(StyleSheet.flatten(link.props.style).minHeight).toBeGreaterThanOrEqual(44);
+    expect(within(link).getByText('See Asha\u2019s correction')).toBeTruthy();
+    expect(view.getByLabelText('You: main kal bazaar gaya').props.readOnly).toBe(true);
+    await fireEvent.press(link);
+    expect(onToggleCorrection).toHaveBeenCalledWith(inlineCorrectionKey('you-9', 0));
+  });
+
+  it('opens the card for that correction and hides the link on typed lines', async () => {
+    const open = await renderRow(voiceLine, 'both', { inlineCorrections: unheard, expandedCorrections: new Set([inlineCorrectionKey('you-9', 0)]), onToggleCorrection: jest.fn(), showUnmatchedCorrections: true });
+    expect(within(open.view.getByTestId('chat-inline-correction-you-9-0')).getByText('jaati')).toBeTruthy();
+    expect(within(open.view.getByTestId('chat-correction-link-you-9-0')).getByText('Hide Asha\u2019s correction')).toBeTruthy();
+    const typed = await renderRow(voiceLine, 'both', { inlineCorrections: unheard, expandedCorrections: new Set(), onToggleCorrection: jest.fn() });
+    expect(typed.view.queryByTestId('chat-correction-link-you-9-0')).toBeNull();
   });
 });

@@ -1,9 +1,10 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import * as mockReact from 'react';
-import { Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, Platform, StyleSheet } from 'react-native';
 
 const mockRouter = { back: jest.fn(), push: jest.fn(), replace: jest.fn() };
 let mockOnboardingMode: string | undefined;
+let mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
 const mockCompleteOnboarding = jest.fn(async (..._args: unknown[]) => true);
 const mockReviewPhrase = jest.fn();
 const mockDiagnosticsSnapshot = {
@@ -23,7 +24,7 @@ jest.mock('expo-router', () => ({
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ bottom: 0, left: 0, right: 0, top: 0 }),
+  useSafeAreaInsets: () => mockSafeAreaInsets,
 }));
 
 jest.mock('expo-audio', () => ({
@@ -82,6 +83,7 @@ const phrase = { hi: 'आप कैसे हैं?', latin: 'Aap kaise hain?',
 describe('previously uncovered audit screens', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSafeAreaInsets = { bottom: 0, left: 0, right: 0, top: 0 };
     mockOnboardingMode = undefined;
     mockAppState = {
       aiConsent: false,
@@ -114,8 +116,22 @@ describe('previously uncovered audit screens', () => {
     expect(view.getByText('0')).toBeTruthy();
   });
 
-  it('disables connected review audio when consent is absent and no bundled clip exists', async () => {
+  it('adds Android bottom safe-area inset to Diagnostics scroll view', async () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    mockSafeAreaInsets = { bottom: 48, left: 0, right: 0, top: 0 };
+    try {
+      const view = await render(<DiagnosticsScreen />);
+      await waitFor(() => expect(view.getByTestId('diagnostics-scroll')).toBeTruthy());
+      expect(StyleSheet.flatten(view.getByTestId('diagnostics-scroll').props.contentContainerStyle).paddingBottom).toBe(80);
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
+  });
+
+  it('disables connected review audio and explains why when consent is absent and no bundled clip exists', async () => {
     const view = await render(<ReviewScreen />);
+    expect(view.getByTestId('review-offline-audio-note').props.children).toContain('Turn on Asha coaching');
     await fireEvent.press(view.getByRole('button', { name: 'Reveal answer' }));
 
     expect(view.getByRole('button', { name: `Hear ${phrase.hi}` }).props.accessibilityState).toEqual({ disabled: true });
@@ -291,12 +307,13 @@ describe('previously uncovered audit screens', () => {
     expect(mockRouter.replace).not.toHaveBeenCalledWith('/');
   });
 
-  it('seeds recalibration from saved preferences and keeps reply language, minutes, and the microphone flag', async () => {
+  it.each([true, false])('keeps the name playback choice (%s), reply language, minutes and microphone flag on recalibration', async (ashaNamePlayback) => {
     mockOnboardingMode = 'recalibrate';
     mockAppState.goal = 5;
     mockAppState.learnerProfile = {
       completed: true,
       displayName: 'Chris',
+      ashaNamePlayback,
       level: 'intermediate',
       microphoneTested: true,
       phrasePlaybackRate: 0.75,
@@ -319,6 +336,7 @@ describe('previously uncovered audit screens', () => {
     await fireEvent.press(saving.getByRole('button', { name: 'Save my practice plan' }));
     expect(mockCompleteOnboarding).toHaveBeenCalledWith({
       displayName: 'Chris',
+      ashaNamePlayback,
       level: 'intermediate',
       microphoneTested: true,
       phrasePlaybackRate: 0.75,
@@ -407,6 +425,7 @@ describe('previously uncovered audit screens', () => {
         bestScore: 0,
         completions: 0,
         lastBeatIndex: 3,
+        attempt: { id: 'attempt', total: 3, correct: 3, score: 150, seconds: 30, weakPhrases: [], answeredBeatIndex: 2, turns: 7 },
         lastPracticedAt: '2026-07-28T12:00:00.000Z',
         totalAnswers: 0,
         totalCorrect: 0,
@@ -419,7 +438,7 @@ describe('previously uncovered audit screens', () => {
 
     expect(view.getByText('Current lesson')).toBeTruthy();
     expect(view.getByText('Say your name')).toBeTruthy();
-    expect(view.getByText('Plan 01 · Lesson 2 of 10 · Turn 4 of 10')).toBeTruthy();
+    expect(view.getByText('Plan 01 · Lesson 2 of 10 · Turn 4 of 7')).toBeTruthy();
     expect(view.getByTestId('progress-stat-streak').props.accessibilityLabel).toBe('3 day practice streak');
     await fireEvent.press(view.getByLabelText('Continue lesson: Say your name'));
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/scene/[id]', params: { id: 'plan-essentials-02' } });

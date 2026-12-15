@@ -1,6 +1,6 @@
 import { ShieldCheck } from 'lucide-react-native';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Modal, Platform, ScrollView, Text, View } from 'react-native';
+import { Modal, Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TapPressable as Pressable } from '@/components/tap-pressable';
@@ -9,7 +9,7 @@ import { openPublicPage } from '@/lib/public-pages';
 import { observe, observeOncePerSession } from '@/lib/observability';
 import { AI_CONSENT_VERSION } from '@/lib/storage';
 import { useAppState } from '@/state/app-state';
-import { makeStyles, radius, spacing, useTheme, type, buttons } from '@/theme';
+import { makeStyles, radius, spacing, useTheme, type, buttons, lift } from '@/theme';
 
 type AiConsentPresentation = 'card' | 'sheet';
 
@@ -34,7 +34,7 @@ type AiConsentGateProps = {
 
 /** Plain-language summary of the full notice below. The complete text stays reachable under "Read full notice". */
 const consentSummary = [
-  'Lesson and saved-phrase audio is bundled and works offline.',
+  'Fixed lesson and saved-phrase audio works offline. Hearing Asha say your name is optional and uses OpenAI.',
   'After you agree, Asha speech, typed text, live voice, and pronunciation clips are processed by Bolo and OpenAI.',
   'Once live voice starts, your microphone stays on until you mute it, end the session, or leave the screen. Minimizing Asha keeps that conversation while you browse. Nothing is recorded in the background.',
   'Live voice also shares your level, current lesson, and a few saved phrases with Asha, and she can read your lesson progress during the call.',
@@ -53,6 +53,8 @@ export function AiConsentGate({
 }: AiConsentGateProps) {
   const { colors } = useTheme();
   const styles = useStyles();
+  // Remeasure the notice when text size changes without resetting disclosure or consent.
+  const { fontScale } = useWindowDimensions();
   const { aiConsent, setAiConsent } = useAppState();
   const [saving, setSaving] = useState(false);
   const [noticeExpanded, setNoticeExpanded] = useState(false);
@@ -86,7 +88,7 @@ export function AiConsentGate({
 
   if (compact && collapsed) {
     return (
-      <View style={styles.compactCard} testID="consent-compact">
+      <View key={fontScale} style={styles.compactCard} testID="consent-compact">
         <Text style={styles.compactBody}>{compact.body}</Text>
         <Pressable accessibilityRole="button" onPress={() => setCompactOpen(true)} style={styles.compactButton} testID="consent-compact-open">
           <Text style={styles.compactButtonText}>{compact.label ?? 'Turn on Asha coaching'}</Text>
@@ -96,7 +98,7 @@ export function AiConsentGate({
   }
 
   const notice = (
-    <View style={styles.card}>
+    <View key={fontScale} style={styles.card}>
       <View style={styles.titleRow}>
         <ShieldCheck color={colors.forest} size={20} strokeWidth={2} />
         <Text accessibilityRole="header" style={styles.title}>{title}</Text>
@@ -122,7 +124,7 @@ export function AiConsentGate({
       {noticeExpanded ? (
         <View style={styles.notice} testID="consent-notice-full">
           <Text style={styles.body}>
-            Core lesson and saved-phrase audio is bundled with Bolo and works offline without sending text anywhere. After you agree, Bolo uses its service and OpenAI for generated Asha speech, submitted text, live voice turns, and pronunciation recordings. Typed coaching and live voice startup include a short recent conversation history. Starting live voice requests microphone permission and opens a WebRTC media stream. Your microphone stays on continuously until you mute it by tapping the orb. Tap again to unmute; you can speak while Asha is speaking. The stream is released when you tap End (the close control), leave the screen, or the app leaves the foreground. Minimizing Asha keeps that same live session while you browse other screens in Bolo; it still ends when you tap End or the app leaves the foreground. Live voice does not create a recording file or capture microphone audio in the background. Asha&apos;s spoken reply travels directly from OpenAI to the app. To tailor live voice, Bolo also sends your learner level, the suggested lesson, a few of its phrases, and a few of your saved phrases; during the call Asha can ask the app for a summary of your lessons, progress, and saved phrases, save a phrase only after you approve it in the app, and record lesson practice. Those requests and their results pass through OpenAI. A random app identifier is used for safety and deletion requests. Do not include sensitive personal information.
+            Core lesson and saved-phrase audio is bundled with Bolo and works offline without sending text anywhere. If you choose to hear your name in lessons or saved phrases, Bolo sends the sentence with your name to OpenAI. After you agree, Bolo uses its service and OpenAI for generated Asha speech, submitted text, live voice turns, and pronunciation recordings. Typed coaching and live voice startup include a short recent conversation history. Starting live voice requests microphone permission and opens a WebRTC media stream. Your microphone stays on continuously until you mute it by tapping the orb. Tap again to unmute; you can speak while Asha is speaking. The stream is released when you tap End (the close control), leave the screen, or the app leaves the foreground. Minimizing Asha keeps that same live session while you browse other screens in Bolo; it still ends when you tap End or the app leaves the foreground. Live voice does not create a recording file or capture microphone audio in the background. Asha&apos;s spoken reply travels directly from OpenAI to the app. After each spoken turn, Bolo sends the caption text of your line and Asha&apos;s reply through its service to OpenAI to find corrections to underline. The last check can go out a few seconds after the call ends. To tailor live voice, Bolo also sends your learner level, the suggested lesson, a few of its phrases, and a few of your saved phrases; during the call Asha can ask the app for a summary of your lessons, progress, and saved phrases, save a phrase only after you approve it in the app, and record lesson practice. Those requests and their results pass through OpenAI. A random app identifier is used for safety and deletion requests. Do not include sensitive personal information.
           </Text>
           <Text style={styles.detail}>
             Saved phrases, learning progress, preferences, reminder settings, and content-free reliability counters are stored unencrypted on this device. Up to 100 recent Asha chat messages are encrypted on this device; live voice shares only the parts described above. Reliability counters contain no messages, transcripts, audio, phrases, identifiers, or error text and are never uploaded. Bolo stores generated content off device only when you choose Report, keeps those reports for up to 90 days, and lets you delete local data and reports from Settings. OpenAI does not use API data to train models unless the developer opts in and may retain abuse-monitoring logs for up to 30 days unless different data controls apply. You can withdraw consent at any time.
@@ -176,7 +178,7 @@ function ConsentNoticeSheet({ children, onClose, reducedMotion }: { children: Re
 }
 
 const useStyles = makeStyles((c) => ({
-  card: { backgroundColor: c.paper, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.xl, gap: spacing.md },
+  card: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.xl, gap: spacing.md },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   title: { ...type.headline, minWidth: 0, flex: 1, color: c.ink },
   summary: { gap: spacing.sm },
@@ -184,7 +186,7 @@ const useStyles = makeStyles((c) => ({
   bullet: { ...type.label, color: c.brandText, fontWeight: '700' },
   summaryText: { ...type.body, minWidth: 0, flex: 1, color: c.ink },
   disclosure: { alignSelf: 'flex-start', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  disclosureText: { ...type.label, color: c.brandText, fontWeight: '700' },
+  disclosureText: { ...type.label, flexShrink: 1, color: c.brandText, fontWeight: '700' },
   disclosureChevron: { ...type.label, color: c.brandText, fontWeight: '700' },
   notice: { gap: spacing.md, borderTopColor: c.line, borderTopWidth: 1, paddingTop: spacing.md },
   body: { ...type.body, color: c.ink },
@@ -192,12 +194,12 @@ const useStyles = makeStyles((c) => ({
   link: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   linkText: { ...type.label, color: c.brandText, textDecorationLine: 'underline', fontWeight: '700' },
   button: buttons.primary,
-  buttonText: buttons.primaryText,
+  buttonText: { ...buttons.primaryText, flexShrink: 1 },
   version: { ...type.caption, color: c.mutedSoft },
   disabled: { opacity: 0.5 },
-  compactCard: { backgroundColor: c.paper, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.md, gap: spacing.sm },
+  compactCard: { backgroundColor: c.paperRaised, ...lift(c), borderRadius: radius.lg, borderCurve: 'continuous', padding: spacing.md, gap: spacing.sm },
   compactBody: { ...type.caption, color: c.muted },
-  compactButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
+  compactButton: { alignSelf: 'flex-start', maxWidth: '100%', minHeight: 44, justifyContent: 'center' },
   compactButtonText: { ...type.label, color: c.brandText, fontWeight: '700' },
   sheetScreen: { flex: 1, backgroundColor: c.background },
   sheetHeader: { minHeight: 52, alignItems: 'flex-end', justifyContent: 'center', paddingHorizontal: spacing.lg },

@@ -1,6 +1,6 @@
 import { randomUUID } from 'expo-crypto';
 
-import { sanitizeStructuredReply } from '@/lib/structured-reply';
+import { MAX_STRUCTURED_CORRECTIONS, sanitizeStructuredCorrection, sanitizeStructuredReply } from '@/lib/structured-reply';
 import type {
   ChatMessage,
   LearnerProfile,
@@ -29,7 +29,7 @@ export const storageKeys = {
   motionPreference: 'bolo-motion-preference',
 } as const;
 
-export const AI_CONSENT_VERSION = 10 as const;
+export const AI_CONSENT_VERSION = 11 as const;
 export const MAX_CHAT_HISTORY_MESSAGES = 100;
 export const MAX_CHAT_MESSAGE_CHARACTERS = 2_400;
 export const MAX_DAILY_PRACTICE_SECONDS = 24 * 60 * 60;
@@ -177,12 +177,18 @@ function normalizeChatMessage(value: unknown, truncateText: boolean): ChatMessag
   // A malformed or oversized structured block is dropped, never the message:
   // the plain text always renders through the legacy path.
   const structured = role === 'asha' ? sanitizeStructuredReply((value as { structured?: unknown }).structured) : undefined;
+  // Corrections on a learner's voice line: a malformed one is dropped, never the message.
+  const rawCorrections = role === 'you' ? (value as { corrections?: unknown }).corrections : undefined;
+  const corrections = Array.isArray(rawCorrections)
+    ? rawCorrections.slice(0, MAX_STRUCTURED_CORRECTIONS).flatMap((correction) => sanitizeStructuredCorrection(correction) ?? [])
+    : [];
   return {
     id,
     role,
     text,
     ...(message.language === undefined ? {} : { language: message.language }),
     ...(structured ? { structured } : {}),
+    ...(corrections.length ? { corrections } : {}),
   };
 }
 
@@ -275,6 +281,7 @@ export function sanitizeLearnerProfile(value: string | null): LearnerProfile {
   const profile = parsed as Partial<LearnerProfile>;
   return {
     ...(typeof profile.displayName === 'string' && profile.displayName.trim() ? { displayName: profile.displayName.trim().slice(0, 40) } : {}),
+    ...(typeof profile.ashaNamePlayback === 'boolean' ? { ashaNamePlayback: profile.ashaNamePlayback } : {}),
     phrasePlaybackRate: [0.1, 0.25, 0.5, 0.75, 1].includes(profile.phrasePlaybackRate ?? 1) ? profile.phrasePlaybackRate ?? 1 : 1,
     completed: profile.completed === true,
     level: profile.level === 'beginner' || profile.level === 'intermediate' ? profile.level : 'new',
@@ -282,6 +289,7 @@ export function sanitizeLearnerProfile(value: string | null): LearnerProfile {
     primaryGoal: profile.primaryGoal === 'travel' || profile.primaryGoal === 'family' || profile.primaryGoal === 'work' ? profile.primaryGoal : 'conversation',
     responseLanguage: profile.responseLanguage === 'hi' ? 'hi' : 'en',
     microphoneTested: profile.microphoneTested === true,
+    ...(typeof profile.focusPlanId === 'string' && /^[a-z0-9-]{1,40}$/.test(profile.focusPlanId) ? { focusPlanId: profile.focusPlanId } : {}),
   };
 }
 
@@ -289,6 +297,8 @@ function sanitizeSceneProgressEntry(value: unknown): SceneProgress | null {
   if (!value || typeof value !== 'object') return null;
   const progress = value as Partial<SceneProgress>;
   const integer = (input: unknown, maximum: number) => Number.isInteger(input) ? Math.min(maximum, Math.max(0, input as number)) : 0;
+  const indices = (beats: number[]) => [...new Set(beats.filter((index) =>
+    Number.isInteger(index) && index >= 0 && index <= (progress.lastBeatIndex ?? 0) && index < 100))];
   return {
     ...(progress.attempt && Number.isInteger(progress.lastBeatIndex) && (progress.lastBeatIndex ?? -1) >= 0 && typeof progress.attempt.id === 'string' && progress.attempt.id.length > 0 && progress.attempt.id.length <= 100 ? {
       attempt: {
@@ -296,8 +306,11 @@ function sanitizeSceneProgressEntry(value: unknown): SceneProgress | null {
         score: integer(progress.attempt.score, 100_000),
         correct: Math.min(integer(progress.attempt.correct, 100), integer(progress.attempt.total, 100)),
         total: integer(progress.attempt.total, 100),
+        ...(Array.isArray(progress.attempt.skippedBeats) ? { skippedBeats: indices(progress.attempt.skippedBeats) } : {}),
+        ...(Array.isArray(progress.attempt.missedBeats) ? { missedBeats: indices(progress.attempt.missedBeats) } : {}),
         seconds: integer(progress.attempt.seconds, 86_400),
         answeredBeatIndex: Number.isInteger(progress.attempt.answeredBeatIndex) ? integer(progress.attempt.answeredBeatIndex, 100) : null,
+        ...(Number.isInteger(progress.attempt.turns) ? { turns: integer(progress.attempt.turns, 100) } : {}),
         weakPhrases: Array.isArray(progress.attempt.weakPhrases) ? progress.attempt.weakPhrases.filter((phrase): phrase is string => typeof phrase === 'string' && phrase.length > 0).slice(0, 50) : [],
       },
     } : {}),
@@ -343,16 +356,19 @@ function sanitizePhraseReviewEntry(value: unknown): PhraseReview | null {
   };
 }
 
-export function sanitizePhraseReviews(value: string | null): Record<string, PhraseReview> {
+export function sanitizePhraseReviews(value: string | null, active: ReadonlySet<string> = new Set()): Record<string, PhraseReview> {
   const parsed = parseJson(value);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-  // Keep the LAST 200 entries: JSON round-trips preserve insertion order, so the
-  // newest reviews sit at the end and are the ones worth preserving.
-  return Object.fromEntries(Object.entries(parsed).flatMap(([phrase, entry]) => {
+  // Retain active bookmarks and lesson schedules separately from the legacy history cap.
+  const entries = Object.entries(parsed).flatMap(([phrase, entry]): [string, PhraseReview][] => {
     if (!phrase.trim() || phrase.length > 300) return [];
     const review = sanitizePhraseReviewEntry(entry);
     return review ? [[phrase, review]] : [];
-  }).slice(-200));
+  });
+  return Object.fromEntries([
+    ...entries.filter(([hi]) => active.has(hi)),
+    ...entries.filter(([hi]) => !active.has(hi)).slice(-200),
+  ]);
 }
 
 export function sanitizePracticeHistory(value: string | null): PracticeDay[] {
