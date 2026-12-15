@@ -6,6 +6,8 @@
  */
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { canClearBrowserData, canUseBrowserData, runWithBrowserData } from '@/lib/browser-data-deletion';
+
 import { pronunciationPhrases } from '@/data/pronunciation-phrases';
 import { observe } from '@/lib/observability';
 import {
@@ -86,9 +88,9 @@ function scheduleWrite() {
     // start-up would otherwise overwrite everything saved earlier.
     await hydratePronunciationProgress();
     writeQueued = false;
-    if (scheduled !== generation) return;
+    if (scheduled !== generation || !canUseBrowserData()) return;
     if (loadFailed) throw new Error('Cannot overwrite unread pronunciation scores');
-    await storage().setItem(PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress(progress));
+    await runWithBrowserData(() => storage().setItem(PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress(progress)));
     setSaveFailed(false);
   }).catch((error: unknown) => {
     console.warn('Bolo could not save pronunciation progress.', error);
@@ -119,12 +121,13 @@ function replayPendingChanges(stored: PronunciationProgress, changes: PendingCha
 
 /** Loads stored progress once. Scores recorded before it finishes are replayed on top of it. */
 export function hydratePronunciationProgress(): Promise<void> {
+  if (!canUseBrowserData()) return Promise.resolve();
   if (hydration) return hydration;
   const started = generation;
   hydration = (async () => {
     try {
       const stored = parsePronunciationProgress(await storage().getItem(PRONUNCIATION_PROGRESS_KEY), knownIds);
-      if (started !== generation) return;
+      if (started !== generation || !canUseBrowserData()) return;
       if (!stored) throw new Error('Unreadable pronunciation progress');
       const changed = pendingChanges.length > 0;
       replaceProgress(replayPendingChanges(stored, pendingChanges));
@@ -146,6 +149,7 @@ export function hydratePronunciationProgress(): Promise<void> {
 /** Records one attempt's score and returns the base to pass back if the attempt is re-marked. */
 export function recordPronunciationScore(phraseId: string, score: number, kind: ScoreKind, base: AttemptBase | null, now = Date.now()): AttemptBase {
   const result = commitAttemptScore(progress[phraseId], score, kind, base, now);
+  if (!canUseBrowserData()) return result.base;
   const change: PendingChange = { type: 'record', phraseId, score, kind, given: base, returned: result.base, now };
   if (!hydrated) pendingChanges.push(change);
   restoreChanges?.push(change);
@@ -156,6 +160,7 @@ export function recordPronunciationScore(phraseId: string, score: number, kind: 
 
 /** Sets aside a counted automatic score when the learner switches the attempt to self-check. */
 export function revertPronunciationScore(phraseId: string, base: AttemptBase) {
+  if (!canUseBrowserData()) return;
   const change: PendingChange = { type: 'revert', phraseId, base };
   if (!hydrated) pendingChanges.push(change);
   restoreChanges?.push(change);
@@ -168,7 +173,7 @@ export async function pronunciationForBackup(): Promise<PronunciationProgress> {
   const started = generation;
   await writeTail;
   await hydratePronunciationProgress();
-  if (started !== generation || loadFailed) throw new Error('Pronunciation progress unavailable');
+  if (started !== generation || loadFailed || !canUseBrowserData()) throw new Error('Pronunciation progress unavailable');
   return progress;
 }
 
@@ -182,9 +187,9 @@ export function restorePronunciationProgress(next: PronunciationProgress, persis
   return enqueueWrite(async () => {
     try {
       await hydratePronunciationProgress();
-      if (started !== generation) throw new Error('Restore cancelled by data deletion');
+      if (started !== generation || !canUseBrowserData()) throw new Error('Restore cancelled by data deletion');
       await persist([PRONUNCIATION_PROGRESS_KEY, serializePronunciationProgress(next)]);
-      if (started !== generation) throw new Error('Restore cancelled by data deletion');
+      if (started !== generation || !canUseBrowserData()) throw new Error('Restore cancelled by data deletion');
       loadFailed = false;
       hydrated = true;
       hydration = Promise.resolve();
@@ -200,6 +205,7 @@ export function restorePronunciationProgress(next: PronunciationProgress, persis
 
 /** Removes all pronunciation progress. Part of Delete Bolo data. */
 export function deletePronunciationProgress(): Promise<void> {
+  if (!canClearBrowserData()) return Promise.resolve();
   generation += 1;
   restoreChanges = null;
   loadFailed = false;
@@ -209,7 +215,7 @@ export function deletePronunciationProgress(): Promise<void> {
   hydrated = true;
   pendingChanges = [];
   return enqueueWrite(async () => {
-    await storage().removeItem(PRONUNCIATION_PROGRESS_KEY);
+    await runWithBrowserData(() => storage().removeItem(PRONUNCIATION_PROGRESS_KEY), true);
     setSaveFailed(false);
   });
 }

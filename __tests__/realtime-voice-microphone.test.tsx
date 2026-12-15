@@ -36,6 +36,7 @@ jest.mock('@/hooks/use-realtime-conversation', () => ({
 }));
 
 import { RealtimeVoiceButton } from '../src/components/realtime-voice-button';
+import { suspendAiProcessing } from '../src/lib/ai-consent-runtime';
 import { LIVE_MIC_EXPLAINER } from '../src/lib/live-microphone';
 import { LIVE_MIC_PERMISSION_MESSAGE } from '../src/lib/live-permission';
 
@@ -116,6 +117,29 @@ describe('realtime voice microphone prompt', () => {
     });
     await waitFor(() => expect(view.queryByText(LIVE_MIC_EXPLAINER)).toBeNull());
     expect(mockStartTurn).not.toHaveBeenCalled();
+  });
+
+  it('does not request OS permission when consent is withdrawn during permission preflight', async () => {
+    const permission = deferred<Awaited<ReturnType<typeof getRecordingPermissionsAsync>>>();
+    getPermission.mockReturnValue(permission.promise);
+    const view = await render(<Harness />);
+    await act(async () => {
+      void fireEvent.press(view.getByLabelText('Start a voice conversation'));
+    });
+    expect(getPermission).toHaveBeenCalledTimes(1);
+    let resume!: () => void;
+    try {
+      await act(async () => {
+        resume = suspendAiProcessing();
+        permission.resolve({ canAskAgain: true, granted: false, status: 'undetermined' } as Awaited<ReturnType<typeof getRecordingPermissionsAsync>>);
+      });
+      expect(view.queryByText(LIVE_MIC_EXPLAINER)).toBeNull();
+      expect(requestPermission).not.toHaveBeenCalled();
+      expect(mockStartTurn).not.toHaveBeenCalled();
+    } finally {
+      resume?.();
+      await view.unmount();
+    }
   });
 
   it('offers no session when the microphone was already denied', async () => {

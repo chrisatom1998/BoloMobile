@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { Dimensions, FlatList, Keyboard, Platform } from 'react-native';
 
+import { isAiProcessingSuspended } from '@/lib/ai-consent-runtime';
 import { phrasePlaybackKey } from '@/components/chat-message-row';
 import { animatedFollowReleaseMs, CLEAR_CHAT_CONFIRMATION, tailFollowFrameMs, welcome } from '@/components/live/live-helpers';
 import type { RealtimeVoiceStatus } from '@/hooks/use-realtime-conversation';
@@ -30,7 +31,7 @@ type UseLiveChatOptions = {
   appendChatMessages: (messages: ChatMessage[]) => Promise<boolean>;
   chatHistory: ChatMessage[];
   clearAudioError: () => void;
-  clearChatHistory: () => Promise<boolean>;
+  clearChatHistory: (expected?: ChatMessage[]) => Promise<boolean>;
   clearInterruptedReason: () => void;
   clearLiveCaptions: () => void;
   clearLiveVoiceState: () => void;
@@ -392,8 +393,9 @@ export function useLiveChat({
     // A new conversation must not remove the only copy of a chat. Keep the
     // reset locked during the save and leave newer messages alone.
     const messages = chatHistoryRef.current;
+    const clearCurrent = () => chatHistoryRef.current === messages ? clearChatHistory(messages) : Promise.resolve(false);
     const clear = async () => {
-      if (action === 'archive' && messages.length > 0 && !await archiveAshaChat(messages)) return false;
+      if (action === 'archive' && messages.length > 0) return archiveAshaChat(messages, clearCurrent);
       if (action === 'clearAll') {
         // Leave the current chat and its Clear button available for retry if
         // a saved call or the archive can't be cleared on disk.
@@ -401,7 +403,7 @@ export function useLiveChat({
         if (chatHistoryRef.current !== messages) return false;
         await deleteAllAshaChats('clearChat');
       }
-      return chatHistoryRef.current === messages && clearChatHistory();
+      return clearCurrent();
     };
     const pending = clear().catch(() => false).finally(() => {
       if (chatResetRef.current !== pending) return;
@@ -498,7 +500,7 @@ export function useLiveChat({
 
   const sendText = useCallback(async (raw: string, keepUnsent?: (text: string) => void): Promise<boolean> => {
     const text = raw.trim().slice(0, 500);
-    if (!aiConsent || !aiConsentRef.current || clientIdRef.current !== clientId || !text || busy || realtimeLocked || requestRef.current || chatResetRef.current || realtimeStatusRef.current !== 'disconnected') return false;
+    if (isAiProcessingSuspended() || !aiConsent || !aiConsentRef.current || clientIdRef.current !== clientId || !text || busy || realtimeLocked || requestRef.current || chatResetRef.current || realtimeStatusRef.current !== 'disconnected') return false;
     hapticTap();
     abortReplySpeech();
     chatActivityRef.current += 1;

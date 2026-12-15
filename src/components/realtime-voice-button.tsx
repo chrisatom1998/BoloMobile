@@ -13,6 +13,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import type { EffectiveMotion } from '@/hooks/use-motion-preference';
+import { isAiProcessingSuspended, onAiProcessingSuspended } from '@/lib/ai-consent-runtime';
 import type { AshaSessionEndReason, AshaSessionEvent } from '@/lib/asha-session-log';
 import { boloApiErrorKind, type BoloApiErrorKind } from '@/services/bolo-api';
 import { isRealtimeCommandCanceledError, useRealtimeConversation, type LiveSessionSetup, type LiveTranscriptRow, type RealtimeTranscriptUpdate, type RealtimeVoiceStatus } from '@/hooks/use-realtime-conversation';
@@ -209,7 +210,7 @@ function RealtimeVoiceButtonView({ active = true, children, compact = false, dis
   const onMicrophonePhaseRef = useRef(onMicrophonePhase);
   const ensuringRef = useRef(false);
   // Bumped whenever a pending start must not go ahead: the screen leaves view,
-  // the control is disabled, or it unmounts.
+  // consent is withdrawn, the control is disabled, or it unmounts.
   const startAttemptRef = useRef(0);
   const blocked = disabled || unavailable || voice.status === 'connecting';
   const controlLabel = (surface: 'talk' | 'start') => {
@@ -235,6 +236,11 @@ function RealtimeVoiceButtonView({ active = true, children, compact = false, dis
   useEffect(() => {
     onMicrophonePhaseRef.current = onMicrophonePhase;
   }, [onMicrophonePhase]);
+
+  useEffect(() => onAiProcessingSuspended(() => {
+    startAttemptRef.current += 1;
+    onMicrophonePhaseRef.current?.('idle');
+  }), []);
 
   useEffect(() => {
     if (active && !disabled) return undefined;
@@ -267,7 +273,7 @@ function RealtimeVoiceButtonView({ active = true, children, compact = false, dis
   }, [owned]);
 
   const press = useCallback(() => {
-    if (blocked) return;
+    if (blocked || isAiProcessingSuspended()) return;
     if (voice.microphoneEnabled) {
       hapticTap();
       void Promise.resolve().then(voice.finishTurn).catch((cause: unknown) => {
@@ -291,14 +297,15 @@ function RealtimeVoiceButtonView({ active = true, children, compact = false, dis
             getPermission: () => getRecordingPermissionsAsync(),
             requestPermission: () => requestRecordingPermissionsAsync(),
             onPhase: (phase) => onMicrophonePhaseRef.current?.(phase),
+            isCurrentAttempt: () => attempt === startAttemptRef.current && !isAiProcessingSuspended(),
           });
-          if (!allowed) return;
           // The learner left the screen or the control was disabled while the
           // permission check ran; starting now would open the mic off-screen.
           if (attempt !== startAttemptRef.current) {
             onMicrophonePhaseRef.current?.('idle');
             return;
           }
+          if (!allowed) return;
         } finally {
           ensuringRef.current = false;
         }

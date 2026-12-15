@@ -15,6 +15,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
+import { BrowserDataUnavailableError, canClearBrowserData, canUseBrowserData, runWithBrowserData } from '@/lib/browser-data-deletion';
 import { onNetworkAvailable } from '@/lib/network-signal';
 import { createLocalId } from '@/lib/storage';
 import { BoloApiError, reportGeneratedMessage, type ReportReason } from '@/services/bolo-api';
@@ -253,9 +254,10 @@ export function createSyncOutbox(deps: SyncOutboxDeps): SyncOutbox {
 
   /** Publishes `next` immediately and resolves once it is on disk; rejects if the write failed. */
   const commit = (next: OutboxEntry[]) => {
+    if (!canUseBrowserData()) return Promise.reject(new BrowserDataUnavailableError());
     entries = next;
     notify();
-    return write(() => deps.storage().setItem(SYNC_OUTBOX_KEY, JSON.stringify(entries)));
+    return write(() => runWithBrowserData(() => deps.storage().setItem(SYNC_OUTBOX_KEY, JSON.stringify(entries))));
   };
 
   /** `commit` for bookkeeping writes, where a storage failure is logged rather than surfaced. */
@@ -271,17 +273,19 @@ export function createSyncOutbox(deps: SyncOutboxDeps): SyncOutbox {
    * on disk would make the next start delete reports queued after this removal.
    */
   const removeStored = async () => {
+    if (!canClearBrowserData()) return;
     const storage = deps.storage();
     try {
-      await storage.setItem(SYNC_OUTBOX_CLEARING_KEY, '1');
+      await runWithBrowserData(() => storage.setItem(SYNC_OUTBOX_CLEARING_KEY, '1'), true);
     } catch (error) {
       console.warn('Bolo could not mark queued work for removal.', error);
     }
-    await storage.removeItem(SYNC_OUTBOX_KEY);
-    await storage.removeItem(SYNC_OUTBOX_CLEARING_KEY);
+    await runWithBrowserData(() => storage.removeItem(SYNC_OUTBOX_KEY), true);
+    await runWithBrowserData(() => storage.removeItem(SYNC_OUTBOX_CLEARING_KEY), true);
   };
 
   const load = () => {
+    if (!canUseBrowserData()) return Promise.resolve();
     if (!hydration) {
       const started = generation;
       hydration = (async () => {
@@ -296,7 +300,7 @@ export function createSyncOutbox(deps: SyncOutboxDeps): SyncOutbox {
           console.warn('Bolo could not read queued work.', error);
         }
         // Cleared while reading: the stored entries were just deleted.
-        if (started !== generation) return;
+        if (started !== generation || !canUseBrowserData()) return;
         entries = loaded;
         notify();
         if (!clearing) return;
@@ -312,7 +316,7 @@ export function createSyncOutbox(deps: SyncOutboxDeps): SyncOutbox {
     return hydration;
   };
 
-  const canSend = () => context.enabled && Boolean(context.clientId) && foreground && !blockedUntilCleared;
+  const canSend = () => canUseBrowserData() && context.enabled && Boolean(context.clientId) && foreground && !blockedUntilCleared;
 
   const clearTimer = () => {
     if (timer) clearTimeout(timer);
@@ -371,7 +375,7 @@ export function createSyncOutbox(deps: SyncOutboxDeps): SyncOutbox {
   const flush = (eager = false): Promise<void> => {
     if (flushing) return flushing;
     const started = generation;
-    const stale = () => started !== generation;
+    const stale = () => started !== generation || !canUseBrowserData();
     flushing = (async () => {
       await load();
       if (stale()) return;
@@ -431,7 +435,7 @@ export function createSyncOutbox(deps: SyncOutboxDeps): SyncOutbox {
   return {
     load: async () => {
       await load();
-      return entries;
+      return canUseBrowserData() ? entries : [];
     },
     getEntries: () => entries,
     subscribe(listener) {
@@ -457,7 +461,7 @@ export function createSyncOutbox(deps: SyncOutboxDeps): SyncOutbox {
       const started = options.generation ?? generation;
       // Checked before and after every await: a clear that began since the report's
       // first attempt (or that is still removing the stored queue) must not be undone.
-      const cleared = () => started !== generation || blockedUntilCleared;
+      const cleared = () => started !== generation || blockedUntilCleared || !canUseBrowserData();
       if (cleared()) throw new Error(OUTBOX_CLEARED_MESSAGE);
       await load();
       if (cleared()) throw new Error(OUTBOX_CLEARED_MESSAGE);
@@ -498,12 +502,14 @@ export function createSyncOutbox(deps: SyncOutboxDeps): SyncOutbox {
     flush: () => flush(),
     async retry(id) {
       await load();
+      if (!canUseBrowserData()) return;
       const retryAt = new Date(now()).toISOString();
       await replace(entries.map((entry) => (entry.id === id && entry.state === 'failed' && !predatesConsent(entry) ? { ...entry, state: 'pending', attempts: 0, nextAttemptAt: retryAt, createdAt: retryAt, lastError: undefined } : entry)));
       void flush();
     },
     async discard(id) {
       await load();
+      if (!canUseBrowserData()) return;
       await replace(entries.filter((entry) => entry.id !== id));
     },
     clear() {
