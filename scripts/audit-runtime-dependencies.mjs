@@ -6,6 +6,10 @@ import { pathToFileURL } from 'node:url';
 const root = resolve(import.meta.dirname, '..');
 const baselinePath = resolve(root, '.github/security/npm-audit-baseline.json');
 const blockingSeverities = new Set(['high', 'critical']);
+// build-only: reached only through build and test tooling.
+// runtime-transitive: shipped in the app only as an undeclared, unimported
+// transitive dependency on an exact reviewed path, with no patched release.
+const allowedUsages = new Set(['build-only', 'runtime-transitive']);
 const auditSeverities = new Set(['info', 'low', 'moderate', 'high', 'critical']);
 const runtimeSourceExtensions = new Set(['.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts']);
 
@@ -44,13 +48,13 @@ function readAllowedAdvisories(baseline) {
       typeof entry?.package !== 'string'
       || typeof entry?.advisory !== 'string'
       || !blockingSeverities.has(entry.severity)
-      || entry?.usage !== 'build-only'
+      || !allowedUsages.has(entry?.usage)
       || typeof entry?.rationale !== 'string'
       || !entry.rationale.trim()
       || typeof entry?.pathFingerprint?.isDirect !== 'boolean'
     ) {
       throw new Error(
-        'Every dependency audit baseline entry must name a package, advisory, severity, build-only usage, rationale, and path fingerprint.',
+        'Every dependency audit baseline entry must name a package, advisory, severity, build-only or runtime-transitive usage, rationale, and path fingerprint.',
       );
     }
     const normalized = {
@@ -294,7 +298,7 @@ export function evaluateAuditReports({
   }
 
   const warnings = [...allowed.values()].map(
-    (entry) => `${entry.package} ${entry.advisory} remains temporarily accepted only on its reviewed build path; review by ${baseline.reviewBy}.`,
+    (entry) => `${entry.package} ${entry.advisory} remains temporarily accepted only on its reviewed ${entry.usage === 'runtime-transitive' ? 'runtime-transitive' : 'build'} path; review by ${baseline.reviewBy}.`,
   );
   return { errors, warnings };
 }
@@ -356,10 +360,10 @@ function main() {
 
   for (const error of result.errors) console.error(`::error title=Dependency audit::${error}`);
   if (result.errors.length > 0) process.exit(1);
-  for (const warning of result.warnings) console.warn(`::warning title=Existing build-tool advisory::${warning}`);
+  for (const warning of result.warnings) console.warn(`::warning title=Existing accepted advisory::${warning}`);
   console.log(
     'Dependency audits passed: production and full trees have no new high/critical advisories; '
-    + `${result.warnings.length} exact build-tool advisories remain on reviewed paths.`,
+    + `${result.warnings.length} exact accepted advisories remain on reviewed paths.`,
   );
 }
 

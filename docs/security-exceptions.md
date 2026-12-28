@@ -1,6 +1,10 @@
 # Dependency security exceptions
 
-No temporary high-severity exceptions are active.
+Two temporary high-severity exceptions are active.
+
+## Active exceptions
+
+- [GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf) (`domutils`, excessive CPU in `removeSubsets()` on very large documents) and [GHSA-67qx-9g9r-35qr](https://github.com/advisories/GHSA-67qx-9g9r-35qr) (`domutils`, nested feed items multiply media objects in `getFeed()`). Both affect every `domutils` release up to 4.0.2. Bolo reaches `domutils` only through `react-native-svg` → `css-select@5`, which requires `domutils@^3`, and no patched 3.x release exists; `domutils` 4 is an ESM-only rewrite that `css-select@5` cannot load. The app never imports `domutils` or `css-select` itself, never calls `getFeed()`, and only parses SVG markup bundled with the app, never markup from users or the network. Accepted by chris johnson on 2026-12-28 until 2027-01-27. Remove these exceptions as soon as `react-native-svg` or `css-select` moves to a patched `domutils`.
 
 ## Historical remediation
 
@@ -18,7 +22,10 @@ If either old advisory appears again, the audit gate will treat it as an unappro
 ```json
 {
   "version": 1,
-  "exceptions": []
+  "exceptions": [
+    { "ghsa": "GHSA-42h4-gpjh-8xhf", "module": "domutils", "owner": "chris johnson", "acceptedOn": "2026-12-28", "expires": "2027-01-27" },
+    { "ghsa": "GHSA-67qx-9g9r-35qr", "module": "domutils", "owner": "chris johnson", "acceptedOn": "2026-12-28", "expires": "2027-01-27" }
+  ]
 }
 ```
 <!-- acceptance-record:end -->

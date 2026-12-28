@@ -638,6 +638,30 @@ describe('dependency advisory fallback gate', () => {
     ]));
   });
 
+  test('accepts a reviewed runtime-transitive advisory but still rejects direct use of it', () => {
+    const runtimeBaseline = JSON.parse(JSON.stringify(acceptedAdvisory)) as typeof acceptedAdvisory;
+    runtimeBaseline.allowedAdvisories[0]!.usage = 'runtime-transitive';
+
+    expect(evaluate(acceptedReport, acceptedReport, '2099-01-01', { dependencies: {} }, [], runtimeBaseline).errors)
+      .toEqual([]);
+    expect(evaluate(
+      acceptedReport,
+      acceptedReport,
+      '2099-01-01',
+      { dependencies: { 'image-size': '^2.0.0' } },
+      [],
+      runtimeBaseline,
+    ).errors).toEqual(expect.arrayContaining([expect.stringMatching(/listed in root dependencies/u)]));
+  });
+
+  test('rejects a baseline entry with an unknown usage', () => {
+    const unknownUsage = JSON.parse(JSON.stringify(acceptedAdvisory)) as typeof acceptedAdvisory;
+    unknownUsage.allowedAdvisories[0]!.usage = 'runtime';
+
+    expect(evaluate(acceptedReport, acceptedReport, '2099-01-01', { dependencies: {} }, [], unknownUsage).errors)
+      .toEqual(expect.arrayContaining([expect.stringMatching(/build-only or runtime-transitive usage/u)]));
+  });
+
   test('rejects an optional runtime declaration of a build-only baseline package', () => {
     const rootManifest = {
       dependencies: {},
