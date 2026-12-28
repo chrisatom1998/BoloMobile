@@ -16,7 +16,21 @@
         "effects": [
           "css-select"
         ]
-      }
+      },
+      "intermediates": [
+        {
+          "package": "css-select",
+          "pathFingerprint": {
+            "isDirect": false,
+            "nodes": [
+              "node_modules/css-select"
+            ],
+            "effects": [
+              "react-native-svg"
+            ]
+          }
+        }
+      ]
     },
     {
       "package": "domutils",
@@ -32,7 +46,21 @@
         "effects": [
           "css-select"
         ]
-      }
+      },
+      "intermediates": [
+        {
+          "package": "css-select",
+          "pathFingerprint": {
+            "isDirect": false,
+            "nodes": [
+              "node_modules/css-select"
+            ],
+            "effects": [
+              "react-native-svg"
+            ]
+          }
+        }
+      ]
     }
   ]
 }
