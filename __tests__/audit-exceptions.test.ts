@@ -54,6 +54,28 @@ function emptyAcceptance(): AcceptanceRecord {
   };
 }
 
+function activeAcceptance(): AcceptanceRecord {
+  return {
+    version: 1,
+    exceptions: [
+      { ghsa: 'GHSA-42h4-gpjh-8xhf', module: 'domutils', owner: 'chris johnson', acceptedOn: '2026-08-01', expires: '2027-01-27' },
+      { ghsa: 'GHSA-67qx-9g9r-35qr', module: 'domutils', owner: 'chris johnson', acceptedOn: '2026-08-01', expires: '2027-01-27' },
+    ],
+  };
+}
+
+function domutilsAudit(): Record<string, unknown> {
+  const domutilsAdvisory = (ghsa: string) => ({ source: ghsa, name: 'domutils', url: `https://github.com/advisories/${ghsa}`, severity: 'high', range: '<=4.0.2' });
+  return {
+    auditReportVersion: 2,
+    vulnerabilities: {
+      domutils: { name: 'domutils', severity: 'high', via: [domutilsAdvisory('GHSA-42h4-gpjh-8xhf'), domutilsAdvisory('GHSA-67qx-9g9r-35qr')] },
+      'css-select': { name: 'css-select', severity: 'high', via: ['domutils'] },
+    },
+    metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 2, critical: 0, total: 2 } },
+  };
+}
+
 function advisory(ghsa: string, title: string) {
   return {
     source: ghsa,
@@ -110,11 +132,32 @@ describe('dependency audit exceptions', () => {
     expect(result.failures.join(' ')).toContain('not approved by the audit gate');
   });
 
-  it('accepts a clean audit when no high-severity exceptions are approved', () => {
-    const result = evaluate(cleanAudit(), emptyAcceptance());
+  it('accepts a clean audit with the active exception record', () => {
+    const result = evaluate(cleanAudit(), activeAcceptance());
 
     expect(result.ok).toBe(true);
     expect(result.failures).toEqual([]);
+  });
+
+  it('requires every approved exception to stay in the record', () => {
+    const result = evaluate(cleanAudit(), emptyAcceptance());
+
+    expect(result.ok).toBe(false);
+    expect(result.failures.join(' ')).toContain('must contain exactly 2 approved entries');
+  });
+
+  it('accepts the approved domutils advisories on their reviewed module', () => {
+    const result = evaluate(domutilsAudit(), activeAcceptance());
+
+    expect(result.ok).toBe(true);
+    expect(result.accepted.map((entry) => entry.module)).toEqual(['domutils', 'domutils']);
+  });
+
+  it('rejects the domutils exceptions once they expire', () => {
+    const result = evaluate(cleanAudit(), activeAcceptance(), '2027-01-28T12:00:00.000Z');
+
+    expect(result.ok).toBe(false);
+    expect(result.failures.join(' ')).toContain('expired on 2027-01-27');
   });
 
   it('rejects the retired braces and node-forge advisories if they reappear', () => {
@@ -157,7 +200,7 @@ describe('dependency audit exceptions', () => {
       },
     };
 
-    expect(evaluate(audit, emptyAcceptance()).ok).toBe(true);
+    expect(evaluate(audit, activeAcceptance()).ok).toBe(true);
   });
 
   it('fails closed on a pure high-severity via cycle', () => {
