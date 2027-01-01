@@ -638,6 +638,108 @@ describe('dependency advisory fallback gate', () => {
     ]));
   });
 
+  test('accepts a reviewed runtime-transitive advisory but still rejects direct use of it', () => {
+    const runtimeBaseline = JSON.parse(JSON.stringify(acceptedAdvisory)) as typeof acceptedAdvisory;
+    runtimeBaseline.allowedAdvisories[0]!.usage = 'runtime-transitive';
+    Object.assign(runtimeBaseline.allowedAdvisories[0]!, { intermediates: [] });
+
+    expect(evaluate(acceptedReport, acceptedReport, '2099-01-01', { dependencies: {} }, [], runtimeBaseline).errors)
+      .toEqual([]);
+    expect(evaluate(
+      acceptedReport,
+      acceptedReport,
+      '2099-01-01',
+      { dependencies: { 'image-size': '^2.0.0' } },
+      [],
+      runtimeBaseline,
+    ).errors).toEqual(expect.arrayContaining([expect.stringMatching(/listed in root dependencies/u)]));
+  });
+
+  describe('runtime-transitive intermediates', () => {
+    const intermediateFingerprint = { isDirect: false, nodes: ['node_modules/css-select'], effects: ['react-native-svg'] };
+    const chainBaseline = {
+      schemaVersion: 2,
+      reviewBy: '2099-03-31',
+      allowedAdvisories: [{
+        package: 'domutils',
+        advisory: 'GHSA-42h4-gpjh-8xhf',
+        severity: 'high',
+        usage: 'runtime-transitive',
+        rationale: 'Reviewed react-native-svg path.',
+        pathFingerprint: { isDirect: false, nodes: ['node_modules/domutils'], effects: ['css-select'] },
+        intermediates: [{ package: 'css-select', pathFingerprint: intermediateFingerprint }],
+      }],
+    };
+    function chainReport(cssSelectEffects = ['react-native-svg']) {
+      return {
+        metadata: { vulnerabilities: { high: 2, critical: 0 } },
+        vulnerabilities: {
+          domutils: {
+            severity: 'high',
+            isDirect: false,
+            nodes: ['node_modules/domutils'],
+            effects: ['css-select'],
+            via: [{ severity: 'high', url: 'https://github.com/advisories/GHSA-42h4-gpjh-8xhf' }],
+          },
+          'css-select': {
+            severity: 'high',
+            isDirect: false,
+            nodes: ['node_modules/css-select'],
+            effects: cssSelectEffects,
+            via: ['domutils'],
+          },
+        },
+      };
+    }
+    const run = (report: object, rootManifest: object = { dependencies: {} }, sources: { path: string; content: string }[] = [], baseline: object = chainBaseline) =>
+      evaluate(report, report, '2099-01-01', rootManifest, sources, baseline).errors;
+
+    test('accepts the exact reviewed chain', () => {
+      expect(run(chainReport())).toEqual([]);
+    });
+
+    test('rejects a new consumer of the intermediate package', () => {
+      expect(run(chainReport(['react-native-svg', 'some-new-package']))).toEqual(
+        expect.arrayContaining([expect.stringMatching(/path fingerprint for intermediate css-select changed/u)]),
+      );
+    });
+
+    test('rejects direct declaration or import of the intermediate package', () => {
+      expect(run(
+        chainReport(),
+        { dependencies: { 'css-select': '^5.0.0' } },
+        [{ path: 'src/lib/example.ts', content: "import { selectAll } from 'css-select';" }],
+      )).toEqual(expect.arrayContaining([
+        expect.stringMatching(/css-select is baselined as build-only but is listed in root dependencies/u),
+        expect.stringMatching(/src\/lib\/example\.ts imports build-only baselined package css-select/u),
+      ]));
+    });
+
+    test('rejects an unlisted intermediate on an accepted advisory path', () => {
+      const unlisted = JSON.parse(JSON.stringify(chainBaseline)) as typeof chainBaseline;
+      unlisted.allowedAdvisories[0]!.intermediates = [];
+      expect(run(chainReport(), { dependencies: {} }, [], unlisted)).toEqual(
+        expect.arrayContaining([expect.stringMatching(/css-select carries an accepted advisory on a path that was not reviewed/u)]),
+      );
+    });
+
+    test('requires a runtime-transitive entry to list its intermediates', () => {
+      const missing = JSON.parse(JSON.stringify(chainBaseline)) as { allowedAdvisories: Record<string, unknown>[] };
+      delete missing.allowedAdvisories[0]!.intermediates;
+      expect(run(chainReport(), { dependencies: {} }, [], missing)).toEqual(
+        expect.arrayContaining([expect.stringMatching(/must list every intermediate package/u)]),
+      );
+    });
+  });
+
+  test('rejects a baseline entry with an unknown usage', () => {
+    const unknownUsage = JSON.parse(JSON.stringify(acceptedAdvisory)) as typeof acceptedAdvisory;
+    unknownUsage.allowedAdvisories[0]!.usage = 'runtime';
+
+    expect(evaluate(acceptedReport, acceptedReport, '2099-01-01', { dependencies: {} }, [], unknownUsage).errors)
+      .toEqual(expect.arrayContaining([expect.stringMatching(/build-only or runtime-transitive usage/u)]));
+  });
+
   test('rejects an optional runtime declaration of a build-only baseline package', () => {
     const rootManifest = {
       dependencies: {},

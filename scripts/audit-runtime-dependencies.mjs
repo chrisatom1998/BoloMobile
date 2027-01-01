@@ -6,6 +6,10 @@ import { pathToFileURL } from 'node:url';
 const root = resolve(import.meta.dirname, '..');
 const baselinePath = resolve(root, '.github/security/npm-audit-baseline.json');
 const blockingSeverities = new Set(['high', 'critical']);
+// build-only: reached only through build and test tooling.
+// runtime-transitive: shipped in the app only as an undeclared, unimported
+// transitive dependency on an exact reviewed path, with no patched release.
+const allowedUsages = new Set(['build-only', 'runtime-transitive']);
 const auditSeverities = new Set(['info', 'low', 'moderate', 'high', 'critical']);
 const runtimeSourceExtensions = new Set(['.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts']);
 
@@ -44,13 +48,13 @@ function readAllowedAdvisories(baseline) {
       typeof entry?.package !== 'string'
       || typeof entry?.advisory !== 'string'
       || !blockingSeverities.has(entry.severity)
-      || entry?.usage !== 'build-only'
+      || !allowedUsages.has(entry?.usage)
       || typeof entry?.rationale !== 'string'
       || !entry.rationale.trim()
       || typeof entry?.pathFingerprint?.isDirect !== 'boolean'
     ) {
       throw new Error(
-        'Every dependency audit baseline entry must name a package, advisory, severity, build-only usage, rationale, and path fingerprint.',
+        'Every dependency audit baseline entry must name a package, advisory, severity, build-only or runtime-transitive usage, rationale, and path fingerprint.',
       );
     }
     const normalized = {
@@ -62,6 +66,29 @@ function readAllowedAdvisories(baseline) {
         effects: sortedStrings(entry.pathFingerprint.effects, `${entry.package} pathFingerprint.effects`),
       },
     };
+    if (entry.intermediates !== undefined && !Array.isArray(entry.intermediates)) {
+      throw new Error(`${entry.package} intermediates must be a list.`);
+    }
+    if (entry.usage === 'runtime-transitive' && !Array.isArray(entry.intermediates)) {
+      throw new Error(`${entry.package} is runtime-transitive and must list every intermediate package on its reviewed path.`);
+    }
+    normalized.intermediates = (entry.intermediates ?? []).map((intermediate) => {
+      if (
+        typeof intermediate?.package !== 'string'
+        || !intermediate.package
+        || typeof intermediate?.pathFingerprint?.isDirect !== 'boolean'
+      ) {
+        throw new Error(`${entry.package} has an intermediate without a package name and path fingerprint.`);
+      }
+      return {
+        package: intermediate.package,
+        pathFingerprint: {
+          isDirect: intermediate.pathFingerprint.isDirect,
+          nodes: sortedStrings(intermediate.pathFingerprint.nodes, `${intermediate.package} pathFingerprint.nodes`),
+          effects: sortedStrings(intermediate.pathFingerprint.effects, `${intermediate.package} pathFingerprint.effects`),
+        },
+      };
+    });
     const key = `${normalized.package}:${normalized.advisory}`;
     if (allowed.has(key)) throw new Error(`Duplicate dependency audit baseline entry: ${key}`);
     allowed.set(key, normalized);
@@ -83,7 +110,10 @@ function evaluateBuildOnlyUsage(allowed, rootManifest, runtimeSources, errors) {
     return;
   }
 
-  const buildOnlyPackages = new Set([...allowed.values()].map((entry) => entry.package));
+  const buildOnlyPackages = new Set([...allowed.values()].flatMap((entry) => [
+    entry.package,
+    ...entry.intermediates.map((intermediate) => intermediate.package),
+  ]));
   const runtimeDeclarationFields = ['dependencies', 'optionalDependencies', 'peerDependencies'];
   for (const packageName of buildOnlyPackages) {
     for (const field of runtimeDeclarationFields) {
@@ -231,6 +261,63 @@ function collectObserved(report, scope, errors) {
   return observed;
 }
 
+// A blocking package with no blocking advisory of its own is only on an
+// advisory's path (for example css-select, which is high only through domutils).
+function collectIntermediates(report) {
+  const intermediates = new Map();
+  if (!report || typeof report.vulnerabilities !== 'object' || report.vulnerabilities === null) return intermediates;
+  for (const [packageName, vulnerability] of Object.entries(report.vulnerabilities)) {
+    if (!vulnerability || typeof vulnerability !== 'object' || !Array.isArray(vulnerability.via)) continue;
+    const severity = String(vulnerability.severity || '').toLowerCase();
+    if (!blockingSeverities.has(severity)) continue;
+    const ownAdvisory = vulnerability.via.some((via) => via && typeof via === 'object'
+      && blockingSeverities.has(String(via.severity || vulnerability.severity || '').toLowerCase()));
+    if (ownAdvisory) continue;
+    intermediates.set(packageName, {
+      isDirect: vulnerability.isDirect === true,
+      nodes: Array.isArray(vulnerability.nodes)
+        ? [...new Set(vulnerability.nodes.filter((value) => typeof value === 'string'))].sort()
+        : [],
+      effects: Array.isArray(vulnerability.effects)
+        ? [...new Set(vulnerability.effects.filter((value) => typeof value === 'string'))].sort()
+        : [],
+    });
+  }
+  return intermediates;
+}
+
+function approvedIntermediates(allowed, errors) {
+  const approved = new Map();
+  for (const entry of allowed.values()) {
+    for (const intermediate of entry.intermediates) {
+      const existing = approved.get(intermediate.package);
+      if (existing && JSON.stringify(existing) !== JSON.stringify(intermediate.pathFingerprint)) {
+        errors.push(`Baseline entries disagree on the reviewed path fingerprint for intermediate ${intermediate.package}.`);
+        continue;
+      }
+      approved.set(intermediate.package, intermediate.pathFingerprint);
+    }
+  }
+  return approved;
+}
+
+function evaluateIntermediates(scope, observed, approved, allowedSize, errors) {
+  if (allowedSize === 0) return;
+  for (const [packageName, fingerprint] of observed) {
+    const reviewed = approved.get(packageName);
+    if (!reviewed) {
+      errors.push(`${scope}: ${packageName} carries an accepted advisory on a path that was not reviewed.`);
+      continue;
+    }
+    if (JSON.stringify(reviewed) !== JSON.stringify(fingerprint)) {
+      errors.push(
+        `${scope}: path fingerprint for intermediate ${packageName} changed; expected `
+        + `${JSON.stringify(reviewed)}, observed ${JSON.stringify(fingerprint)}.`,
+      );
+    }
+  }
+}
+
 function evaluateObserved(scope, observed, allowed, errors) {
   for (const [key, finding] of observed) {
     const approved = allowed.get(key);
@@ -283,6 +370,15 @@ export function evaluateAuditReports({
   const fullObserved = collectObserved(fullReport, 'full dependency tree', errors);
   evaluateObserved('production dependency tree', productionObserved, allowed, errors);
   evaluateObserved('full dependency tree', fullObserved, allowed, errors);
+  const reviewedIntermediates = approvedIntermediates(allowed, errors);
+  const fullIntermediates = collectIntermediates(fullReport);
+  evaluateIntermediates('production dependency tree', collectIntermediates(productionReport), reviewedIntermediates, allowed.size, errors);
+  evaluateIntermediates('full dependency tree', fullIntermediates, reviewedIntermediates, allowed.size, errors);
+  for (const packageName of reviewedIntermediates.keys()) {
+    if (!fullIntermediates.has(packageName)) {
+      errors.push(`Baseline intermediate ${packageName} is no longer reported; remove it before it can mask a reintroduction.`);
+    }
+  }
   evaluateBuildOnlyUsage(allowed, rootManifest, runtimeSources, errors);
 
   for (const [key, entry] of allowed) {
@@ -294,7 +390,7 @@ export function evaluateAuditReports({
   }
 
   const warnings = [...allowed.values()].map(
-    (entry) => `${entry.package} ${entry.advisory} remains temporarily accepted only on its reviewed build path; review by ${baseline.reviewBy}.`,
+    (entry) => `${entry.package} ${entry.advisory} remains temporarily accepted only on its reviewed ${entry.usage === 'runtime-transitive' ? 'runtime-transitive' : 'build'} path; review by ${baseline.reviewBy}.`,
   );
   return { errors, warnings };
 }
@@ -356,10 +452,10 @@ function main() {
 
   for (const error of result.errors) console.error(`::error title=Dependency audit::${error}`);
   if (result.errors.length > 0) process.exit(1);
-  for (const warning of result.warnings) console.warn(`::warning title=Existing build-tool advisory::${warning}`);
+  for (const warning of result.warnings) console.warn(`::warning title=Existing accepted advisory::${warning}`);
   console.log(
     'Dependency audits passed: production and full trees have no new high/critical advisories; '
-    + `${result.warnings.length} exact build-tool advisories remain on reviewed paths.`,
+    + `${result.warnings.length} exact accepted advisories remain on reviewed paths.`,
   );
 }
 

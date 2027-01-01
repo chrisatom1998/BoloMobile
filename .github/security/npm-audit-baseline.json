@@ -1,5 +1,66 @@
 {
   "schemaVersion": 2,
-  "reviewBy": "2027-01-01",
-  "allowedAdvisories": []
+  "reviewBy": "2027-01-27",
+  "allowedAdvisories": [
+    {
+      "package": "domutils",
+      "advisory": "GHSA-42h4-gpjh-8xhf",
+      "severity": "high",
+      "usage": "runtime-transitive",
+      "rationale": "Reached at runtime only through react-native-svg -> css-select@5 (domutils@^3), with no patched 3.x release; domutils 4 is an ESM-only rewrite css-select@5 cannot load. Bolo never imports domutils or css-select, never calls getFeed(), and only parses SVG markup it ships. Accepted by chris johnson until 2027-01-27.",
+      "pathFingerprint": {
+        "isDirect": false,
+        "nodes": [
+          "node_modules/domutils"
+        ],
+        "effects": [
+          "css-select"
+        ]
+      },
+      "intermediates": [
+        {
+          "package": "css-select",
+          "pathFingerprint": {
+            "isDirect": false,
+            "nodes": [
+              "node_modules/css-select"
+            ],
+            "effects": [
+              "react-native-svg"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "package": "domutils",
+      "advisory": "GHSA-67qx-9g9r-35qr",
+      "severity": "high",
+      "usage": "runtime-transitive",
+      "rationale": "Reached at runtime only through react-native-svg -> css-select@5 (domutils@^3), with no patched 3.x release; domutils 4 is an ESM-only rewrite css-select@5 cannot load. Bolo never imports domutils or css-select, never calls getFeed(), and only parses SVG markup it ships. Accepted by chris johnson until 2027-01-27.",
+      "pathFingerprint": {
+        "isDirect": false,
+        "nodes": [
+          "node_modules/domutils"
+        ],
+        "effects": [
+          "css-select"
+        ]
+      },
+      "intermediates": [
+        {
+          "package": "css-select",
+          "pathFingerprint": {
+            "isDirect": false,
+            "nodes": [
+              "node_modules/css-select"
+            ],
+            "effects": [
+              "react-native-svg"
+            ]
+          }
+        }
+      ]
+    }
+  ]
 }

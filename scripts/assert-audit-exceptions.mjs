@@ -12,9 +12,14 @@ const acceptanceBegin = '<!-- acceptance-record:begin -->';
 const acceptanceEnd = '<!-- acceptance-record:end -->';
 const blockingSeverities = new Set(['high', 'critical']);
 // Temporary, owner-approved exceptions. Each must match docs/security-exceptions.md.
-// None are active. Zod and node-forge are pinned to patched releases, and the
-// braces advisory is no longer reported.
-const approvedExceptions = new Map();
+// domutils GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr have no patched 3.x
+// release (react-native-svg -> css-select@5 pins domutils ^3, and domutils 4 is
+// an ESM-only rewrite). The app only parses SVG markup it ships itself.
+// Accepted by chris johnson on 2026-12-28.
+const approvedExceptions = new Map([
+  ['GHSA-42h4-gpjh-8xhf', { module: 'domutils', expires: '2027-01-27' }],
+  ['GHSA-67qx-9g9r-35qr', { module: 'domutils', expires: '2027-01-27' }],
+]);
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
