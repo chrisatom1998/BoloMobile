@@ -1,6 +1,8 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Linking, Platform } from 'react-native';
 
+import LiveTranslateScreen, { LIVE_TRANSLATE_NOTES } from '../src/app/live-translate';
+import { suspendAiProcessing } from '../src/lib/ai-consent-runtime';
 import { LIVE_MIC_PERMISSION_MESSAGE } from '../src/lib/live-permission';
 import type { LiveTranscriptRow } from '../src/lib/live-transcripts';
 
@@ -22,9 +24,16 @@ const mockSendMobileChat = jest.fn();
 const mockClearTranscript = jest.fn();
 let mockVoice = { status: 'disconnected', microphoneEnabled: false };
 let mockConsent = true;
+let mockFocused = true;
 let mockOptions: HookOptions = {};
 
-jest.mock('expo-router', () => ({ Stack: { Screen: () => null }, useFocusEffect: (effect: () => void | (() => void)) => jest.requireActual('react').useEffect(effect, [effect]), useRouter: () => ({ back: mockBack, canGoBack: mockCanGoBack, replace: mockReplace }) }));
+jest.mock('expo-router', () => ({
+  Stack: { Screen: () => null },
+  useFocusEffect: (effect: () => void | (() => void)) => jest.requireActual('react').useEffect(
+    () => mockFocused ? effect() : undefined, [effect, mockFocused],
+  ),
+  useRouter: () => ({ back: mockBack, canGoBack: mockCanGoBack, replace: mockReplace }),
+}));
 jest.mock('expo-status-bar', () => ({ setStatusBarStyle: jest.fn() }));
 jest.mock('expo-keep-awake', () => ({ activateKeepAwakeAsync: jest.fn(async () => undefined), deactivateKeepAwake: jest.fn(async () => undefined) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -45,8 +54,6 @@ jest.mock('@/hooks/use-realtime-conversation', () => ({
   },
 }));
 
-import LiveTranslateScreen, { LIVE_TRANSLATE_NOTES } from '../src/app/live-translate';
-
 function row(id: string, speaker: 'you' | 'asha', text: string): LiveTranscriptRow {
   return { id, speaker, text, startMs: 0, endMs: 0, fragments: [] };
 }
@@ -56,6 +63,7 @@ describe('Live Translate screen', () => {
     jest.clearAllMocks();
     mockVoice = { status: 'disconnected', microphoneEnabled: false };
     mockConsent = true;
+    mockFocused = true;
   });
 
   it('explains the microphone and privacy before it listens, then starts a muted translate session', async () => {
@@ -75,6 +83,54 @@ describe('Live Translate screen', () => {
     await fireEvent.press(screen.getByTestId('translate-back'));
     expect(mockReplace).toHaveBeenCalledWith('/live');
     expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  it('stops listening, aborts replies and clears captions when another screen covers Translate', async () => {
+    mockVoice = { status: 'recording', microphoneEnabled: true };
+    mockSendMobileChat.mockImplementationOnce(() => new Promise(() => {}));
+    const screen = await render(<LiveTranslateScreen />);
+    await act(async () => mockOptions.onTranscriptSnapshot?.([row('a', 'you', 'नमस्ते'), row('b', 'asha', 'Hello.')]));
+    await fireEvent.press(screen.getByTestId('translate-ask-reply'));
+    const signal = mockSendMobileChat.mock.calls[0]![1] as AbortSignal;
+
+    mockFocused = false;
+    mockVoice = { status: 'disconnected', microphoneEnabled: false };
+    await screen.rerender(<LiveTranslateScreen />);
+    expect(mockDisconnect).toHaveBeenCalledTimes(1);
+    expect(signal.aborted).toBe(true);
+
+    await act(async () => mockOptions.onTranscriptSnapshot?.([row('late', 'asha', 'A late caption.')]));
+    mockFocused = true;
+    await screen.rerender(<LiveTranslateScreen />);
+    expect(screen.queryByText('Hello.')).toBeNull();
+    expect(screen.queryByText('A late caption.')).toBeNull();
+    expect(screen.queryByTestId('translate-status')).toBeNull();
+    expect(screen.getByText('Start listening')).toBeTruthy();
+    expect(mockStartTurn).not.toHaveBeenCalled();
+  });
+
+  it('cancels a pending start while it is still idle and ignores its late rejection after refocus', async () => {
+    let rejectStart!: (reason: Error) => void;
+    mockStartTurn.mockImplementationOnce(() => new Promise((_, reject) => { rejectStart = reject; }));
+    const screen = await render(<LiveTranslateScreen />);
+    await fireEvent.press(screen.getByTestId('translate-start'));
+    expect(mockStartTurn).toHaveBeenCalledTimes(1);
+
+    mockFocused = false;
+    await screen.rerender(<LiveTranslateScreen />);
+    expect(mockDisconnect).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByTestId('translate-start'));
+    expect(mockStartTurn).toHaveBeenCalledTimes(1);
+    expect(mockEndAshaCall).toHaveBeenCalledTimes(1);
+
+    mockFocused = true;
+    await screen.rerender(<LiveTranslateScreen />);
+    await act(async () => rejectStart(new Error('Old permission error')));
+    expect(screen.queryByTestId('translate-error')).toBeNull();
+    expect(mockStartTurn).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(screen.getByTestId('translate-start'));
+    expect(mockStartTurn).toHaveBeenCalledTimes(2);
   });
 
   it('offers Cancel without a misleading Resume control while connecting', async () => {
@@ -123,6 +179,24 @@ describe('Live Translate screen', () => {
     expect(screen.getByText('Yes please, a little more.')).toBeTruthy();
     expect(mockSendMobileChat.mock.calls[0]![0]).toMatchObject({ clientId: 'mobile-client-123', structuredReply: true });
     expect(mockSendMobileChat.mock.calls[0]![0].messages[0].text).toContain('और रोटी चाहिए क्या?');
+  });
+
+  it('aborts and prevents reply requests at the start of consent withdrawal', async () => {
+    mockVoice = { status: 'recording', microphoneEnabled: true };
+    mockSendMobileChat.mockImplementationOnce(() => new Promise(() => {}));
+    const screen = await render(<LiveTranslateScreen />);
+    await act(async () => mockOptions.onTranscriptSnapshot?.([row('a', 'you', 'नमस्ते'), row('b', 'asha', 'Hello.')]));
+    await fireEvent.press(screen.getByTestId('translate-ask-reply'));
+    const signal = mockSendMobileChat.mock.calls[0]![1] as AbortSignal;
+    let endSuspension: (() => void) | undefined;
+    try {
+      await act(async () => { endSuspension = suspendAiProcessing(); });
+      expect(signal.aborted).toBe(true);
+      await fireEvent.press(screen.getByTestId('translate-ask-reply'));
+      expect(mockSendMobileChat).toHaveBeenCalledTimes(1);
+    } finally {
+      endSuspension?.();
+    }
   });
 
   it('keeps earlier lines when listening restarts, switches to big text, and clears on request', async () => {

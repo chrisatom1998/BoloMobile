@@ -13,7 +13,7 @@ const mockStartTurn = jest.fn();
 const mockReplaceLiveChatSnapshot = jest.fn();
 const mockMarkLiveTurn = jest.fn();
 const mockClearChatHistory = jest.fn(async () => true);
-const mockArchiveAshaChat = jest.fn(async (_messages: unknown) => true);
+const mockArchiveAshaChat = jest.fn(async (_messages: unknown, clearCurrent: () => Promise<boolean>) => clearCurrent());
 const mockPreviousChat = [{ id: 'you-1763000000000', role: 'you', text: 'Earlier chat' }];
 let mockStatus: 'disconnected' | 'connecting' | 'ready' | 'recording' | 'responding' = 'disconnected';
 let mockAiConsent = true;
@@ -25,7 +25,9 @@ let mockRecovery: Promise<void> = Promise.resolve();
 let mockErrorListener: ((message: string, details?: { kind?: string }) => void) | undefined;
 const mockUnregisterEnder = jest.fn();
 
-jest.mock('@/lib/asha-chat-archive-store', () => ({ archiveAshaChat: (messages: unknown) => mockArchiveAshaChat(messages) }));
+jest.mock('@/lib/asha-chat-archive-store', () => ({
+  archiveAshaChat: (messages: unknown, clearCurrent: () => Promise<boolean>) => mockArchiveAshaChat(messages, clearCurrent),
+}));
 
 jest.mock('@/lib/asha-session-log-store', () => ({
   ensureAshaSessionLogLoaded: jest.fn(() => mockRecovery),
@@ -320,7 +322,7 @@ describe('Asha voice session above the navigator', () => {
     await mockConnectionStart?.(new AbortController().signal);
     expect(mockClearChatHistory).toHaveBeenCalledTimes(1);
     // The chat the call replaces is saved to Chat history first.
-    expect(mockArchiveAshaChat).toHaveBeenCalledWith(mockPreviousChat);
+    expect(mockArchiveAshaChat).toHaveBeenCalledWith(mockPreviousChat, expect.any(Function));
     expect(mockArchiveAshaChat.mock.invocationCallOrder[0]).toBeLessThan(mockClearChatHistory.mock.invocationCallOrder[0] ?? 0);
 
     mockTranscriptSnapshot?.([{ id: 'asha-1', speaker: 'asha', text: 'Hello' }]);

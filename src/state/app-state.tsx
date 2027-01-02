@@ -1,8 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
+import { suspendAiProcessing } from '@/lib/ai-consent-runtime';
 import { showAppAlert } from '@/lib/app-alert';
+import { canClearBrowserData, canUseBrowserData, runWithBrowserData, subscribeToBrowserDataDeletion } from '@/lib/browser-data-deletion';
 import { cancelPendingChatRequests } from '@/lib/chat-requests';
 import { clearSpeechCache } from '@/lib/speech';
 import { deleteAllAshaChats } from '@/lib/asha-chat-archive-store';
@@ -64,6 +66,7 @@ type SceneCompletion = {
 
 type AppStateSlices = Omit<PersistedState, 'aiConsent'> & {
   aiConsent: boolean;
+  aiConsentWithdrawal: 'saving' | 'failed' | null;
   hydrated: boolean;
   loadFailure: 'progress' | 'chat' | null;
   streak: number;
@@ -97,7 +100,7 @@ type AppActions = {
   reopenChat: (expected: ChatMessage[], messages: ChatMessage[]) => Promise<boolean>;
   replaceLiveChatSnapshot: (previousIds: string[], messages: ChatMessage[]) => void;
   /** Resolves true only once the cleared history is stored on this device. */
-  clearChatHistory: () => Promise<boolean>;
+  clearChatHistory: (expected?: ChatMessage[]) => Promise<boolean>;
   setAiConsent: (consent: boolean) => Promise<boolean>;
   setReminder: (reminder: ReminderSettings) => Promise<boolean>;
   setMotionPreference: (preference: MotionPreference) => void;
@@ -169,12 +172,17 @@ function updatePracticeHistory(
 
 async function secureStoredEntries(entries: [string, string][]): Promise<[string, string][]> {
   return Promise.all(entries.map(async ([key, value]) => (
-    key === storageKeys.chatHistory ? [key, await sealSensitiveValue(AsyncStorage, value)] : [key, value]
+    // An empty browser chat contains no sensitive data and needs no encryption
+    // key. Clearing it must work even in a browser with no key or Web Locks.
+    key === storageKeys.chatHistory && !(Platform.OS === 'web' && value === '[]')
+      ? [key, await sealSensitiveValue(AsyncStorage, value)]
+      : [key, value]
   )));
 }
 
 async function persistState(state: PersistedState, keys: PersistedKey[]) {
-  await AsyncStorage.multiSet(await secureStoredEntries(storageEntries(state, keys)));
+  const entries = await secureStoredEntries(storageEntries(state, keys));
+  await runWithBrowserData(() => AsyncStorage.multiSet(entries));
 }
 
 class RestoreRollbackError extends Error {}
@@ -184,16 +192,17 @@ class RestoreRollbackError extends Error {}
 async function writeRestoredEntries(entries: [string, string][]) {
   const before = await AsyncStorage.multiGet(entries.map(([key]) => key));
   try {
-    await AsyncStorage.multiSet(entries);
+    await runWithBrowserData(() => AsyncStorage.multiSet(entries));
   } catch (failure) {
+    if (!canUseBrowserData()) throw failure;
     const previous: [string, string][] = [];
     const absent: string[] = [];
     for (const [key, value] of before) {
       if (value === null) absent.push(key);
       else previous.push([key, value]);
     }
-    const removed = await Promise.allSettled(absent.map((key) => AsyncStorage.removeItem(key)));
-    const written = await Promise.allSettled(previous.map(([key, value]) => AsyncStorage.setItem(key, value)));
+    const removed = await Promise.allSettled(absent.map((key) => runWithBrowserData(() => AsyncStorage.removeItem(key))));
+    const written = await Promise.allSettled(previous.map(([key, value]) => runWithBrowserData(() => AsyncStorage.setItem(key, value))));
     if ([...removed, ...written].some((result) => result.status === 'rejected')) throw new RestoreRollbackError();
     throw failure;
   }
@@ -201,11 +210,13 @@ async function writeRestoredEntries(entries: [string, string][]) {
 
 async function readStoredChat(raw: string | null): Promise<string | null> {
   if (raw == null) return null;
+  if (Platform.OS === 'web' && raw === '[]') return raw;
   if (!isSensitiveEnvelope(raw)) {
     try {
-      await AsyncStorage.setItem(storageKeys.chatHistory, await sealSensitiveValue(AsyncStorage, raw));
+      const sealed = await sealSensitiveValue(AsyncStorage, raw);
+      await runWithBrowserData(() => AsyncStorage.setItem(storageKeys.chatHistory, sealed));
     } catch (error) {
-      console.warn('Bolo could not encrypt saved chat.', error);
+      if (canUseBrowserData()) console.warn('Bolo could not encrypt saved chat.', error);
     }
     return raw;
   }
@@ -236,12 +247,16 @@ export function restoreFailedPersistedState(
 
 export async function persistAiConsentChoice(aiConsent: boolean) {
   const nextConsent = aiConsent ? createAiConsentRecord() : null;
-  await AsyncStorage.setItem(storageKeys.aiConsent, JSON.stringify(nextConsent));
+  await runWithBrowserData(() => AsyncStorage.setItem(storageKeys.aiConsent, JSON.stringify(nextConsent)));
   return nextConsent;
 }
 
 export function AppStateProvider({ children }: PropsWithChildren) {
   const [state, setState] = useState<PersistedState>(initialState);
+  const [consentWithdrawal, setConsentWithdrawal] = useState<AppStateSlices['aiConsentWithdrawal']>(null);
+  const consentChoicePendingRef = useRef(false);
+  const releaseAiProcessingRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => releaseAiProcessingRef.current?.(), []);
   const [hydrated, setHydrated] = useState(false);
   const [loadFailure, setLoadFailure] = useState<AppStateSlices['loadFailure']>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -253,15 +268,15 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, [loadFailure]);
   const removeUnreadableChat = useCallback(async () => {
     const failedValue = unreadableChat.current;
-    if (!failedValue || loadFailure !== 'chat') return;
+    if (!failedValue || loadFailure !== 'chat' || !canUseBrowserData()) return;
     try {
       // Only discard the specific copy the learner confirmed, never a replacement.
       if (await AsyncStorage.getItem(storageKeys.chatHistory) === failedValue) {
-        await AsyncStorage.removeItem(storageKeys.chatHistory);
+        await runWithBrowserData(() => AsyncStorage.removeItem(storageKeys.chatHistory));
       }
       retryLoad();
     } catch {
-      showAppAlert('Could not remove this chat', 'Check available storage and try again.');
+      if (canUseBrowserData()) showAppAlert('Could not remove this chat', 'Check available storage and try again.');
     }
   }, [loadFailure, retryLoad]);
   // State updaters may run more than once in development. Keep persistence
@@ -295,12 +310,30 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     lessonMigrationPendingRef.current = false;
   }, []);
 
+  useEffect(() => subscribeToBrowserDataDeletion(() => {
+    cancelPendingChatRequests();
+    void clearSpeechCache().catch(() => undefined);
+    stopLiveLineChecks();
+    endLiveCallForDataDeletion();
+    resetLiveCorrections();
+    // The initiating document remains hydrated and replaces its state when
+    // its own wipe succeeds. Every other document hides its stale snapshot.
+    if (canClearBrowserData()) return;
+    syncOutbox.setContext({ clientId: '', enabled: false });
+    unreadableChat.current = null;
+    setHydrated(false);
+    setLoadFailure(null);
+    replaceState(initialState);
+  }), [replaceState]);
+
   useEffect(() => {
     let active = true;
     void (async () => {
       unreadableChat.current = null;
       try {
+        if (!canUseBrowserData()) return;
         const pairs = await AsyncStorage.multiGet(Object.values(storageKeys));
+        if (!active || !canUseBrowserData()) return;
         const stored = Object.fromEntries(pairs);
         const readStored = (key: string) => stored[key] ?? null;
         const clientId = sanitizeClientId(readStored(storageKeys.clientId));
@@ -310,7 +343,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         );
         const storedChat = readStored(storageKeys.chatHistory);
         const chatHistory = await readStoredChat(storedChat).catch((error: unknown) => {
-          if (active) unreadableChat.current = storedChat;
+          if (active && canUseBrowserData()) unreadableChat.current = storedChat;
           throw error;
         });
         const next: PersistedState = {
@@ -329,24 +362,29 @@ export function AppStateProvider({ children }: PropsWithChildren) {
           reminder: sanitizeReminder(readStored(storageKeys.reminder)),
           motionPreference: sanitizeMotionPreference(readStored(storageKeys.motionPreference)),
         };
-        if (active) {
+        if (active && canUseBrowserData()) {
           if (migrated) {
             lessonMigrationPendingRef.current = true;
             void enqueuePersistence(() => persistEdit(next, ['phraseReviews', 'sceneProgress'])).catch((error: unknown) => {
-              console.warn('Bolo could not save the updated lesson review schedule.', error);
-              observe('runtime_error');
+              if (canUseBrowserData()) {
+                console.warn('Bolo could not save the updated lesson review schedule.', error);
+                observe('runtime_error');
+              }
             });
           }
           replaceState(next);
           setHydrated(true);
           if (clientId !== readStored(storageKeys.clientId)) {
-            void enqueuePersistence(() => AsyncStorage.setItem(storageKeys.clientId, clientId)).catch(reportPersistenceFailure);
+            void enqueuePersistence(() => runWithBrowserData(() => AsyncStorage.setItem(storageKeys.clientId, clientId)))
+              .catch((error: unknown) => { if (canUseBrowserData()) reportPersistenceFailure(error); });
           }
           if (readStored(storageKeys.aiConsent) && !next.aiConsent) {
-            void enqueuePersistence(() => AsyncStorage.removeItem(storageKeys.aiConsent)).catch(reportPersistenceFailure);
+            void enqueuePersistence(() => runWithBrowserData(() => AsyncStorage.removeItem(storageKeys.aiConsent)))
+              .catch((error: unknown) => { if (canUseBrowserData()) reportPersistenceFailure(error); });
           }
         }
       } catch (error) {
+        if (!canUseBrowserData()) return;
         console.warn('Bolo could not load local progress.', error);
         observe('runtime_error');
         // Keep the navigator and consent-dependent cleanup gated. Defaults
@@ -363,7 +401,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     if (!hydrated) return;
     let midnightTimer: ReturnType<typeof setTimeout> | null = null;
     const refreshDay = () => {
-      if (clearingAllDataRef.current) return;
+      if (clearingAllDataRef.current || !canUseBrowserData()) return;
       if (restoreInFlightRef.current) {
         void restoreInFlightRef.current.then(refreshDay);
         return;
@@ -376,7 +414,9 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       const next = { ...current, practice, practiceHistory: [...current.practiceHistory] };
       replaceState(next);
       void enqueuePersistence(() => persistState(next, ['practice'])).catch((error: unknown) => {
-        reportPersistenceFailure(error, 'Bolo could not save today\'s practice reset. Check available storage and reopen the app.');
+        if (canUseBrowserData()) {
+          reportPersistenceFailure(error, 'Bolo could not save today\'s practice reset. Check available storage and reopen the app.');
+        }
       });
     };
     const scheduleMidnightRefresh = () => {
@@ -419,8 +459,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, [hydrated]);
   useEffect(() => {
     if (!hydrated) return;
-    syncOutbox.setContext({ clientId: state.clientId, enabled: state.aiConsent !== null, consentSince: state.aiConsent?.acceptedAt });
-  }, [hydrated, state.aiConsent, state.clientId]);
+    syncOutbox.setContext({ clientId: state.clientId, enabled: state.aiConsent !== null && consentWithdrawal === null, consentSince: state.aiConsent?.acceptedAt });
+  }, [consentWithdrawal, hydrated, state.aiConsent, state.clientId]);
 
   const duePhrases = useMemo(
     () => dueReviewPhrases(state.phrases, state.phraseReviews, state.sceneProgress, state.practice.date),
@@ -445,12 +485,13 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     if (keys.some((key) => learningKeys.has(key))) {
       while (restoreInFlightRef.current) await restoreInFlightRef.current;
     }
-    if (clearingAllDataRef.current) return false;
+    if (clearingAllDataRef.current || !canUseBrowserData()) return false;
     const current = stateRef.current;
     const previous = { ...current, practice: currentPractice(current) };
     const next = updater(previous);
     replaceState(next);
-    return enqueuePersistence(() => persistEdit(next, keys)).then(() => true, (error: unknown) => {
+    return enqueuePersistence(() => persistEdit(next, keys)).then(canUseBrowserData, (error: unknown) => {
+      if (!canUseBrowserData()) return false;
       reportPersistenceFailure(error, failureMessage);
       replaceState(restoreFailedPersistedState(stateRef.current, previous, next, keys));
       return false;
@@ -632,7 +673,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, [commit]);
 
   const replaceLiveChatSnapshot = useCallback((previousIds: string[], messages: ChatMessage[]) => {
-    if (clearingAllDataRef.current) return;
+    if (clearingAllDataRef.current || !canUseBrowserData()) return;
     const current = stateRef.current;
     const chatHistory = replaceChatHistorySnapshot(current.chatHistory, previousIds, messages);
     if (chatHistory === current.chatHistory) return;
@@ -650,14 +691,15 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     liveSnapshotWriteQueuedRef.current = true;
     void enqueuePersistence(async () => {
       liveSnapshotWriteQueuedRef.current = false;
-      if (clearingAllDataRef.current) return;
+      if (clearingAllDataRef.current || !canUseBrowserData()) return;
       await persistState(stateRef.current, ['chatHistory']);
     }).catch((error: unknown) => {
-      reportPersistenceFailure(error, 'Bolo could not save the latest live captions. They remain visible until you leave the app. Check available storage.');
+      if (canUseBrowserData()) reportPersistenceFailure(error, 'Bolo could not save the latest live captions. They remain visible until you leave the app. Check available storage.');
     });
   }, [enqueuePersistence, replaceState]);
 
-  const clearChatHistory = useCallback(function clearHistory(): Promise<boolean> {
+  const clearChatHistory = useCallback(function clearHistory(expected?: ChatMessage[]): Promise<boolean> {
+    if (expected && stateRef.current.chatHistory !== expected) return Promise.resolve(false);
     cancelPendingChatRequests();
     resetLiveCorrections();
     // Screens can remount while a clear is persisting. Share its result so a
@@ -667,7 +709,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     if (chatClearRef.current) {
       return stateRef.current.chatHistory.length === 0
         ? chatClearRef.current
-        : chatClearRef.current.then(clearHistory);
+        : chatClearRef.current.then(() => clearHistory(expected));
     }
     const pending = commit(
       (current) => current.chatHistory.length === 0 ? current : { ...current, chatHistory: [] },
@@ -681,34 +723,47 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, [commit]);
 
   const setAiConsent = useCallback(async (aiConsent: boolean) => {
-    if (clearingAllDataRef.current) return false;
-    // Withdrawing consent drops every queued network operation (pending, in-flight,
-    // and failed reports) before anything else can await; re-granting never resurrects them.
-    // That includes the per-line correction checks: a call that ends because consent
-    // was withdrawn must not send its last turn for one more check.
-    if (!aiConsent) {
-      cancelPendingChatRequests();
-      void clearSpeechCache().catch(() => observe('runtime_error'));
-      stopLiveLineChecks();
-      resetLiveCorrections();
-    }
-    const outboxCleared = aiConsent ? null : syncOutbox.clear().then(() => true, () => false);
-    let nextConsent: PersistedState['aiConsent'];
+    if (clearingAllDataRef.current || consentChoicePendingRef.current || !canUseBrowserData()) return false;
+    // If a withdrawal could not be persisted, finish it before allowing a new grant.
+    if (aiConsent && releaseAiProcessingRef.current && stateRef.current.aiConsent !== null) return false;
+    consentChoicePendingRef.current = true;
     try {
-      nextConsent = await enqueuePersistence(() => persistAiConsentChoice(aiConsent));
-    } catch (error) {
-      const action = aiConsent ? 'enable' : 'withdraw';
-      reportPersistenceFailure(
-        error,
-        `Bolo could not ${action} AI consent because the privacy choice could not be saved. Your previous choice is still active.`,
-      );
-      return false;
+      if (!aiConsent) {
+        setConsentWithdrawal('saving');
+        // End line checks before the call ends so its last turn cannot trigger another check.
+        stopLiveLineChecks();
+        resetLiveCorrections();
+        releaseAiProcessingRef.current ??= suspendAiProcessing();
+        cancelPendingChatRequests();
+        void clearSpeechCache().catch(() => observe('runtime_error'));
+        syncOutbox.setContext({ clientId: stateRef.current.clientId, enabled: false });
+      }
+      const outboxCleared = aiConsent ? null : syncOutbox.clear().then(() => true, () => false);
+      let nextConsent: PersistedState['aiConsent'];
+      try {
+        nextConsent = await enqueuePersistence(() => persistAiConsentChoice(aiConsent));
+      } catch (error) {
+        if (clearingAllDataRef.current || !canUseBrowserData()) return false;
+        if (!aiConsent) setConsentWithdrawal('failed');
+        reportPersistenceFailure(error, aiConsent
+          ? 'Bolo could not enable AI consent because the privacy choice could not be saved.'
+          : 'Connected AI is off for this session. Bolo could not save the withdrawal on this device. Try again in Settings before closing Bolo.');
+        return false;
+      }
+      if (clearingAllDataRef.current || !canUseBrowserData()) return false;
+      if (aiConsent) {
+        releaseAiProcessingRef.current?.();
+        releaseAiProcessingRef.current = null;
+      }
+      replaceState({ ...stateRef.current, aiConsent: nextConsent });
+      setConsentWithdrawal(null);
+      if (outboxCleared && !(await outboxCleared) && canUseBrowserData()) {
+        reportPersistenceFailure(new Error('queued reports were not removed'), 'AI consent is withdrawn, but Bolo could not remove the reports waiting to be sent. They will not be sent; open Settings again to retry removing them.');
+      }
+      return true;
+    } finally {
+      consentChoicePendingRef.current = false;
     }
-    if (!clearingAllDataRef.current) replaceState({ ...stateRef.current, aiConsent: nextConsent });
-    if (outboxCleared && !(await outboxCleared)) {
-      reportPersistenceFailure(new Error('queued reports were not removed'), 'AI consent is withdrawn, but Bolo could not remove the reports waiting to be sent. They will not be sent; open Settings again to retry removing them.');
-    }
-    return true;
   }, [enqueuePersistence, replaceState]);
 
   const setReminder = useCallback((reminder: ReminderSettings) => commit((current) => ({ ...current, reminder }), ['reminder']), [commit]);
@@ -721,22 +776,22 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   // AI consent, chat history, and reminder (which needs OS scheduling) are left
   // untouched; callers restore the reminder separately through setReminder.
   const restoreProgress = useCallback((progress: RestorableProgress) => {
-    if (clearingAllDataRef.current || restoreInFlightRef.current) return Promise.resolve(false);
+    if (clearingAllDataRef.current || restoreInFlightRef.current || !canUseBrowserData()) return Promise.resolve(false);
     const restore = enqueuePersistence(async () => {
-      if (clearingAllDataRef.current) return false;
+      if (clearingAllDataRef.current || !canUseBrowserData()) return false;
       const practice = progress.practice.date === dateKey() ? progress.practice : emptyPractice();
       const restored = { ...Object.fromEntries(restorableProgressKeys.map((key) => [key, progress[key]])), practice };
       const entries = storageEntries({ ...stateRef.current, ...restored }, [...restorableProgressKeys]);
       if (progress.pronunciationProgress === undefined) await writeRestoredEntries(entries);
       else await restorePronunciationProgress(progress.pronunciationProgress, (scores) => writeRestoredEntries([...entries, scores]));
-      if (clearingAllDataRef.current) return false;
+      if (clearingAllDataRef.current || !canUseBrowserData()) return false;
       // Only learning fields are replaced. Keep independent changes to consent,
       // chat or reminder settings that arrived during the write.
       lessonMigrationPendingRef.current = false;
       replaceState({ ...stateRef.current, ...restored });
       return true;
     }).catch((error: unknown) => {
-      if (!clearingAllDataRef.current) reportPersistenceFailure(error, error instanceof RestoreRollbackError
+      if (!clearingAllDataRef.current && canUseBrowserData()) reportPersistenceFailure(error, error instanceof RestoreRollbackError
         ? 'Bolo could not finish restoring your progress or undo every change. Check available storage and restore the backup again.'
         : 'Bolo could not save the restored progress, so your previous progress was kept. Check available storage and try again.');
       return false;
@@ -747,6 +802,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
 
   const clearAllData = useCallback(async () => {
     if (clearingAllDataRef.current) return;
+    if (!canClearBrowserData()) throw new Error('Bolo data is already being deleted in another tab.');
     clearingAllDataRef.current = true;
     cancelPendingChatRequests();
     const audioDeletion = clearSpeechCache().then(() => true, () => false);
@@ -791,12 +847,16 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         }
       }
       await enqueuePersistence(async () => {
-        await AsyncStorage.multiSet(await secureStoredEntries(entries));
+        const secured = await secureStoredEntries(entries);
+        await runWithBrowserData(() => AsyncStorage.multiSet(secured), true);
       });
       // Storage now holds the defaults; update in-memory state before anything
       // else can fail so the two never diverge.
       lessonMigrationPendingRef.current = false;
       replaceState(next);
+      releaseAiProcessingRef.current?.();
+      releaseAiProcessingRef.current = null;
+      setConsentWithdrawal(null);
     } catch (error) {
       console.warn('Bolo could not clear local data.', error);
       observe('runtime_error');
@@ -857,13 +917,14 @@ export function AppStateProvider({ children }: PropsWithChildren) {
 
   const value = useMemo<AppStateSlices>(() => ({
     ...state,
-    aiConsent: state.aiConsent !== null,
+    aiConsent: state.aiConsent !== null && consentWithdrawal === null,
+    aiConsentWithdrawal: state.aiConsent === null ? null : consentWithdrawal,
     hydrated,
     loadFailure,
     streak: calculateStreak(state.streakDays, completedToday(state.practice)),
     duePhrases,
     reviewStreak: calculateStreak(state.reviewStreakDays, state.reviewStreakDays.includes(dateKey())),
-  }), [state, hydrated, loadFailure, duePhrases]);
+  }), [state, consentWithdrawal, hydrated, loadFailure, duePhrases]);
 
   return (
     <AppActionsContext.Provider value={actions}>

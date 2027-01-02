@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react-native';
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
 import { AppState, Platform } from 'react-native';
 import { useRealtimeConversation } from '../src/hooks/use-realtime-conversation';
+import { suspendAiProcessing } from '../src/lib/ai-consent-runtime';
 import { createRealtimePeerSession } from '../src/lib/realtime-peer';
 import type { RealtimePeerOptions, RealtimePeerSession } from '../src/lib/realtime-peer.types';
 import { speakText, stopSpeaking } from '../src/lib/speech';
@@ -449,6 +450,44 @@ describe('GPT-Live conversation lifecycle', () => {
     expect(peer.send).toHaveBeenCalledWith({ type: 'session.close' });
     expect(peer.close).toHaveBeenCalledTimes(1);
     await unmount();
+  });
+
+  it('closes the microphone on withdrawal before receiving new props and blocks a stale start action', async () => {
+    const { result, unmount } = await mount();
+    let turn!: Promise<void>;
+    await act(async () => {
+      turn = result.current.startTurn();
+      await flush();
+      acknowledge(true);
+      await turn;
+    });
+    expect(result.current.microphoneEnabled).toBe(true);
+    const { startTurn: staleStart, connect: staleConnect } = result.current;
+    let resume!: () => void;
+    try {
+      await act(async () => { resume = suspendAiProcessing(); });
+      expect(peer.setMicrophoneEnabled).toHaveBeenLastCalledWith(false);
+      expect(peer.close).toHaveBeenCalledTimes(1);
+      await expect(staleStart()).rejects.toThrow('session ended');
+      await expect(staleConnect()).rejects.toThrow('session ended');
+      expect(createPeerMock).toHaveBeenCalledTimes(1);
+    } finally {
+      resume?.();
+      await unmount();
+    }
+  });
+
+  it('does not change another call’s audio session when an idle hook is disconnected', async () => {
+    const active = await mount();
+    const idle = await mount();
+    await act(async () => { await active.result.current.connect(); });
+    expect(active.result.current.status).toBe('ready');
+    jest.mocked(setAudioModeAsync).mockClear();
+    await act(async () => { idle.result.current.disconnect(); await flush(); });
+    await idle.unmount();
+    expect(setAudioModeAsync).not.toHaveBeenCalled();
+    expect(peer.close).not.toHaveBeenCalled();
+    await active.unmount();
   });
 
   it('bounds the startup wait and releases microphone resources on timeout', async () => {

@@ -15,6 +15,8 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
+import { canClearBrowserData, canUseBrowserData } from '@/lib/browser-data-deletion';
+
 import { showAppAlert } from '@/lib/app-alert';
 import { isVoiceChatMessage } from '@/lib/asha-chat-archive';
 import {
@@ -56,10 +58,10 @@ type LocalStorage = {
 };
 
 // Lazy like observability: pure UI tests import the capture hooks without a native bridge.
-function storage(onUnavailable?: (key: string, sealedValue: string) => void): LocalStorage {
+function storage(onUnavailable?: (key: string, sealedValue: string) => void, allowDuringDeletion = false): LocalStorage {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const asyncStorage = (require('@react-native-async-storage/async-storage') as { default: LocalStorage }).default;
-  return wrapSensitiveStorage(asyncStorage, onUnavailable);
+  return wrapSensitiveStorage(asyncStorage, onUnavailable, allowDuringDeletion);
 }
 
 async function allSessionKeys(): Promise<string[]> {
@@ -73,9 +75,9 @@ async function readMany(keys: string[], store: LocalStorage): Promise<[string, s
   return Promise.all(keys.map(async (key): Promise<[string, string | null]> => [key, await store.getItem(key)]));
 }
 
-async function removeMany(keys: string[]): Promise<void> {
+async function removeMany(keys: string[], allowDuringDeletion = false): Promise<void> {
   if (!keys.length) return;
-  const store = storage();
+  const store = storage(undefined, allowDuringDeletion);
   if (typeof store.multiRemove === 'function') {
     await store.multiRemove(keys);
     return;
@@ -150,11 +152,11 @@ function scheduleRecordWrite(id: string) {
     queuedRecordWrites.delete(id);
     const record = sessions.find((session) => session.id === id);
     // Deleted or cleared since this was queued: the deletion wrote what it wanted.
-    if (!record || scheduled !== generation) return;
+    if (!record || scheduled !== generation || !canUseBrowserData()) return;
     await storage().setItem(ashaSessionKey(id), JSON.stringify(record));
     writeFailureReported = false;
     // The first durable write of a new session: publish its index entry, then make room.
-    if (scheduled === generation && unpublished.delete(id)) {
+    if (scheduled === generation && canUseBrowserData() && unpublished.delete(id)) {
       scheduleIndexWrite();
       enforceRetention();
     }
@@ -168,14 +170,14 @@ function scheduleIndexWrite() {
   const scheduled = generation;
   void enqueueWrite(async () => {
     indexWriteQueued = false;
-    if (scheduled !== generation) return;
+    if (scheduled !== generation || !canUseBrowserData()) return;
     await storage().setItem(ASHA_SESSION_INDEX_KEY, JSON.stringify(ashaSessionIndexEntries(publishedSessions())));
     writeFailureReported = false;
   }).catch(reportWriteFailure);
 }
 
 function scheduleRemoval(ids: string[]) {
-  if (!ids.length) return;
+  if (!ids.length || !canUseBrowserData()) return;
   void enqueueWrite(() => removeMany(ids.map(ashaSessionKey))).catch(reportWriteFailure);
 }
 
@@ -237,6 +239,7 @@ function updateActive(update: (record: AshaSessionRecord) => AshaSessionRecord |
 }
 
 function apply(run: () => void) {
+  if (!canUseBrowserData()) return;
   if (hydrated) {
     run();
     return;
@@ -247,7 +250,7 @@ function apply(run: () => void) {
 
 async function hydrate() {
   const startedGeneration = generation;
-  const current = () => generation === startedGeneration;
+  const current = () => generation === startedGeneration && canUseBrowserData();
   const loaded: AshaSessionRecord[] = [];
   const unavailable = new Map<string, string>();
   let indexedIds: string[] = [];
@@ -336,6 +339,7 @@ async function hydrate() {
 
 /** Retry a partial read on the next visit, without blocking new calls. */
 export function ensureAshaSessionLogLoaded(): Promise<void> {
+  if (!canUseBrowserData()) return Promise.resolve();
   if (hydration) return hydration;
   hydration = hydrate().finally(() => {
     hydrated = true;
@@ -343,7 +347,7 @@ export function ensureAshaSessionLogLoaded(): Promise<void> {
     const ops = pendingOps;
     pendingOps = [];
     ops.forEach((op) => {
-      if (op.generation === generation) op.run();
+      if (op.generation === generation && canUseBrowserData()) op.run();
     });
   });
   return hydration;
@@ -477,6 +481,7 @@ async function clearStoredSessions(ids: readonly string[], clearedAt: string, st
  */
 export async function clearAshaSessionContent(): Promise<void> {
   await ensureAshaSessionLogLoaded();
+  if (!canUseBrowserData()) return;
   if (incompleteRead) throw new UnavailableCallError('Bolo could not read every saved session. Try clearing the chat again.');
   const clearedAt = new Date().toISOString();
   // Invalidate queued capture writes so nothing from before the clear lands afterwards.
@@ -501,6 +506,7 @@ export async function clearAshaSessionContentForRows(
   const voiceIds = rowIds.filter((id) => isVoiceChatMessage({ id }));
   if (!ashaSessionLogEnabled || voiceIds.length === 0) return;
   await ensureAshaSessionLogLoaded();
+  if (!canUseBrowserData()) return;
   if (stillSelected && !stillSelected()) throw new Error('The selected chat changed.');
   // A failed directory read tells us nothing about which calls are accessible.
   // Even explicit partial deletion must wait until the store can list them.
@@ -526,6 +532,7 @@ export async function clearAshaSessionContentForRows(
  * pending writes. The session in progress is never written again.
  */
 export function deleteAllAshaSessions(): Promise<void> {
+  if (!canClearBrowserData()) return Promise.resolve();
   generation += 1;
   incompleteRead = null;
   pendingOps = [];
@@ -540,7 +547,7 @@ export function deleteAllAshaSessions(): Promise<void> {
   hydration = Promise.resolve();
   return enqueueWrite(async () => {
     const keys = await allSessionKeys();
-    await removeMany([ASHA_SESSION_INDEX_KEY, ...keys]);
+    await removeMany([ASHA_SESSION_INDEX_KEY, ...keys], true);
   });
 }
 

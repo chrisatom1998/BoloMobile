@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AiConsentGate } from '@/components/ai-consent-gate';
 import { TapPressable as Pressable } from '@/components/tap-pressable';
 import { isRealtimeCommandCanceledError, useRealtimeConversation, type LiveTranscriptRow } from '@/hooks/use-realtime-conversation';
+import { isAiProcessingSuspended, onAiProcessingSuspended } from '@/lib/ai-consent-runtime';
 import { LIVE_MIC_PERMISSION_MESSAGE } from '@/lib/live-permission';
 import { buildReplyContext, formatListeningTime, pairTranslationLines, REPLY_HELP_QUESTION, type TranslationLine } from '@/lib/live-translate';
 import { endRealtimeVoiceSession } from '@/lib/voice';
@@ -28,7 +29,7 @@ function isCanceledCommand(cause: unknown): boolean {
 }
 
 export const LIVE_TRANSLATE_NOTES = [
-  { icon: Mic, text: 'Your microphone stays on until you tap Stop. Leaving Bolo or locking the phone also stops it.' },
+  { icon: Mic, text: 'Your microphone stops when you tap Stop, leave this screen, switch away from Bolo, or lock your phone.' },
   { icon: Cloud, text: 'What it hears is sent to Bolo and OpenAI to be translated. The audio is not saved.' },
   { icon: EyeOff, text: 'The transcript is not saved either. It clears when you leave this screen.' },
   { icon: Users, text: 'Let the people talking know you are translating.' },
@@ -60,6 +61,7 @@ export default function LiveTranslateScreen() {
   const followingRef = useRef(true);
   const bigTextFollowingRef = useRef(true);
   const replyRequestsRef = useRef(new Map<string, AbortController>());
+  const visitRef = useRef<symbol | null>(null);
 
   const current = useMemo(() => pairTranslationLines(rows), [rows]);
   const lines = useMemo(() => [...earlier, ...current], [earlier, current]);
@@ -78,8 +80,11 @@ export default function LiveTranslateScreen() {
     liveSession: liveTranslateSession,
     muteAssistantAudio: true,
     onConnectionStart: archiveCurrent,
-    onError: setError,
+    onError: (message) => {
+      if (visitRef.current) setError(message);
+    },
     onTranscriptSnapshot: (snapshot) => {
+      if (!visitRef.current) return;
       rowsRef.current = snapshot;
       setRows(snapshot);
     },
@@ -89,13 +94,41 @@ export default function LiveTranslateScreen() {
   const connecting = status === 'connecting';
   const listening = connected && microphoneEnabled;
 
+  const cancelReplies = useCallback(() => {
+    replyRequestsRef.current.forEach((controller) => controller.abort());
+    replyRequestsRef.current.clear();
+    setReplies({});
+  }, []);
+  useEffect(() => onAiProcessingSuspended(cancelReplies), [cancelReplies]);
+
+  const clear = useCallback(() => {
+    cancelReplies();
+    clearTranscript();
+    followingRef.current = true;
+    bigTextFollowingRef.current = true;
+    rowsRef.current = [];
+    setRows([]);
+    setEarlier([]);
+  }, [cancelReplies, clearTranscript]);
+
   // A night surface needs light status bar text. The Asha tab resets the bar to dark as it
   // loses focus, which can land after this screen mounts, so apply it again on the next frame.
   useFocusEffect(useCallback(() => {
+    visitRef.current = Symbol();
     setStatusBarStyle('light', true);
     const frame = requestAnimationFrame(() => setStatusBarStyle('light', true));
-    return () => { cancelAnimationFrame(frame); setStatusBarStyle('dark', true); };
-  }, []));
+    return () => {
+      visitRef.current = null;
+      // A reminder can cover this screen without unmounting it. Cancel even
+      // during microphone setup, when the public status may still be idle.
+      disconnect('user_ended');
+      clear();
+      setElapsedMs(0);
+      setError(null);
+      cancelAnimationFrame(frame);
+      setStatusBarStyle('dark', true);
+    };
+  }, [clear, disconnect]));
 
   // A phone left on the table must not auto-lock: locking ends the session.
   useEffect(() => {
@@ -113,52 +146,41 @@ export default function LiveTranslateScreen() {
     return () => { clearTimeout(first); clearInterval(timer); };
   }, [connected, connecting]);
 
-  useEffect(() => {
-    const requests = replyRequestsRef.current;
-    return () => { requests.forEach((controller) => controller.abort()); requests.clear(); };
-  }, []);
-
   const start = useCallback(() => {
+    const visit = visitRef.current;
+    if (!visit || !aiConsent || isAiProcessingSuspended()) return;
     setError(null);
     followingRef.current = true;
     bigTextFollowingRef.current = true;
     // A call with Asha owns the microphone. End it before this session listens.
     endRealtimeVoiceSession();
     startTurn().catch((cause: unknown) => {
-      if (isCanceledCommand(cause)) return;
+      if (visitRef.current !== visit || isCanceledCommand(cause)) return;
       setError(cause instanceof Error && cause.message ? cause.message : 'Live Translate could not start. Please try again.');
     });
-  }, [startTurn]);
+  }, [aiConsent, startTurn]);
   const resume = useCallback(() => {
+    const visit = visitRef.current;
+    if (!visit || !aiConsent || isAiProcessingSuspended()) return;
     setError(null);
     startTurn().catch((cause: unknown) => {
-      if (isCanceledCommand(cause)) return;
+      if (visitRef.current !== visit || isCanceledCommand(cause)) return;
       setError(cause instanceof Error && cause.message ? cause.message : 'Live Translate could not resume. Stop and start again.');
     });
-  }, [startTurn]);
+  }, [aiConsent, startTurn]);
   const pause = useCallback(() => {
+    const visit = visitRef.current;
+    if (!visit) return;
     setError(null);
     finishTurn().catch((cause: unknown) => {
-      if (isCanceledCommand(cause)) return;
+      if (visitRef.current !== visit || isCanceledCommand(cause)) return;
       setError(cause instanceof Error && cause.message ? cause.message : 'Live Translate could not pause. Please try again.');
     });
   }, [finishTurn]);
   const stop = useCallback(() => disconnect('user_ended'), [disconnect]);
 
-  const clear = useCallback(() => {
-    replyRequestsRef.current.forEach((controller) => controller.abort());
-    replyRequestsRef.current.clear();
-    clearTranscript();
-    followingRef.current = true;
-    bigTextFollowingRef.current = true;
-    rowsRef.current = [];
-    setRows([]);
-    setEarlier([]);
-    setReplies({});
-  }, [clearTranscript]);
-
   const askHowToReply = useCallback((line: TranslationLine) => {
-    if (replyRequestsRef.current.has(line.id)) return;
+    if (!visitRef.current || !aiConsent || isAiProcessingSuspended() || replyRequestsRef.current.has(line.id)) return;
     const controller = new AbortController();
     replyRequestsRef.current.set(line.id, controller);
     setReplies((previous) => ({ ...previous, [line.id]: { status: 'loading' } }));
@@ -173,7 +195,7 @@ export default function LiveTranslateScreen() {
       .finally(() => {
         if (replyRequestsRef.current.get(line.id) === controller) replyRequestsRef.current.delete(line.id);
       });
-  }, [clientId]);
+  }, [aiConsent, clientId]);
 
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -197,6 +219,7 @@ export default function LiveTranslateScreen() {
   const showIntro = !connected && !hasLines;
 
   const renderReply = (line: TranslationLine) => {
+    if (!aiConsent) return null;
     const reply = replies[line.id];
     if (!reply) {
       return line.pending || !line.english ? null : (

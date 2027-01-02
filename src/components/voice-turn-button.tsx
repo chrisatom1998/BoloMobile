@@ -1,9 +1,6 @@
 import {
   getRecordingPermissionsAsync,
-  RecordingPresets,
   requestRecordingPermissionsAsync,
-  useAudioRecorder,
-  useAudioRecorderState,
 } from 'expo-audio';
 import { Mic, Square } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -13,11 +10,13 @@ import { hapticStartRecording, hapticTap, hapticWarning } from '@/lib/haptics';
 import { stopSpeaking } from '@/lib/speech';
 import { endRealtimeVoiceSession, resetVoiceAudioMode, setVoiceAudioMode } from '@/lib/voice';
 import { deleteRecordingUri, readRecordingUri } from '@/lib/recording-file';
+import { useVoiceTurnFocusCleanup, useVoiceTurnRecorder } from '@/lib/voice-turn-recorder';
 import { makeStyles, radius, spacing, useTheme, type, buttons } from '@/theme';
 
 const MAX_RECORDING_MS = 15_000;
 const MAX_BASE64_CHARACTERS = 6_000_000;
 const FOREGROUND_EXIT_MESSAGE = 'Pronunciation recording stopped when Bolo left the foreground. Record again when you return.';
+const WEB_PERMISSION_MESSAGE = 'Microphone access is required. Allow it in your browser settings and try again.';
 
 type Props = {
   disabled?: boolean;
@@ -29,8 +28,6 @@ type Props = {
 };
 
 export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActivityChange, onRecordingReady, variant = 'primary' }: Props) {
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const recorderState = useAudioRecorderState(recorder);
   const mountedRef = useRef(true);
   const onActivityChangeRef = useRef(onActivityChange);
   const appStateRef = useRef(AppState.currentState);
@@ -45,8 +42,9 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [permissionDenied, setPermissionDenied] = useState(false);
-  const [recording, setRecording] = useState(false);
+  const [recordingStartedAt, setRecordingStartedAt] = useState<number | null>(null);
   const [starting, setStarting] = useState(false);
+  const { recorder, recorderState } = useVoiceTurnRecorder(recordingStartedAt);
 
   const waitForForeground = useCallback((lifecycle: number) => {
     if (!mountedRef.current || lifecycleRef.current !== lifecycle || appStateRef.current === 'background') {
@@ -63,6 +61,20 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
     ownsAudioRef.current = false;
     await resetVoiceAudioMode().catch(() => undefined);
   }, []);
+
+  const discardBrowserRecording = useCallback(() => {
+    if (!recorder.discard) return;
+    lifecycleRef.current += 1;
+    foregroundWaiterRef.current?.(false);
+    foregroundWaiterRef.current = null;
+    recorder.discard();
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    recordingRef.current = false;
+    if (mountedRef.current) setRecordingStartedAt(null);
+    void releaseAudio();
+  }, [recorder, releaseAudio]);
+  useVoiceTurnFocusCleanup(discardBrowserRecording);
 
   const discardActiveRecording = useCallback(async () => {
     if (!recordingRef.current) return;
@@ -82,7 +94,7 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
       } finally {
         await releaseAudio();
         if (mountedRef.current) {
-          setRecording(false);
+          setRecordingStartedAt(null);
           setError(FOREGROUND_EXIT_MESSAGE);
         }
       }
@@ -93,11 +105,13 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
     if (!recordingRef.current) return;
     hapticTap();
     recordingRef.current = false;
-    setRecording(false);
+    setRecordingStartedAt(null);
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
     setBusy(true);
     setError('');
+    const lifecycle = lifecycleRef.current;
+    const isCurrentAttempt = () => mountedRef.current && (!recorder.discard || lifecycleRef.current === lifecycle);
     let recordingUri: string | null = null;
     try {
       try {
@@ -110,10 +124,10 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
       recordingUri = uri;
       const { audioBase64, mimeType } = await readRecordingUri(uri, 'audio/mp4');
       if (audioBase64.length > MAX_BASE64_CHARACTERS) throw new Error('That recording is too long. Try a shorter turn.');
-      if (!mountedRef.current) return;
+      if (!isCurrentAttempt()) return;
       await onRecordingReady({ audioBase64, mimeType });
     } catch (cause) {
-      if (mountedRef.current) setError(cause instanceof Error ? cause.message : 'Bolo could not process that recording.');
+      if (isCurrentAttempt()) setError(cause instanceof Error ? cause.message : 'Bolo could not process that recording.');
     } finally {
       try {
         const uri = recordingUri ?? recorder.uri;
@@ -132,7 +146,7 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
     setStarting(true);
     setError('');
     const lifecycle = lifecycleRef.current;
-    let releaseRecordingMode = false;
+    let recordingStarted = false;
     const isCurrentAttempt = () => mountedRef.current && lifecycleRef.current === lifecycle;
     try {
       // Notify before cancelling playback. Review retires the hint run from this
@@ -140,51 +154,60 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
       onActivityChangeRef.current?.(true);
       await stopSpeaking();
       if (!isCurrentAttempt()) return;
-      // Asking again on Android opens a permission activity and interrupts
-      // this recording even when access has already been granted.
-      const existing = Platform.OS === 'android' ? await getRecordingPermissionsAsync() : null;
-      if (!isCurrentAttempt()) return;
-      const permission = existing && (existing.granted || !existing.canAskAgain)
-        ? existing
-        : await requestRecordingPermissionsAsync();
-      if (!mountedRef.current) return;
-      if (!permission.granted) {
-        setPermissionDenied(true);
-        throw new Error(Platform.OS === 'web'
-          ? 'Microphone access is required. Allow it in your browser settings and try again.'
-          : 'Microphone access is required. Enable it in your device settings and try again.');
+      // The browser asks for access when it opens the recording stream.
+      if (Platform.OS !== 'web') {
+        // Asking again on Android opens a permission activity even if access was already granted.
+        const existing = Platform.OS === 'android' ? await getRecordingPermissionsAsync() : null;
+        if (!isCurrentAttempt()) return;
+        const permission = existing && (existing.granted || !existing.canAskAgain)
+          ? existing
+          : await requestRecordingPermissionsAsync();
+        if (!mountedRef.current) return;
+        if (!permission.granted) {
+          setPermissionDenied(true);
+          throw new Error('Microphone access is required. Enable it in your device settings and try again.');
+        }
+        setPermissionDenied(false);
+        if (!isCurrentAttempt() && Platform.OS === 'android' && existing && !existing.granted) {
+          setError('Microphone allowed. Tap Record again to start.');
+          return;
+        }
       }
-      setPermissionDenied(false);
-      if (!isCurrentAttempt() && Platform.OS === 'android' && existing && !existing.granted) {
-        setError('Microphone allowed. Tap Record again to start.');
-        return;
+      if (!await waitForForeground(lifecycle) || !isCurrentAttempt()) return;
+      if (recorder.discard) {
+        // Request browser permission before ending a minimized call. If access
+        // is denied, that call is still usable.
+        await recorder.prepareToRecordAsync();
+        if (!await waitForForeground(lifecycle) || !isCurrentAttempt()) return;
       }
-      if (!isCurrentAttempt() || !await waitForForeground(lifecycle)) return;
       // A minimized live call still holds the microphone. End it cleanly first, rather than
       // switching the shared session under a call whose UI would still look connected.
       endRealtimeVoiceSession();
       ownsAudioRef.current = true;
       await setVoiceAudioMode('recording');
-      releaseRecordingMode = true;
-      if (!isCurrentAttempt() || !await waitForForeground(lifecycle)) return;
-      await recorder.prepareToRecordAsync();
-      if (!isCurrentAttempt() || !await waitForForeground(lifecycle)) return;
+      if (!await waitForForeground(lifecycle) || !isCurrentAttempt()) return;
+      if (!recorder.discard) {
+        await recorder.prepareToRecordAsync();
+        if (!await waitForForeground(lifecycle) || !isCurrentAttempt()) return;
+      }
       recorder.record();
-      releaseRecordingMode = false;
+      recordingStarted = true;
       recordingRef.current = true;
       hapticStartRecording();
-      setRecording(true);
+      setRecordingStartedAt(Date.now());
       timerRef.current = setTimeout(() => void finish(), MAX_RECORDING_MS);
     } catch (cause) {
       recordingRef.current = false;
-      if (mountedRef.current) setRecording(false);
-      await releaseAudio();
-      if (mountedRef.current) {
+      if (mountedRef.current) setRecordingStartedAt(null);
+      if (mountedRef.current && (!recorder.discard || isCurrentAttempt())) {
         hapticWarning();
-        setError(cause instanceof Error ? cause.message : 'Recording could not start.');
+        const webPermissionDenied = Platform.OS === 'web' && cause instanceof Error
+          && ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(cause.name);
+        setError(webPermissionDenied ? WEB_PERMISSION_MESSAGE : cause instanceof Error ? cause.message : 'Recording could not start.');
       }
     } finally {
-      if (releaseRecordingMode) {
+      if (!recordingStarted) {
+        recorder.discard?.();
         await releaseAudio();
       }
       startingRef.current = false;
@@ -204,9 +227,10 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
       startingRef.current = false;
       const shouldStop = recordingRef.current;
       recordingRef.current = false;
+      recorder.discard?.();
       void (async () => {
         try {
-          if (shouldStop) await recorder.stop();
+          if (shouldStop && !recorder.discard) await recorder.stop();
           const uri = recorder.uri;
           if (uri) deleteRecordingUri(uri);
         } catch {
@@ -226,21 +250,25 @@ export function VoiceTurnButton({ disabled = false, idleLabel = 'Speak', onActiv
         foregroundWaiterRef.current = null;
         return;
       }
-      if (nextState === 'background') {
-        lifecycleRef.current += 1;
-        foregroundWaiterRef.current?.(false);
-        foregroundWaiterRef.current = null;
-        if (startingRef.current && mountedRef.current) setError(FOREGROUND_EXIT_MESSAGE);
+      if (nextState !== 'background') return;
+      if (recorder.discard) {
+        if ((startingRef.current || recordingRef.current) && mountedRef.current) setError(FOREGROUND_EXIT_MESSAGE);
+        discardBrowserRecording();
+        return;
       }
+      lifecycleRef.current += 1;
+      foregroundWaiterRef.current?.(false);
+      foregroundWaiterRef.current = null;
+      if (startingRef.current && mountedRef.current) setError(FOREGROUND_EXIT_MESSAGE);
       // iOS briefly reports `inactive` for notification banners and Control
       // Center. Preserve the recording through that transient state; only a
       // real background transition discards local microphone data.
-      if (nextState === 'background' && recordingRef.current) void discardActiveRecording();
+      if (recordingRef.current) void discardActiveRecording();
     });
     return () => subscription.remove();
-  }, [discardActiveRecording]);
+  }, [discardActiveRecording, discardBrowserRecording, recorder]);
 
-  const isRecording = recording || recorderState.isRecording;
+  const isRecording = recordingStartedAt !== null || recorderState.isRecording;
   const active = starting || busy || isRecording;
 
   useEffect(() => {

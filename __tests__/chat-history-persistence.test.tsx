@@ -229,6 +229,23 @@ describe('chat history provider persistence', () => {
     await unmount();
   });
 
+  it('rejects a staged clear when a newer message is committed before React renders it', async () => {
+    const { result, unmount } = await renderHook(() => useAppState(), {
+      wrapper: ({ children }: { children: ReactNode }) => <AppStateProvider>{children}</AppStateProvider>,
+    });
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    const latest = [{ id: 'new', role: 'you' as const, text: 'Please keep this.' }];
+    await act(async () => {
+      const expected = result.current.chatHistory;
+      const append = result.current.appendChatMessages(latest);
+      expect(await result.current.clearChatHistory(expected)).toBe(false);
+      expect(await append).toBe(true);
+    });
+    expect(await storedChat()).toEqual(latest);
+    expect(result.current.chatHistory).toEqual(latest);
+    await unmount();
+  });
+
   it('restores the previous chat if the replacement write fails', async () => {
     const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const before = [{ id: 'old', role: 'you', text: 'Keep this question.' }];

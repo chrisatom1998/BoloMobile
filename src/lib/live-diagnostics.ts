@@ -1,5 +1,7 @@
 import Constants from 'expo-constants';
 
+import { runWithBrowserData } from '@/lib/browser-data-deletion';
+
 /** Outbound microphone numbers read from the WebRTC peer, so we can see where audio stops. */
 export type LiveMicStats = {
   trackEnabled: boolean;
@@ -184,12 +186,12 @@ function storage(): DiagnosticsStorage {
 export function saveLiveDiagnostics() {
   if (!liveDiagnosticsEnabled) return;
   const record = JSON.stringify({ savedAt: new Date().toISOString(), startedAt: new Date(startedAt).toISOString(), summary: formatLiveDiagnostics(current) });
-  try { void storage().setItem(LIVE_DIAGNOSTICS_KEY, record).catch(() => undefined); } catch { /* diagnostics must never break a call */ }
+  void runWithBrowserData(() => storage().setItem(LIVE_DIAGNOSTICS_KEY, record)).catch(() => undefined);
 }
 
 /** Part of Delete Bolo data. */
 export async function clearSavedLiveDiagnostics() {
-  try { await storage().removeItem(LIVE_DIAGNOSTICS_KEY); } catch { /* nothing saved */ }
+  try { await runWithBrowserData(() => storage().removeItem(LIVE_DIAGNOSTICS_KEY), true); } catch { /* nothing saved */ }
 }
 
 /** Records one tool call the app answered and the status it returned. */

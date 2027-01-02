@@ -6,6 +6,7 @@ jest.mock('expo-constants', () => ({
   default: { get expoConfig() { return { extra: { boloLiveApiUrl: mockLiveApiUrl } }; } },
 }));
 
+import { suspendAiProcessing } from '../src/lib/ai-consent-runtime';
 import { observe } from '../src/lib/observability';
 import { BoloApiError, boloApiErrorKind, createLiveCall, isOfflineBoloApiError, liveVoiceConfigError, LIVE_VOICE_CONFIG_MESSAGE, parseRetryAfterMs, reportGeneratedMessage, sendMobileChat } from '../src/services/bolo-api';
 
@@ -245,6 +246,26 @@ describe('Bolo API shared failure boundary', () => {
     expect(error).toMatchObject({ kind: 'aborted' });
     expect(isOfflineBoloApiError(error)).toBe(false);
     expect(pending.fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('cancels a pending report at consent withdrawal even if the transport ignores abort', async () => {
+    let requestSignal: AbortSignal | null | undefined;
+    const fetchMock = jest.fn((_url: string, init?: RequestInit) => {
+      requestSignal = init?.signal;
+      return new Promise<never>(() => {});
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const request = reportGeneratedMessage({ clientId: input.clientId, message: 'A reply', reason: 'incorrect_or_misleading' });
+    const rejection = expect(request).rejects.toMatchObject({ kind: 'aborted' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const resume = suspendAiProcessing();
+    try {
+      expect(requestSignal?.aborted).toBe(true);
+      await rejection;
+    } finally {
+      resume();
+    }
   });
 
   it('counts only real failures in diagnostics, not caller cancellations', async () => {

@@ -1,3 +1,4 @@
+import { isAiProcessingSuspended, onAiProcessingSuspended } from '../src/lib/ai-consent-runtime';
 import { onChatRequestCancellation } from '../src/lib/chat-requests';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { useState } from 'react';
@@ -59,6 +60,7 @@ const asyncStorage = jest.requireMock('@react-native-async-storage/async-storage
   multiRemove: jest.Mock;
   multiSet: jest.Mock;
   removeItem: jest.Mock;
+  setItem: jest.Mock;
 };
 const reportMock = jest.mocked(reportGeneratedMessage);
 
@@ -373,6 +375,46 @@ describe('AppStateProvider clearAllData', () => {
     expect(syncOutbox.getEntries()).toEqual([]);
     expect(asyncStorage.__store.has(SYNC_OUTBOX_KEY)).toBe(false);
     await view.unmount();
+  });
+
+  it('stops AI immediately and stays off when saving a withdrawal fails', async () => {
+    seedEveryStorageKey();
+    const view = await render(<AppStateProvider><StateHarness /></AppStateProvider>);
+    await waitFor(() => expect(readSnapshot(view).aiConsent).toBe(true));
+    const stopped = jest.fn();
+    const unsubscribe = onAiProcessingSuspended(stopped);
+    const originalSetItem = asyncStorage.setItem.getMockImplementation();
+    let rejectSave!: (error: Error) => void;
+    const save = new Promise<void>((_resolve, reject) => { rejectSave = reject; });
+    asyncStorage.setItem.mockImplementation((key: string, value: string) =>
+      key === storageKeys.aiConsent && value === 'null' ? save : originalSetItem?.(key, value));
+    try {
+      await fireEvent.press(view.getByLabelText('Withdraw AI consent'));
+      expect(stopped).toHaveBeenCalledTimes(1);
+      expect(isAiProcessingSuspended()).toBe(true);
+      expect(readSnapshot(view).aiConsent).toBe(false);
+      expect(view.getByTestId('consent-result').props.children).toBe('');
+      expect(asyncStorage.__store.get(storageKeys.aiConsent)).not.toBe('null');
+      await fireEvent.press(view.getByLabelText('Enable AI consent'));
+      expect(view.getByTestId('consent-result').props.children).toBe('rejected');
+
+      await act(async () => { rejectSave(new Error('storage busy')); });
+      expect(readSnapshot(view).aiConsent).toBe(false);
+      expect(isAiProcessingSuspended()).toBe(true);
+      expect(showAppAlert).toHaveBeenCalledWith('Could not save on this device', expect.stringContaining('AI is off for this session'));
+
+      asyncStorage.setItem.mockImplementation(originalSetItem!);
+      await fireEvent.press(view.getByLabelText('Withdraw AI consent'));
+      await waitFor(() => expect(view.getByTestId('consent-result').props.children).toBe('withdrawn'));
+      expect(asyncStorage.__store.get(storageKeys.aiConsent)).toBe('null');
+      await fireEvent.press(view.getByLabelText('Enable AI consent'));
+      await waitFor(() => expect(readSnapshot(view).aiConsent).toBe(true));
+      expect(isAiProcessingSuspended()).toBe(false);
+    } finally {
+      asyncStorage.setItem.mockImplementation(originalSetItem!);
+      unsubscribe();
+      await view.unmount();
+    }
   });
 
   it('drops pending, in-flight, and failed reports when consent is withdrawn, and re-granting sends none of them', async () => {

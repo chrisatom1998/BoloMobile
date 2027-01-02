@@ -3,7 +3,9 @@ import * as Device from 'expo-device';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
+import { isAiProcessingSuspended, onAiProcessingSuspended } from '@/lib/ai-consent-runtime';
 import { isAshaSessionEndReason, type AshaSessionEndReason, type AshaSessionEvent } from '@/lib/asha-session-log';
+import { canUseBrowserData, subscribeToBrowserDataDeletion } from '@/lib/browser-data-deletion';
 import { countLiveEvent, liveDiagnosticsEnabled, noteLiveAudioEvent, noteLiveToolCall, recordLiveMicStats, resetLiveDiagnostics, updateLiveDiagnostics } from '@/lib/live-diagnostics';
 import { createLiveToolExecutor, parseCompletedFunctionCall, type LiveToolEnvironment, type LiveToolExecutor } from '@/lib/live-tools';
 import { createLiveTranscriptStore, type LiveTranscriptRow } from '@/lib/live-transcripts';
@@ -113,6 +115,8 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
   const commandIdRef = useRef(0);
   const connectRef = useRef<Promise<void> | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const stopWatchingPrivacyRef = useRef<(() => void) | null>(null);
+  const requestedAudioModeRef = useRef(false);
   const pendingCommandRef = useRef<PendingCommand | null>(null);
   const startRef = useRef<Promise<void> | null>(null);
   const transcriptsRef = useRef(createLiveTranscriptStore('live'));
@@ -128,11 +132,14 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
 
   const disconnect = useCallback((reason?: AshaSessionEndReason) => {
     lifecycleRef.current += 1;
-    if (sessionOpenRef.current) {
-      sessionOpenRef.current = false;
-      // Callers may pass this straight to a press handler, so only accept real reasons.
-      callbacksRef.current.onSessionEvent?.({ type: 'ended', reason: isAshaSessionEndReason(reason) ? reason : 'user_ended' });
-    }
+    stopWatchingPrivacyRef.current?.();
+    stopWatchingPrivacyRef.current = null;
+    const reportEnd = sessionOpenRef.current;
+    sessionOpenRef.current = false;
+    const peer = peerRef.current;
+    peerRef.current = null;
+    // Stop capture before notifying the server or calling session observers.
+    try { peer?.setMicrophoneEnabled(false); } catch { /* The transport may have already closed. */ }
     const pending = pendingCommandRef.current;
     pendingCommandRef.current = null;
     if (pending) {
@@ -143,23 +150,26 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     toolExecutorRef.current = null;
     // Request server finalization before AbortSignal releases the transport.
     // Background/unmount still release microphone and playback immediately.
-    try { peerRef.current?.send({ type: 'session.close' }); } catch { /* Already closed. */ }
+    try { peer?.send({ type: 'session.close' }); } catch { /* Already closed. */ }
     controllerRef.current?.abort();
     controllerRef.current = null;
     connectRef.current = null;
     startRef.current = null;
-    const peer = peerRef.current;
-    peerRef.current = null;
-    peer?.setMicrophoneEnabled(false);
-    // The app releases audio immediately on background/unmount. Pending tool
-    // work is abandoned with the session, and transport closure is not a turn end.
-    peer?.close();
+    // Pending tool work is abandoned with the session; closing is not a turn end.
+    try { peer?.close(); } catch { /* The transport may have already closed. */ }
     microphoneRef.current = false;
     playingRef.current = false;
     setMicrophoneEnabled(false);
     setIsPlaying(false);
     updateStatus('disconnected');
-    void resetVoiceAudioMode().catch(() => undefined);
+    if (requestedAudioModeRef.current) {
+      requestedAudioModeRef.current = false;
+      void resetVoiceAudioMode().catch(() => undefined);
+    }
+    if (reportEnd) {
+      // Callers may pass this straight to a press handler, so only accept real reasons.
+      callbacksRef.current.onSessionEvent?.({ type: 'ended', reason: isAshaSessionEndReason(reason) ? reason : 'user_ended' });
+    }
   }, [updateStatus]);
 
   const handleEvent = useCallback((raw: string) => {
@@ -227,12 +237,24 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
   }, [disconnect, updateStatus]);
 
   const connect = useCallback((): Promise<void> => {
+    if (!enabled || isAiProcessingSuspended() || !canUseBrowserData()) return Promise.reject(new RealtimeCommandCanceledError('session_ended'));
     if (connectRef.current) return connectRef.current;
     if (peerRef.current) return Promise.resolve();
     const lifecycle = lifecycleRef.current;
     const controller = new AbortController();
     controllerRef.current = controller;
     const current = () => lifecycleRef.current === lifecycle && !controller.signal.aborted;
+    const stopOnWithdrawal = onAiProcessingSuspended(() => disconnect('config_changed'));
+    const stopOnDeletion = subscribeToBrowserDataDeletion(() => disconnect('data_deleted'));
+    const stopWatchingPrivacy = () => {
+      stopOnWithdrawal();
+      stopOnDeletion();
+    };
+    if (!current()) {
+      stopWatchingPrivacy();
+      return Promise.reject(new RealtimeCommandCanceledError('session_ended'));
+    }
+    stopWatchingPrivacyRef.current = stopWatchingPrivacy;
     let attemptPeer: RealtimePeerSession | null = null;
     let started = false;
     let startupError: Error | null = null;
@@ -288,6 +310,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
       if (!current()) return;
       await stopSpeaking();
       if (!current()) return;
+      requestedAudioModeRef.current = true;
       await applyRealtimeAudioMode();
       if (!current()) return;
       attemptPeer = await createRealtimePeerSession({
@@ -380,7 +403,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     });
     connectRef.current = tracked;
     return tracked;
-  }, [clientId, disconnect, handleEvent, responseLanguage, updateStatus]);
+  }, [clientId, disconnect, enabled, handleEvent, responseLanguage, updateStatus]);
 
   const setInputEnabled = useCallback((enabled: boolean): Promise<void> => {
     const peer = peerRef.current;
@@ -419,6 +442,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
   }, [disconnect, updateStatus]);
 
   const startTurn = useCallback((): Promise<void> => {
+    if (!enabled || isAiProcessingSuspended() || !canUseBrowserData()) return Promise.reject(new RealtimeCommandCanceledError('session_ended'));
     if (startRef.current) return startRef.current;
     if (microphoneRef.current) return Promise.resolve();
     const lifecycle = lifecycleRef.current;
@@ -437,7 +461,7 @@ export function useRealtimeConversation({ clientId, enabled = true, responseLang
     const tracked = promise.finally(() => { if (startRef.current === tracked) startRef.current = null; });
     startRef.current = tracked;
     return tracked;
-  }, [connect, disconnect, setInputEnabled]);
+  }, [connect, disconnect, enabled, setInputEnabled]);
 
   const finishTurn = useCallback(() => setInputEnabled(false), [setInputEnabled]);
   const clearTranscript = useCallback(() => {

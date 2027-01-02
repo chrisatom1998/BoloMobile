@@ -191,9 +191,12 @@ function AshaVoiceSessionHost({
       // A call outside the Asha tab also needs a durable copy of the open
       // chat before the first caption can replace it.
       const messages = appRef.current.chatHistory;
-      const saved = messages.length === 0 || await archiveAshaChat(messages);
+      const clearCurrent = () => signal.aborted
+        ? Promise.resolve(false)
+        : appRef.current.clearChatHistory(messages);
+      const saved = await (messages.length === 0 ? clearCurrent() : archiveAshaChat(messages, clearCurrent));
       if (signal.aborted) return;
-      if (!saved || messages !== appRef.current.chatHistory || !await appRef.current.clearChatHistory()) {
+      if (!saved) {
         throw new Error('Bolo could not save your previous chat. Please try again.');
       }
       snapshotIdsRef.current.current = [];

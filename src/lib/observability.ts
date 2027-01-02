@@ -1,3 +1,4 @@
+import { canUseBrowserData, runWithBrowserData } from '@/lib/browser-data-deletion';
 import { dateKey } from '@/lib/storage';
 
 const OBSERVABILITY_KEY = 'bolo-observability-v1';
@@ -78,7 +79,7 @@ export async function getObservabilitySnapshot(): Promise<ObservabilitySnapshot>
 }
 
 export function observe(event: ObservabilityEvent, durationMs = 0) {
-  if (!EVENT_NAMES.includes(event)) return;
+  if (!EVENT_NAMES.includes(event) || !canUseBrowserData()) return;
   writeTail = writeTail.then(async () => {
     const current = await getObservabilitySnapshot();
     const day = dateKey();
@@ -101,7 +102,7 @@ export function observe(event: ObservabilityEvent, durationMs = 0) {
       [day]: todayCounters,
     };
     const boundedDays = Object.fromEntries(Object.entries(days).sort(([a], [b]) => a.localeCompare(b)).slice(-30));
-    await storage().setItem(OBSERVABILITY_KEY, JSON.stringify({ days: boundedDays }));
+    await runWithBrowserData(() => storage().setItem(OBSERVABILITY_KEY, JSON.stringify({ days: boundedDays })));
   }).catch(() => undefined);
 }
 
@@ -113,7 +114,7 @@ export function observeOncePerSession(event: ObservabilityEvent) {
 
 export async function clearObservability() {
   await writeTail;
-  await storage().removeItem(OBSERVABILITY_KEY);
+  await runWithBrowserData(() => storage().removeItem(OBSERVABILITY_KEY), true);
   writeTail = Promise.resolve();
   sessionEvents.clear();
 }

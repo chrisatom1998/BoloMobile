@@ -1,5 +1,8 @@
 import Constants from 'expo-constants';
 
+import { isAiProcessingSuspended, onAiProcessingSuspended } from '@/lib/ai-consent-runtime';
+import { BrowserDataUnavailableError, canClearBrowserData, canUseBrowserData, runWithBrowserData, subscribeToBrowserDataDeletion } from '@/lib/browser-data-deletion';
+
 import type { AshaResponseLanguage, ChatMessage, SavedPhrase, StructuredReply } from '@/state/app-state-types';
 import { displayHindiTranscript, learnerPhraseLatin } from '@/lib/learner-phrase-display';
 import { sanitizeStructuredReply, STRUCTURED_REPLY_FORMAT } from '@/lib/structured-reply';
@@ -18,6 +21,7 @@ const MOBILE_CHAT_FIRST_TRY_TIMEOUT_MS = 20_000;
 const OFFLINE_MESSAGE = 'Bolo is unavailable right now. Check your connection and try again.';
 const TIMEOUT_MESSAGE = 'The request timed out. Check your connection and try again.';
 const CANCELED_MESSAGE = 'The request was canceled.';
+const DELETE_MOBILE_DATA_PATH = '/api/delete-mobile-data';
 const MAX_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
 const MAX_AI_AUDIO_BASE64_CHARACTERS = 8_000_000;
 const MAX_TRANSCRIPT_CHARACTERS = 1_200;
@@ -261,29 +265,59 @@ async function post<T>(
 ): Promise<T> {
   const startedAt = Date.now();
   const controller = new AbortController();
+  let interrupt!: (error: BoloApiError) => void;
+  const interrupted = new Promise<BoloApiError>((resolve) => { interrupt = resolve; });
+  const waitFor = async <Value>(pending: Promise<Value>): Promise<Value> => {
+    const result = await Promise.race([
+      pending.then((value) => ({ value })),
+      interrupted.then((error) => ({ error })),
+    ]);
+    if ('error' in result) throw result.error;
+    return result.value;
+  };
   let timedOut = false;
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
+    interrupt(new BoloApiError(TIMEOUT_MESSAGE, { kind: 'timeout' }));
   }, timeoutMs);
-  const abort = () => controller.abort();
-  if (signal?.aborted) controller.abort();
+  let abandoned = false;
+  const abort = () => {
+    abandoned = true;
+    controller.abort();
+    interrupt(new BoloApiError(CANCELED_MESSAGE, { kind: 'aborted' }));
+  };
+  const deleting = path === DELETE_MOBILE_DATA_PATH;
+  const allowed = () => deleting ? canClearBrowserData() : canUseBrowserData() && !isAiProcessingSuspended();
+  const canceled = () => abandoned || Boolean(signal?.aborted) || !allowed();
+  const stopOnDeletion = deleting ? () => undefined : subscribeToBrowserDataDeletion(abort);
+  const stopOnWithdrawal = deleting ? () => undefined : onAiProcessingSuspended(abort);
+  if (signal?.aborted) abort();
   else signal?.addEventListener('abort', abort, { once: true });
   try {
-    if (signal?.aborted) throw new BoloApiError(CANCELED_MESSAGE, { kind: 'aborted' });
-    const response = await fetch(`${baseUrl}${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+    // Protect only the start of the request. Deletion must be free to acquire
+    // the lock and cancel a request that is still waiting for its response.
+    const { request } = await runWithBrowserData(() => {
+      if (canceled()) throw new BoloApiError(CANCELED_MESSAGE, { kind: 'aborted' });
+      if (timedOut) throw new BoloApiError(TIMEOUT_MESSAGE, { kind: 'timeout' });
+      return { request: fetch(`${baseUrl}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      }) };
+    }, deleting);
+    const response = await waitFor(request);
+    if (canceled()) throw new BoloApiError(CANCELED_MESSAGE, { kind: 'aborted' });
     let payload: unknown = null;
     let bodyError: unknown = null;
     try {
-      payload = await response.json();
+      payload = await waitFor(response.json());
     } catch (error) {
       bodyError = error;
     }
+    if (canceled()) throw new BoloApiError(CANCELED_MESSAGE, { kind: 'aborted' });
+    if (timedOut) throw new BoloApiError(TIMEOUT_MESSAGE, { kind: 'timeout' });
     const message = isRecord(payload) && typeof payload.error === 'string' ? payload.error : undefined;
     if (!response.ok) {
       // A non-2xx stays an HTTP failure even when its body is unreadable.
@@ -302,15 +336,17 @@ async function post<T>(
   } catch (error) {
     // A caller-initiated cancel (screen unmount, replaying another phrase) is not
     // a failure; only timeouts, network errors, and bad responses count.
-    if (!signal?.aborted) observe('ai_request_failed', Date.now() - startedAt);
+    if (canceled() || error instanceof BrowserDataUnavailableError) throw new BoloApiError(CANCELED_MESSAGE, { kind: 'aborted' });
+    observe('ai_request_failed', Date.now() - startedAt);
     if (error instanceof BoloApiError) throw error;
     // Classify by what happened, never by the error's text: the caller's signal
     // means cancellation, our own timer means a timeout, anything else is transport.
-    if (signal?.aborted) throw new BoloApiError(CANCELED_MESSAGE, { kind: 'aborted' });
     if (timedOut) throw new BoloApiError(TIMEOUT_MESSAGE, { kind: 'timeout' });
     throw new BoloApiError(OFFLINE_MESSAGE, { kind: 'network' });
   } finally {
     clearTimeout(timeout);
+    stopOnDeletion();
+    stopOnWithdrawal();
     signal?.removeEventListener('abort', abort);
   }
 }
@@ -603,5 +639,5 @@ export function requestLineCorrection(input: { clientId: string; line: string; r
 }
 
 export function deleteMobileData(clientId: string, signal?: AbortSignal) {
-  return post('/api/delete-mobile-data', { clientId }, isDeleteMobileDataResponse, signal);
+  return post(DELETE_MOBILE_DATA_PATH, { clientId }, isDeleteMobileDataResponse, signal);
 }

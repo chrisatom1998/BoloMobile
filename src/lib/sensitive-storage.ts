@@ -8,6 +8,9 @@
  * old value, so a full disk cannot drop history that is already on the device.
  */
 import type { AESEncryptionKey, AESSealedData } from 'expo-crypto';
+import { Platform } from 'react-native';
+
+import { runWithBrowserData } from '@/lib/browser-data-deletion';
 
 export const SENSITIVE_VALUE_PREFIX = 'bolo-enc-v1:';
 export const HISTORY_SEAL_ACCOUNT = 'bolo-history-seal-v1';
@@ -157,8 +160,12 @@ async function secureStoreApi(): Promise<SecureApi | null> {
   return null;
 }
 
+function reusableKey(existing: string | null): string | null {
+  return existing && /^[0-9a-f]{64}$/iu.test(existing) ? existing.toLowerCase() : null;
+}
+
 async function materialize(existing: string | null, persist: (hex: string) => Promise<void>, create: boolean): Promise<KeyMaterial> {
-  const reusable = existing && /^[0-9a-f]{64}$/iu.test(existing) ? existing.toLowerCase() : null;
+  const reusable = reusableKey(existing);
   // A locked keychain may be temporarily unreadable. A read must never mint a
   // replacement key and make already-sealed conversations unrecoverable.
   if (!reusable && !create) throw new Error('The key for saved conversations is unavailable.');
@@ -188,7 +195,26 @@ function rememberKey(slot: 'secure' | 'fallback', create: () => Promise<KeyMater
   return pending;
 }
 
+async function loadBrowserKey(store: SensitiveStore, create: boolean): Promise<KeyMaterial> {
+  const existing = reusableKey(await store.getItem(HISTORY_SEAL_ACCOUNT));
+  if (existing) return { hex: existing };
+  if (!create) throw new Error('The key for saved conversations is unavailable.');
+
+  const locks = globalThis.navigator?.locks;
+  // An existing key works without locks. Creating a new one needs to be
+  // exclusive across tabs or two successful saves could use different keys.
+  if (!locks) throw new Error('This browser cannot safely create a key for saved conversations.');
+  // Take the data lock first so deletion and key creation cannot overlap.
+  return runWithBrowserData(() => locks.request(HISTORY_SEAL_ACCOUNT, async () => materialize(
+    await store.getItem(HISTORY_SEAL_ACCOUNT),
+    (hex) => store.setItem(HISTORY_SEAL_ACCOUNT, hex),
+    true,
+  )));
+}
+
 async function loadKey(store: SensitiveStore, create: boolean): Promise<KeyMaterial> {
+  if (Platform.OS === 'web') return loadBrowserKey(store, create);
+
   const secure = await secureStoreApi();
   if (secure) {
     return rememberKey('secure', async () => materialize(await secure.get(), (hex) => secure.set(hex), create));
@@ -266,7 +292,8 @@ export async function revealSensitiveValue(stored: string, store?: SensitiveStor
 }
 
 export async function writeSensitiveItem(store: SensitiveStore, key: string, value: string): Promise<void> {
-  await store.setItem(key, await sealSensitiveValue(store, value));
+  const sealed = await sealSensitiveValue(store, value);
+  await runWithBrowserData(() => store.setItem(key, sealed));
 }
 
 type UnavailableHandler = (key: string, sealedValue: string) => void;
@@ -306,7 +333,11 @@ async function readManySensitive(store: SensitiveStore, keys: readonly string[],
 }
 
 /** Retain the storage interface, but tell readers which nulls need a retry. */
-export function wrapSensitiveStorage<T extends SensitiveStore>(store: T, onUnavailable?: UnavailableHandler): T {
+export function wrapSensitiveStorage<T extends SensitiveStore>(
+  store: T,
+  onUnavailable?: UnavailableHandler,
+  allowDuringDeletion = false,
+): T {
   return {
     ...store,
     async getItem(key: string) {
@@ -316,18 +347,16 @@ export function wrapSensitiveStorage<T extends SensitiveStore>(store: T, onUnava
       await withKeys([key], () => writeSensitiveItem(store, key, value));
     },
     async removeItem(key: string) {
-      await withKeys([key], async () => {
-        await store.removeItem?.(key);
-      });
+      await withKeys([key], () => runWithBrowserData(() => store.removeItem?.(key), allowDuringDeletion));
     },
     async multiRemove(keys: readonly string[]) {
-      await withKeys(keys, async () => {
+      await withKeys(keys, () => runWithBrowserData(async () => {
         if (store.multiRemove) {
           await store.multiRemove(keys);
           return;
         }
         for (const key of keys) await store.removeItem?.(key);
-      });
+      }, allowDuringDeletion));
     },
     async multiGet(keys: readonly string[]) {
       return withKeys(keys, () => readManySensitive(store, keys, onUnavailable));
